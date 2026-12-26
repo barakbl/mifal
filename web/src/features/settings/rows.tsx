@@ -349,6 +349,37 @@ export function ReuseAgentTestsRow({ values, set }: { values: FormValues; set: (
   )
 }
 
+const ANSWER_FIRST_HELP = 'Questions come in a random order with no recommendation. You pick first, then see what mifal and your assistant would pick, and each may try once to convince you. Off: the recommended answer is first and marked.'
+
+/** Per-repo "Answer first": Default (off) / On / Off. */
+export function AnswerFirstRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const value = values.answer_first ?? INHERIT
+  const items = [
+    { value: INHERIT, label: 'Default (off)' },
+    { value: 'on', label: 'On' },
+    { value: 'off', label: 'Off' },
+  ]
+  const overridden = value !== INHERIT
+  return (
+    <SettingRow label="Answer first" htmlFor={f.id} descId={f.descId} testId="row-answer-first" badge={<OverrideBadge overridden={overridden} />} help={ANSWER_FIRST_HELP}>
+      <div className="flex items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <Select value={value} items={items} onValueChange={(v) => set('answer_first', v as string)}>
+            <SelectTrigger id={f.id} data-testid="settings-answer-first" aria-describedby={describedBy(f.descId, true, false)} className={cn('w-full', controlCls)}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              {items.map((m) => <SelectItem key={m.value} value={m.value} className="min-h-11 md:min-h-0">{m.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        {overridden && <ResetButton label="answer first" onClick={() => set('answer_first', INHERIT)} />}
+      </div>
+    </SettingRow>
+  )
+}
+
 const CLEANUP_HELP = 'Once a week mifal opens one Backlog ticket from the small pending follow-ups: up to 12 effort-S items of one file or one category, highest impact first. It is not started. No new ticket while the last one is open.'
 
 /** Per-repo "Weekly cleanup ticket": Default (on) / On / Off, and the weekday it is opened on. */

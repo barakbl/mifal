@@ -13,6 +13,7 @@ import yaml
 from pydantic import BaseModel
 
 from .. import autonomy_plan as autonomy_mod
+from .. import blind_pick
 from .. import question_shape
 from .. import ticket_questions
 from ..agents import AgentMeta
@@ -323,6 +324,19 @@ _QUESTION_SCHEMA: dict[str, Any] = {
         },
         "recommended": {"type": "string", "description": "The id of the option you recommend."},
         "recommended_why": {"type": "string", "description": f"The reason of the pick, at most {question_shape.PICK_WHY_MAX}."},
+        "recommended_facts": {
+            "type": "array",
+            "description": "Each fact the reason uses, with the part of the question where the owner can read it.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "claim": {"type": "string", "description": "A piece of recommended_why."},
+                    "part": {"type": "string", "enum": list(question_shape.FACT_PARTS)},
+                    "quote": {"type": "string", "description": "A piece of that part of the question that holds the fact."},
+                },
+                "required": ["claim", "part", "quote"],
+            },
+        },
         "reversible": {"type": "boolean", "description": "true when it is easy to change later."},
         "change_note": {
             "type": "string",
@@ -434,6 +448,7 @@ def clean_question(q: PlannerQuestion, qid: str) -> PlannerQuestion | None:
     return PlannerQuestion(
         id=qid, question=text, options=opts, recommended=rec, where_we_are=_line(q.where_we_are), what=_line(q.what),
         why_matters=_line(q.why_matters), recommended_why=_line(q.recommended_why), reversible=q.reversible,
+        recommended_facts=[f.model_copy(update={"claim": _line(f.claim), "quote": _line(f.quote)}) for f in q.recommended_facts],
         change_note=_line(q.change_note), about=_line(q.about),
     )
 
@@ -500,17 +515,20 @@ def _questions_md(review: StepReview) -> str:
     one marked) and ends with the free-text hint. Old string questions (no `question_items`) are plain lines."""
     if not review.question_items:
         return "\n".join(f"{i}. {q.strip()}" for i, q in enumerate(review.questions, 1))
+    blind = review.picks is not None and review.picks.state != "sent"  # #1473: no pick in the comment or in output.md
+    if blind:  # the options in the round's random order, not the Planner's (which often puts the recommended one first)
+        review = blind_pick.redact_review(review, False) or review
     lines: list[str] = []
     for i, q in enumerate(review.question_items, 1):
         if question_shape.is_shaped(q):  # #1474: the parts in their order, indented under the number
-            body = question_shape.markdown(q).splitlines()
+            body = question_shape.markdown(q, blind=blind).splitlines()
             lines.append(f"{i}. " + (body[0] if body else q.question.strip()))
             lines += [f"   {x}" if x else "" for x in body[1:]]
             lines.append("   - or answer in your own words")
             continue
         lines.append(f"{i}. {q.question.strip()}")
         for o in q.options:
-            star = " (recommended)" if q.recommended in (o.id, o.label) else ""
+            star = " (recommended)" if not blind and q.recommended in (o.id, o.label) else ""
             desc = f": {o.description.strip()}" if o.description.strip() else ""
             lines.append(f"   - **{o.label}**{desc}{star}")
         if q.options:

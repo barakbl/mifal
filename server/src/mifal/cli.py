@@ -1425,12 +1425,45 @@ def issue_watch(
     raise typer.Exit(code)
 
 
+def _round_of(client, number: int) -> dict[str, Any] | None:
+    """The answer round of the question the run waits at (#1473), or None when there is none (answer first is off, or the run
+    does not wait): the answer then goes the old way, in one step."""
+    from . import issue_client as ic
+
+    try:
+        return client.get(f"/issues/{number}/review/picks")
+    except ic.ApiError as e:
+        if e.reason in ("no_round", "not_waiting") or e.status == 404:
+            return None
+        raise
+
+
+def _round_post(client, number: int, step: str, body: dict[str, Any]) -> dict[str, Any]:
+    return _issue_call(lambda: client.post(f"/issues/{number}/review/picks/{step}", body))
+
+
+def _print_round(v: dict[str, Any], head: str) -> None:
+    """The round as text: what happened, then every voice's pick, then what is next."""
+    from . import blind_pick
+
+    if cli_json.active():
+        cli_json.emit({"ok": True, "round": v})
+        return
+    lines = [head, *blind_pick.lines_of_view(v)]
+    if v["state"] == "compare":
+        lines.append("Show the owner these picks (one try to convince, no more), then: mifal issue answer N --final [-a ...] (keep their picks, or give the new ones).")
+    typer.echo("\n".join(lines))
+
+
 @issue_app.command("answer")
-@doc(changes="the running server: answers the User review the run waits at", needs="mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket, seq, status}", example="mifal issue answer 42 -a \"yes\" --note \"ok\"", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
+@doc(changes="the running server: answers the User review the run waits at; with answer first on, stores your first picks, then the final ones", needs="mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket, seq, status}; with an answer round (--not-sure, or first picks): the picks of mifal and the assistant as text, --json {schema, ok, round{round, state, questions[]}}", example="mifal issue answer 42 -a \"yes\" --note \"ok\"", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def issue_answer(
     number: IssueArg,
-    answer: Annotated[Optional[list[str]], typer.Option("--answer", "-a", help='One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop.')] = None,
+    answer: Annotated[Optional[list[str]], typer.Option("--answer", "-a", help='One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop. With answer first on, the first answer stores the owner\'s first picks and shows the picks; send the final ones with --final.')] = None,
     note: Annotated[str, typer.Option("--note", help="A note for the run.")] = "",
+    final: Annotated[bool, typer.Option("--final", help="Send the answers now. After the picks were shown: the final picks (no -a = keep the first ones). In a script: one step, stored as not measured.")] = False,
+    not_sure: Annotated[Optional[str], typer.Option("--not-sure", metavar="QUESTION", help="The owner is not sure about this question (q1, q2, ...): show mifal's pick before the answer. Stored as not sure.")] = None,
+    reason: Annotated[Optional[str], typer.Option("--reason", help="With --not-sure, what made it hard: unclear (I don't understand the question), cant_choose (I understand it, but can't choose), dont_care (it doesn't matter to me).")] = None,
     dry_run: DryRunOpt = False,
     repo: IssueRepoOpt = None,
     url: UrlOpt = None,
@@ -1438,15 +1471,110 @@ def issue_answer(
 ) -> None:
     """Answer the User review a run waits at."""
     _refuse_for_agents("answer")
+    if reason is not None and not_sure is None:
+        fail("--reason goes with --not-sure", "mifal issue answer 42 --not-sure q1 --reason unclear", EXIT_USAGE, code="usage")
+    if reason is not None and reason not in ("unclear", "cant_choose", "dont_care"):
+        fail(f"{reason!r} is not a reason", "use unclear, cant_choose or dont_care", EXIT_USAGE, code="usage")
     client = _issue_client(repo, url, home)
     body = {"answers": list(answer or []), "note": note}
     if dry_run:
         return _would_post(client, f"/issues/{number}/review/answer", f"answer the review of #{number}", body)
+    rnd = _issue_call(lambda: _round_of(client, number))
+    if rnd is not None and not_sure is not None:
+        v = _round_post(client, number, "reveal", {"round": rnd["round"], "question": not_sure, "reason": reason})
+        _print_round(v, f"Not sure about {not_sure}: stored as not sure. mifal's pick:")
+        if not cli_json.active():
+            for q in v["questions"]:
+                if q["id"] == not_sure and q["mifal"]:
+                    label = next((o["label"] for o in q["options"] if o["id"] == q["mifal"]["option"]), q["mifal"]["option"])
+                    typer.echo(f"mifal would pick: {label}, because {q['mifal']['why']}" if q["mifal"]["why"] else f"mifal would pick: {label}")
+        return
+    if rnd is not None and rnd["state"] != "sent" and (not final or rnd["state"] == "compare"):
+        ids = [q["id"] for q in rnd["questions"]]
+        from . import ticket_questions
+
+        # "" leaves a question of the ticket (#1128) unanswered on purpose: stored as skipped, so the round can finish
+        picks = [{"question": qid, "text": a} for qid, a in zip(ids, answer or []) if a.strip() or ticket_questions.is_ticket_id(qid)]
+        if final:  # the final picks after the second screen; no -a = keep the first ones
+            v = _round_post(client, number, "final", {"round": rnd["round"], "picks": picks, "note": note})
+            return _print_round(v, "Sent the final answers.")
+        if not picks:
+            fail("give the owner's answers with -a, one per question", "mifal issue answer 42 -a \"...\"", EXIT_USAGE, code="usage")
+        v = _round_post(client, number, "first", {"round": rnd["round"], "picks": picks, "note": note})
+        if v["state"] == "sent":
+            return _print_round(v, "Sent. All picks are the same.")
+        if not any(q["first"] for q in v["questions"]):
+            typer.echo("The first picks are stored. The picks are shown after your own (mifal issue pick N ... or --no-pick).")
+            return
+        return _print_round(v, "The first picks are stored. mifal's picks:")
     summary = _issue_call(lambda: client.post(f"/issues/{number}/review/answer", body))
     if cli_json.active():
         cli_json.emit(_summary_doc(summary))
         return
     typer.echo(f"Answered. {_status_line(summary)}")
+
+
+@issue_app.command("pick")
+@doc(changes="the running server: locks the assistant's own pick for each question of the waiting round (once), or says it gives none, or asks one question again with a new fact", needs="mifal serve running, a run waiting at questions with answer first on; a person's assistant (refused inside a mifal agent)", output="text: when it was locked, then mifal's pick per question (the only place that says it before the owner's first pick); --json: {schema, ok, round{...}}", example="mifal issue pick 42 -a b --why \"It can be undone.\" --catch a=\"Needs a migration.\"", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused (not waiting, no round, already locked)")
+def issue_pick(
+    number: IssueArg,
+    answer: Annotated[Optional[list[str]], typer.Option("--answer", "-a", help="Your pick, one per question in order: an answer's id or label.")] = None,
+    why: Annotated[Optional[list[str]], typer.Option("--why", help="Why, one per question in order (one --why serves all).")] = None,
+    catch: Annotated[Optional[list[str]], typer.Option("--catch", metavar="OPTION=TEXT", help="The catch of an answer if the owner picks it instead of yours (repeatable; locked with your pick).")] = None,
+    no_pick: Annotated[bool, typer.Option("--no-pick", help="You give no pick. Needed before you may read the owner's first picks.")] = False,
+    ask_again: Annotated[Optional[str], typer.Option("--ask-again", metavar="FACT", help="A fact the question did not hold, found after the owner answered: asks the question again with the fact in it. Never use it to convince.")] = None,
+    question: Annotated[str, typer.Option("--question", help="The question (q1, q2, ...): with --ask-again the one to ask again (default the only one); with -a, lock a pick for only this one (a re-asked question).")] = "",
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Lock your own pick before the owner answers (the third voice of a question)."""
+    _refuse_for_agents("pick")
+    modes = [bool(answer), no_pick, ask_again is not None]
+    if sum(modes) != 1:
+        fail("give your picks with -a and --why, or --no-pick, or --ask-again FACT", "mifal issue pick 42 -a b --why \"...\"", EXIT_USAGE, code="usage")
+    client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/issues/{number}/review/picks/assistant", f"lock your pick for #{number}", {"picks": list(answer or []), "no_pick": no_pick})
+    rnd = _issue_call(lambda: _round_of(client, number))
+    if rnd is None:
+        fail("this question has no answer round", f"mifal issue status {number}", EXIT_REFUSED, code="no_round")
+    ids = [q["id"] for q in rnd["questions"]]
+    if ask_again is not None:
+        qid = question or (ids[0] if len(ids) == 1 else "")
+        if qid not in ids:
+            fail("say which question with --question", f"mifal issue pick {number} --ask-again \"...\" --question q1", EXIT_USAGE, code="usage")
+        v = _round_post(client, number, "ask-again", {"round": rnd["round"], "question": qid, "fact": ask_again})
+        return _print_round(v, f"Asked {qid} again with the new fact. The earlier round is kept, not counted.")
+    if no_pick:
+        v = _round_post(client, number, "assistant", {"round": rnd["round"], "no_pick": True})
+        return _print_round(v, "You give no pick.")
+    whys = list(why or [])
+    if not whys or len(whys) not in (1, len(answer or [])):
+        fail("give --why for each pick (or one for all)", "mifal issue pick 42 -a b --why \"...\"", EXIT_USAGE, code="usage")
+    catches: dict[str, str] = {}
+    for c in catch or []:
+        key, sep, text = c.partition("=")
+        if not sep or not key.strip() or not text.strip():
+            fail(f"--catch needs OPTION=TEXT, got {c!r}", "mifal issue pick 42 -a b --why \"...\" --catch a=\"...\"", EXIT_USAGE, code="usage")
+        catches[key.strip()] = text.strip()
+    if question:
+        if question not in ids or len(answer or []) != 1:
+            fail("with --question give exactly one -a, for a question of this round", f"mifal issue pick {number} -a b --why \"...\" --question q2", EXIT_USAGE, code="usage")
+        ids = [question]
+    picks = []
+    for i, (qid, a) in enumerate(zip(ids, answer or [])):
+        mine = {k: t for k, t in catches.items() if k in next(q["order"] for q in rnd["questions"] if q["id"] == qid)}
+        picks.append({"question": qid, "option": a, "why": whys[i] if len(whys) > 1 else whys[0], "catches": mine})
+    v = _round_post(client, number, "assistant", {"round": rnd["round"], "picks": picks})
+    if cli_json.active():
+        return _print_round(v, "")
+    typer.echo("Locked. Your pick can't be changed. Show the questions to the owner WITHOUT any pick, and take their answers.")
+    for q in v["questions"]:
+        if q["mifal"]:
+            label = next((o["label"] for o in q["options"] if o["id"] == q["mifal"]["option"]), q["mifal"]["option"])
+            typer.echo(f"{q['id']}: mifal would pick {label}, because {q['mifal']['why']}" if q["mifal"]["why"] else f"{q['id']}: mifal would pick {label}")
 
 
 @issue_app.command("extend")

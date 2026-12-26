@@ -216,6 +216,8 @@ export interface RepoSettings {
   merge_tests?: 'local' | 'ci' | null
   tests_in?: 'local' | 'ci' | null
   reuse_agent_tests?: boolean | null
+  /** #1473: questions are answered first, the picks of mifal and the assistant come after; null = inherit (off) */
+  answer_first?: boolean | null
   /** the board manager's overrides (docs/manager.md): null or an unlisted action inherits the global value */
   manager?: ManagerOverrides
   /** "Ask me to approve" for brain notes: null = inherit (everything) */

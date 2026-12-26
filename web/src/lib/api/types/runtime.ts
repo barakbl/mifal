@@ -46,6 +46,7 @@ export interface RuntimeSettings {
   merge_tests?: 'local' | 'ci'
   tests_in?: 'local' | 'ci'
   reuse_agent_tests?: boolean
+  answer_first?: boolean
   /** days the worktree of a finished run is kept before the cleanup removes it */
   worktree_keep_days?: number
   /** routes per run with before/after phone shots (0 = off) and seconds for each side */

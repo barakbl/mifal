@@ -2,9 +2,15 @@ import { useState } from 'react'
 import { useAutoFocus } from '@/hooks/use-mobile'
 import { CheckIcon, PencilIcon } from 'lucide-react'
 import { Textarea } from '@/components/ui/textarea'
-import type { PlannerQuestion } from '@/lib/api/types'
+import type { NotSureReason, PlannerQuestion } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { AnswerText, ChangeLine, isShaped, PickLine } from './QuestionText'
+
+export const NOT_SURE_REASONS: [NotSureReason, string][] = [
+  ['unclear', 'I don’t understand the question'],
+  ['cant_choose', 'I understand it, but can’t choose'],
+  ['dont_care', 'It doesn’t matter to me'],
+]
 
 /** The recommended option of a question (the server names it by id or by label), or null. */
 export function recommendedOption(q: PlannerQuestion | undefined) {
@@ -18,13 +24,15 @@ export function recommendedOption(q: PlannerQuestion | undefined) {
  * A question with the shape of #1474 has no badge: its answers show "You get" and "The catch", and the change line and
  * the pick come last, after "Other".
  */
-export function QuestionOptions({ index, item, answer, onAnswer, disabled, labelledBy }: {
+export function QuestionOptions({ index, item, answer, onAnswer, disabled, labelledBy, notSure }: {
   index: number
   item: PlannerQuestion | undefined
   answer: string
   onAnswer: (answer: string) => void
   disabled?: boolean
   labelledBy: string
+  /** #1473 answer first: "I'm not sure, show me", and the optional reason once the pick is shown */
+  notSure?: { shown: boolean; reason: NotSureReason | null; onShow: () => void; onReason: (r: NotSureReason) => void }
 }) {
   const autoFocusOk = useAutoFocus()
   const options = item?.options ?? []
@@ -102,6 +110,25 @@ export function QuestionOptions({ index, item, answer, onAnswer, disabled, label
           data-testid={`answer-${index}`}
           className="max-h-64 min-h-16 bg-background md:text-sm"
         />
+      )}
+      {notSure && !notSure.shown && (
+        <button type="button" disabled={disabled} onClick={notSure.onShow} data-testid={`not-sure-${index}`}
+          className="min-h-11 w-full rounded-lg px-3 py-2 text-left text-sm text-muted-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
+          I’m not sure, show me
+        </button>
+      )}
+      {notSure?.shown && (
+        <div className="space-y-1.5" data-testid={`not-sure-reason-${index}`}>
+          <p className="text-xs text-muted-foreground">What made it hard? <span>(optional, you can skip it)</span></p>
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap" role="group" aria-label="What made it hard?">
+            {NOT_SURE_REASONS.map(([id, label]) => (
+              <button key={id} type="button" aria-pressed={notSure.reason === id} disabled={disabled || notSure.reason !== null} onClick={() => notSure.onReason(id)} data-testid={`reason-${index}-${id}`}
+                className={cn('min-h-11 rounded-lg px-3 py-2 text-left text-sm ring-1 ring-inset outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70', notSure.reason === id ? 'bg-accent ring-2 ring-foreground' : 'bg-card ring-border hover:bg-muted')}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
       {shaped && item && (
         <div className="space-y-1 pt-1">

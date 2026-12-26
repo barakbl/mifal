@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Iterator
+from typing import Annotated, Any, Iterator
 
 from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -23,6 +23,7 @@ from .. import templates as templates_mod
 from .. import brain_stats as brain_stats_mod
 from .. import challenger_numbers as challenger_numbers_mod
 from .. import dashboard as dashboard_mod
+from .. import dashboard_questions as dashboard_questions_mod
 from .. import time_report as time_report_mod
 from .. import features
 from .. import fs_browse as fs_browse_mod
@@ -147,6 +148,23 @@ def get_dashboard(
     except dashboard_mod.DashboardError as exc:
         raise HTTPException(422, str(exc)) from exc
     return dashboard_mod.build_dashboard(get_hub(request), query)
+
+
+@router.get("/dashboard/questions")
+def get_question_numbers(
+    request: Request,
+    from_: Annotated[str | None, Query(alias="from")] = None,
+    to: str | None = None,
+    repo: Annotated[list[str] | None, Query()] = None,
+    tz: str | None = None,
+) -> dict[str, Any]:
+    """#1473: "Are the recommendations good?" and "Are the questions clear?": counted by code from the stored answer rounds;
+    every count carries the list of questions behind it. 422 on a bad window or time zone."""
+    try:
+        query = dashboard_mod.make_query(from_, to, tz, repo or [], [], None, None, None, None)
+    except dashboard_mod.DashboardError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return dashboard_questions_mod.build(get_hub(request), query, lambda ctx: dashboard_mod._overlapping(ctx, query, query.from_))  # noqa: SLF001
 
 
 @router.get("/dashboard/brain", response_model_by_alias=True)

@@ -63,6 +63,14 @@ Read the review kind from the wait lines, then act:
   ```
 
   One `--answer` per question, in order; `""` skips a question.
+
+  **Answer first** (when `mifal issue status <n>` says `answer first`, the repo's setting; no pick is shown). You are a third voice, and the order matters:
+  1. Read the questions (`mifal issue status <n>`) and decide your own pick. Lock it **before** you show the questions to the user: `mifal issue pick <n> -a <answer id> --why "<one sentence>" [--catch <other answer id>="<its catch>"]` (one `-a` and `--why` per question, in order). Or say you give none: `mifal issue pick <n> --no-pick`. A locked pick cannot be changed. Its output prints mifal's pick: do **not** tell the user yet.
+  2. Show the user the questions **without any pick** (not yours, not mifal's). If they are not sure, run `mifal issue answer <n> --not-sure q1 [--reason unclear|cant_choose|dont_care]`; that shows mifal's pick for that question and is stored as "not sure".
+  3. Store their answers as their first picks: `mifal issue answer <n> -a "<their answer>" ...`. It prints mifal's pick, yours and where they differ.
+  4. Show both picks, and try **once** to convince, using only what the user could already read in the question. Never a second time.
+  5. Send the final answers: `mifal issue answer <n> --final [-a "<new answer>" ...]` (no `-a` keeps their first picks).
+  If you find a fact the question did not hold after the user answered, do not use it to convince: say so and run `mifal issue pick <n> --ask-again "<the new fact>" [--question q1]`, then lock your pick for that question alone with `mifal issue pick <n> -a <option> --why "..." --question q1`. A script that only wants to answer in one step uses `mifal issue answer <n> -a ... --final` (stored as not measured). These commands are refused inside a mifal agent.
 - **verify** and **approval**: first summarize what is being reviewed. The wait lines give a `source step`; read its output with `mifal issue status <n> --step <source step>`. Then, after confirming with the user, either answer with a note (`mifal issue answer <n> --note "…"`, for example what to change) or close it (`mifal issue close <n> --note "…"`).
 - **environment**: explain the problem (the diagnosis and the env names it needs) and what the user can do about it. An empty answer (`mifal issue answer <n>`) means "Retry".
 - **screenshots**: the design screenshots could not be taken (no Node, Playwright or Chromium). Tell the user what is missing. After they install it, `mifal issue answer <n> --answer retry`. To deliver without screenshots, only the user decides: `mifal issue answer <n> --answer accept --note "why"` (the note is required and logged).

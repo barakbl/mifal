@@ -704,3 +704,25 @@ def test_lab_items_are_hidden_while_the_toggle_is_off(client, ctx, lab_on):
 def test_another_repos_experiments_are_not_listed(client, ctx, lab_on):
     _experiment(ctx, repo="somewhere-else")
     assert items(client, "lab") == []
+
+
+def test_answer_first_the_inbox_has_no_pick_and_says_look_at_the_picks_after_the_first_ones(client, ctx):
+    """#1473: the Inbox shows the question without mifal's pick; with the first picks kept, it says "Look at mifal's picks"."""
+    import random
+
+    from mifal import blind_pick
+
+    issue(ctx, 5, title="Add search")
+    item = _shaped_question()
+    review = StepReview(kind="questions", questions=[item.question], question_items=[item])
+    review.picks = blind_pick.start_round(review, ago(30), random.Random(1))
+    st = step(1, "n1", "Review plan", "review", status="waiting", review=review)
+    run(ctx, 5, 1, "waiting", steps=[st], waiting_step=st.id, waiting_since=ago(30))
+    [shown] = items(client, "question")
+    assert shown["questions"][0]["recommended"] is None and shown["questions"][0]["recommended_why"] == ""
+    assert "Look at mifal's picks" not in shown["summary"]
+    other = next(o.id for o in item.options if o.id != item.recommended)
+    blind_pick.put_first(review, 1, [(item.id, other, None)], ago(20))
+    run(ctx, 5, 1, "waiting", steps=[st], waiting_step=st.id, waiting_since=ago(30))
+    [shown] = items(client, "question")
+    assert "Look at mifal's picks" in shown["summary"]
