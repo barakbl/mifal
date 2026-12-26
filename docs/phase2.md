@@ -314,7 +314,9 @@ wait). Pause state persists in `settings.runtime_paused`.
    and shows in the dashboard under the role `checker`. "Rerun reviews" is unchanged: no merge, no check.
    The fix brief says "Fix every blocking and should-fix finding. Do not act on nice-to-have items: they are saved as
    follow-ups." and lists no nice-to-have findings.
-4. **Agent** outcome is always `done`. An agent error or limit fails the run (`step_error` / `limit:<name>`).
+4. **Agent** outcome is always `done`. An agent error or limit fails the run (`step_error` / `limit:<name>`). An agent whose process
+   was ended by a signal that mifal did not send (#1490) continues once by itself with its session; the second time the run
+   fails with `killed_outside` (`docs/manager.md`, "An agent stops only what it started").
    **Check** outcome is the script's `status`; a crash, invalid JSON or timeout → outcome `fail` with the reason
    in `summary` (so the fail edge handles it).
 5. **End** = deliver: commit leftovers, require a diff vs `base_sha` (else fail `no_changes`), push, PR (or reply
@@ -365,7 +367,7 @@ yet started (join arrivals are re-queued the same way). Retry counters are repla
 
 **Limits** (config, per agent overridable in its frontmatter): agent step 20 min / 60 turns; check 10 min; run
 $5 cost and 2 h wall clock. The per-step SDK `max_budget_usd` = remaining run budget. Limit hits produce
-`error.reason = "limit:agent_timeout" | "limit:agent_turns" | "limit:check_timeout" | "limit:run_cost" | "limit:run_duration"`.
+`error.reason = "killed_outside" (an agent stopped from outside twice, #1490) | "limit:agent_timeout" | "limit:agent_turns" | "limit:check_timeout" | "limit:run_cost" | "limit:run_duration"`.
 
 **`git` processes** (#257): `GitCli.count` / `GitCli.counts` count the processes it starts (the brain's `Vault.git_calls`
 does the same). A step records the number it saw in `git_calls`, the run record keeps the total, and the server log has

@@ -11,7 +11,7 @@ ERROR_REASONS = (
     "retries_exhausted", "step_error", "cancelled", "no_changes", "git_error", "github_error",
     "interrupted", "invalid_workflow", "invalid_output", "verify_failed", "sandbox_failed",
     "limit:agent_timeout", "limit:agent_turns", "limit:check_timeout", "limit:run_cost",
-    "limit:run_duration", "disk_full", "web_refused", "replan",
+    "limit:run_duration", "disk_full", "web_refused", "replan", "killed_outside",
 )
 
 

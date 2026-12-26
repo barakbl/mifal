@@ -726,3 +726,73 @@ def test_answer_first_the_inbox_has_no_pick_and_says_look_at_the_picks_after_the
     run(ctx, 5, 1, "waiting", steps=[st], waiting_step=st.id, waiting_since=ago(30))
     [shown] = items(client, "question")
     assert "Look at mifal's picks" in shown["summary"]
+
+
+# ---- agents stopped from outside (#1490) -----------------------------------------------------------
+
+
+def _deaths(ctx, specs: list[tuple[str, int, bool]], *, command: str = "", by: str = "") -> None:
+    """Record deaths of `(ticket, seq, continued)` in the repo, 1 second apart, starting a minute ago."""
+    import time
+
+    from mifal.runtime import killed_outside as ko
+
+    start = time.time() - 60
+    for i, (ticket, seq, continued) in enumerate(specs):
+        ko.record(RuntimePaths(ctx.project).root, ko.Death(
+            at=start + i, repo="whatever", ticket=ticket, seq=seq, step="04-coder", agent=None, signal=15, continued=continued,
+            role="coder", command=command, by=by,
+        ))
+
+
+def test_four_agents_stopped_together_are_one_card_that_names_the_command(client, ctx):
+    for n in (1479, 1481, 1485, 1486):
+        issue(ctx, n, title=f"Ticket {n}")
+        run(ctx, n, 1, "running")
+    _deaths(ctx, [("1479", 1, True), ("1481", 1, True), ("1485", 1, True), ("1486", 1, True)],
+            command='pkill -f "playwright test"', by="Coder of #1471")
+    got = items(client, "agents_killed")
+    assert len(got) == 1
+    card = got[0]
+    assert card["title"] == "4 agents were stopped from outside" and card["action"] == "open_board"
+    assert card["repo"] == ctx.id and card["link"] == f"/r/{ctx.id}" and card["since"]
+    assert "#1479, #1481, #1485 and #1486" in card["summary"]
+    assert 'pkill -f "playwright test"' in card["summary"] and "Coder of #1471" in card["summary"]
+    assert card["summary"].endswith("They continue by themselves.")
+    counts = client.get("/api/attention").json()["counts"]
+    assert counts["by_kind"]["agents_killed"] == 1
+    assert items(client, "agents_killed", repo=ctx.id) == got  # the repo filter keeps it
+
+
+def test_the_card_says_which_runs_need_a_retry_and_they_have_no_card_of_their_own(client, ctx):
+    for n in (11, 12):
+        issue(ctx, n, title=f"Ticket {n}")
+    run(ctx, 11, 1, "failed", finished=ago(1), error="killed_outside")
+    run(ctx, 12, 1, "running")
+    _deaths(ctx, [("11", 1, True), ("12", 1, True), ("11", 1, False)])
+    card = items(client, "agents_killed")[0]
+    assert "#11 (run 1) was stopped twice: retry it." in card["summary"]
+    assert "mifal found no command" in card["summary"]
+    assert [i["issue_number"] for i in items(client, "run_failed")] == []  # it is in the card
+
+
+def test_the_managers_raw_list_keeps_the_failed_run_the_card_groups(client, ctx):
+    for n in (11, 12):
+        issue(ctx, n, title=f"Ticket {n}")
+    run(ctx, 11, 1, "failed", finished=ago(1), error="killed_outside")
+    run(ctx, 12, 1, "running")
+    _deaths(ctx, [("11", 1, True), ("12", 1, True), ("11", 1, False)])
+    hub = client.app.state.hub
+    raw = attention_mod.build_repo(hub, ctx, ctx.id, None, raw=True)
+    assert [i.issue_number for i in raw if i.kind == "run_failed"] == [11]  # the manager still sees it
+    assert [i.issue_number for i in items(client, "run_failed")] == []  # the displayed list shows the card instead
+
+
+def test_a_run_that_failed_alone_keeps_its_own_card(client, ctx):
+    issue(ctx, 21, title="Alone")
+    run(ctx, 21, 1, "failed", finished=ago(1), error="killed_outside")
+    _deaths(ctx, [("21", 1, True), ("21", 1, False)], command="killall node", by="Coder of #9")  # one agent, twice: no group
+    assert items(client, "agents_killed") == []
+    failed = items(client, "run_failed")
+    assert [i["issue_number"] for i in failed] == [21]
+    assert failed[0]["summary"] == "Run 1 failed: an agent was stopped from outside twice, probably by `killall node` (Coder of #9)"

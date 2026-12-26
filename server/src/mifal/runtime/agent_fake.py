@@ -18,6 +18,8 @@ Script format (YAML)::
         stop_reason: schema_enforcement_failed   # #1349: no valid structured part; the step retries once, then fails
         usage_limit: "You've hit your 5-hour limit · resets 7:20pm (Asia/Jerusalem) (HTTP 429)"   # #398: pauses the run
 
+Issue #1490: `killed_by: 15` (or 1, 2, 9) ends the answer as an error that a signal caused: the step is stopped from outside.
+
 Phase 5: planner default is structured; issue-text markers steer it: `[fake:research]` (3 research questions once,
 when `research` is in the schema's `next` enum), `[fake:ask]` (2 questions until an answer is in the brief),
 `[fake:risk:high]`; `[fake:noop]` makes the default coder change nothing until the person verified. Rules can also
@@ -119,6 +121,8 @@ class _Plan:
     stop_reason: str | None = None  # #1349: `schema_enforcement_failed` ends the answer without a valid structured part
     #: #714: what the fake session "loaded" (the init payload; a script can add `slash_commands`, `skills`, …)
     session: dict[str, Any] | None = None
+    #: #1490: the signal that ended the agent's process (15: stopped from outside); the answer is an error
+    killed_by: int | None = None
 
 
 class FakeAgentRunner:
@@ -235,9 +239,11 @@ class FakeAgentRunner:
                         "commands_changed": []},
         }
         failure = plan.error or edit_error
+        if plan.killed_by:
+            failure = failure or f"Command failed with exit code {128 + plan.killed_by} (exit code: {128 + plan.killed_by})"
         if failure:
             on_trace(TraceEntry(seq=0, ts="", kind="error", text=failure))
-            return AgentResult(status="error", error=failure, **common)
+            return AgentResult(status="error", error=failure, killed_by=plan.killed_by, **common)
         if plan.usage_limit:  # the account's Claude usage limit (#398): the run pauses instead of failing
             on_trace(TraceEntry(seq=0, ts="", kind="error", text=plan.usage_limit))
             return AgentResult(
@@ -289,6 +295,7 @@ class FakeAgentRunner:
             usage_limit=str(merged["usage_limit"]) if merged.get("usage_limit") else None,
             stop_reason=str(merged["stop_reason"]) if merged.get("stop_reason") else None,
             session=merged.get("session") if isinstance(merged.get("session"), dict) else None,
+            killed_by=int(merged["killed_by"]) if merged.get("killed_by") else None,
         )
 
 

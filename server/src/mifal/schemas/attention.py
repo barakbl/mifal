@@ -15,6 +15,7 @@ AttentionKind = Literal[
     "challenger_action",  # #1217: the Challenger did something itself; Undo is the action
     "tip_compare",  # #1309: the effort comparison has enough runs in each hard group
     "lab",  # #1424: an experiment waits for approval, or has a verdict and no decision
+    "agents_killed",  # #1490: several agents were stopped from outside within 10 seconds: one card for all
 ]
 AttentionAction = Literal[
     "answer", "fix_environment", "retry_merge", "retry_run", "mark_reviewed", "approve_brain", "fix_deploy", "fix_setup",

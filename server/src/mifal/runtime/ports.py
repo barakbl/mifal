@@ -766,6 +766,8 @@ class AgentResult:
     schema_failed: bool = False
     #: #1387: how many tool calls the Lab's closed doors refused (None: the request had no closed doors)
     refused_calls: int | None = None
+    #: #1490: the signal that ended the agent's process (1, 2, 9 or 15) when mifal did not ask for it; None otherwise
+    killed_by: int | None = None
 
 
 #: called for every trace entry, in order. The sink (runtime.trace.TraceWriter) assigns `seq`/`ts` if unset,

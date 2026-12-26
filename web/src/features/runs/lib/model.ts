@@ -24,6 +24,7 @@ export function reasonTitle(reason: string): string {
   switch (reason) {
     case 'retries_exhausted': return 'Retries exhausted'
     case 'step_error': return 'A step failed'
+    case 'killed_outside': return 'An agent was stopped from outside, twice'
     case 'invalid_output': return 'An agent returned no usable output'
     case 'cancelled': return 'Cancelled'
     case 'no_changes': return 'The agents made no changes'

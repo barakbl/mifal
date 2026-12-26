@@ -290,6 +290,8 @@ machine for 40 minutes, and the `pgrep -f` pattern matched the waiting shell's o
 
 - Use `-p chaos --chaos-delay` or `scripts/stability.py` for load and timing pressure, never a CPU-burning loop.
 - Run the command in the foreground, or in the background and wait for the tool's completion notice. No `pgrep -f` loop.
+- Do not stop a test run by searching for it (`pkill -f "playwright test"`, `killall node`): the search compares every process of
+  the user, and it once stopped four other agents (#1490). Stop what you started with `mifal agent stop [NAME]`.
 - Mifal marks every process of an agent step (`MIFAL_RUN`, `MIFAL_STEP`, `MIFAL_ROOT`) and stops what is left when the step
   ends (see `docs/manager.md`), but that is the net, not the plan.
 

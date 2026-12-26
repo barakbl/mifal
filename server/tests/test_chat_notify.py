@@ -1006,3 +1006,25 @@ def test_answer_first_a_typed_answer_is_the_first_pick_and_shows_the_picks(env, 
     env.tap(data)
     env.tap(env.say("Final words").buttons[0][0].data)
     assert sent == [["Final words"]]
+
+
+# ---- agents stopped from outside (#1490) ----------------------------------------------------------------
+
+
+def test_agents_stopped_together_are_one_message_without_buttons(env, ctx):
+    import time
+
+    from mifal.runtime import killed_outside as ko
+    from mifal.runtime.paths import RuntimePaths
+
+    for i, ticket in enumerate(("11", "12", "13")):
+        ko.record(RuntimePaths(ctx.project).root, ko.Death(
+            at=time.time() - 30 + i, repo="x", ticket=ticket, seq=1, step="04-coder", agent=None, signal=15, continued=True,
+            role="coder", command='pkill -f "playwright test"', by="Coder of #9",
+        ))
+    env.push()
+    env.push()  # a second pass: nothing more
+    sent = env.fake.sent(ALLOWED)
+    assert len(sent) == 1
+    assert "🛑" in sent[0]["text"] and "Agents stopped from outside" in sent[0]["text"] and "#11, #12 and #13" in sent[0]["text"]
+    assert env.buttons(sent[0]) == []  # nothing to mark reviewed: it only tells
