@@ -5,10 +5,11 @@ import { StatusIcon, STATUS_META } from '@/components/run-status'
 import { Button } from '@/components/ui/button'
 import type { DashLane, DashRun, MergeStageRecord, MergeStageStep } from '@/lib/api/types'
 import { formatCost, formatDuration } from '@/lib/format-run'
+import { useCoarsePointer } from '@/lib/media'
 import { cn } from '@/lib/utils'
 import {
-  DAY, WEEK, barRect, clampSpan, clampView, daySeparators, fmtDateTime, isNowVisible, laneTicket, panBy, pinRunning, runSpan, spanOf, stageRect, ticks, viewFromSpan,
-  visibleRange, xOf, zoomAround, type View,
+  DAY, WEEK, laneBars, clampSpan, clampView, daySeparators, fmtDateTime, isNowVisible, laneTicket, panBy, pinRunning, runSpan, spanOf, ticks, viewFromSpan,
+  visibleRange, xOf, zoomAround, type LaneBars, type View,
 } from './lib/layout'
 import { RunBar } from './RunBar'
 import { StageBar, StageCard } from './StageBar'
@@ -77,6 +78,7 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
     setPan({ start: rolling ? 0 : from - fitSpan * 0.025, spanMs: clampSpan(fitSpan, maxSpan), following: rolling })
   }, [fitKey, rolling, from, fitSpan, maxSpan])
 
+  const coarse = useCoarsePointer()
   const w = width || 800
   const view: View = useMemo(() => {
     const start = pan.following ? now - pan.spanMs * 0.97 : pan.start
@@ -171,6 +173,12 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
   const axis = useMemo(() => ticks(view.start, viewEnd, view.msPerPx), [view, viewEnd])
   const seps = useMemo(() => daySeparators(view.start, viewEnd), [view, viewEnd])
   const nowX = xOf(now, view)
+  const barsCache = new Map<DashLane, LaneBars>()
+  const bars = (lane: DashLane) => {
+    let b = barsCache.get(lane)
+    if (!b) barsCache.set(lane, b = laneBars(lane, now, view, w, coarse))
+    return b
+  }
   const bodyH = lanes.length * ROW_H
   const spanDays = spanOf(view, w) / DAY
 
@@ -233,45 +241,33 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
               {seps.map((t) => <span key={t} aria-hidden data-testid="day-separator" className="absolute inset-y-0 w-px bg-border" style={{ left: xOf(t, view) }} />)}
               {lanes.slice(first, last).map((lane, i) => (
                 <div key={lane.key} data-testid="lane" data-lane={lane.key} className="absolute inset-x-0 border-b border-border/60" style={{ top: (first + i) * ROW_H, height: ROW_H }}>
-                  {lane.runs.map((run) => {
-                    const r = barRect(run, now, view)
-                    if (r.x + r.w < -2 || r.x > w + 2) return null
-                    const x = Math.max(r.x, -2)
-                    return (
-                      <RunBar
-                        key={run.seq}
-                        lane={lane}
-                        run={run}
-                        x={x}
-                        w={Math.min(r.w - (x - r.x), w + 4)}
-                        now={now}
-                        selected={selected === `${lane.repo}:${laneTicket(lane)}:${run.seq}`}
-                        active={hover?.lane === lane && hover.run === run}
-                        onSelect={onSelect}
-                        onActive={onActive}
-                      />
-                    )
-                  })}
-                  {lane.stages.map((stage) => {
-                    const r = stageRect(stage, now, view)
-                    if (r.x + r.w < -2 || r.x > w + 2) return null
-                    const x = Math.max(r.x, -2)
-                    const after = Math.max(-Infinity, ...lane.runs.map((run) => barRect(run, now, view)).filter((b) => b.x <= r.x).map((b) => b.x + b.w))
-                    return (
-                      <StageBar
-                        key={`stage-${stage.n}`}
-                        lane={lane}
-                        stage={stage}
-                        after={after}
-                        x={x}
-                        w={Math.min(r.w - (x - r.x), w + 4)}
-                        now={now}
-                        activeStep={stageHover?.lane === lane && stageHover.stage === stage ? stageHover.step.name : null}
-                        onOpen={openStage}
-                        onActive={onStageActive}
-                      />
-                    )
-                  })}
+                  {bars(lane).runs.map(({ run, x, w: bw }) => (
+                    <RunBar
+                      key={run.seq}
+                      lane={lane}
+                      run={run}
+                      x={x}
+                      w={bw}
+                      now={now}
+                      selected={selected === `${lane.repo}:${laneTicket(lane)}:${run.seq}`}
+                      active={hover?.lane === lane && hover.run === run}
+                      onSelect={onSelect}
+                      onActive={onActive}
+                    />
+                  ))}
+                  {bars(lane).stages.map(({ stage, x, w: bw }) => (
+                    <StageBar
+                      key={`stage-${stage.n}`}
+                      lane={lane}
+                      stage={stage}
+                      x={x}
+                      w={bw}
+                      now={now}
+                      activeStep={stageHover?.lane === lane && stageHover.stage === stage ? stageHover.step.name : null}
+                      onOpen={openStage}
+                      onActive={onStageActive}
+                    />
+                  ))}
                 </div>
               ))}
               {nowX >= 0 && nowX <= w && (
