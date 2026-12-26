@@ -16,7 +16,7 @@ from test_deploy_group import (  # noqa: F401  (fixtures and helpers)
     break_smoke_test, latest, merged, press, root_of, view,
 )
 from test_deploy_manager import commit
-from test_prod_verify_run import finished, live, parked, prod, seed, set_mode, svc  # noqa: F401
+from test_prod_verify_run import finished, live, parked, prod, seed, set_mode, set_paused, svc  # noqa: F401
 
 from mifal.config import load_project
 from mifal.prod import AlreadyLive, LiveUnknown, ProdService
@@ -341,3 +341,178 @@ def test_the_deploy_page_asks_for_a_yes_when_the_commit_has_a_reverted_change_wi
     subprocess.run(["git", "update-ref", "refs/remotes/origin/main", revert_sha], cwd=root, check=True)
     page = live.post(f"{R}/deploy/deploy", json={"sha": after, "confirm": "yes", "confirm_live": ""})
     assert page.status_code == 422 and page.json()["reason"] == "confirm" and calls(prod) == []
+
+
+# -- the guard finds what the log does not say: the person can type the yes ------------------------------------------
+
+
+def test_when_only_deploy_sh_current_disagrees_the_page_shows_it_and_the_yes_deploys(live, prod):
+    set_mode(live, "ask")
+    sha = merged(live, 1471)
+    parked(live, 1471)
+    (prod / "releases" / "rhand").mkdir(parents=True)
+    (prod / "releases" / "rhand" / "db_revision").write_text("rev9\n")
+    (prod / "current").write_text("rhand\n")  # a release made by hand: the log does not know it
+    before = calls(prod)
+    assert view(live)["needs_yes"] is False  # a read never runs the script: the log says the commit is newer
+    assert press(live).status_code == 202  # the guard asks `current` and parks the run
+    parked(live, 1471)
+    assert calls(prod) == before  # nothing was deployed
+    body = view(live)
+    assert body["needs_yes"] is True and body["live"]["known"] is False and body["live"]["reason"]
+    refused = press(live)
+    assert refused.status_code == 422 and refused.json()["reason"] == "confirm" and calls(prod) == before
+
+    assert press(live, confirm="yes").status_code == 202
+    assert finished(live, 1471).status == "succeeded"
+    assert calls(prod) == [*before, f"deploy {sha}"]
+
+
+# -- a restart never lifts the block of a rolled-back change -----------------------------------------------------------
+
+
+def test_a_restart_does_not_release_a_rolled_back_change_whose_revert_did_not_open(live, prod, monkeypatch):
+    ctx = ctx_of(live)
+    _stub_git(ctx, monkeypatch)
+
+    async def no_pr(record):
+        raise _RevertFailed("push failed")
+
+    monkeypatch.setattr(ctx.runtime.recovery, "_open_revert_pr", no_pr)
+    set_mode(live, "ask")
+    for n in (1481, 1482):
+        seed(live, n, "low")
+    good = merged(live, 1481)
+    parked(live, 1481)
+    assert press(live).status_code == 202 and finished(live, 1481).status == "succeeded"
+    break_smoke_test(live)
+    broken = merged(live, 1482)
+    parked(live, 1482)
+    assert press(live).status_code == 202 and finished(live, 1482).status == "failed"
+    body = view(live)
+    (root_of(live) / "smoke" / "api.yaml").unlink()
+    decision = {"deploy": body["failed"]["id"], "action": "rollback", "fix_ticket": 1482, "confirm": True}
+    assert live.post(f"{R}/deploy/merged/decision", json=decision).status_code == 202
+    seq = finished(live, 1482).seq
+    wait_for_sync(lambda: _revert_open(live, 1482, seq), 60)
+
+    async def restart() -> None:
+        ctx.runtime.recovery.reset_stale_markers()
+
+    live.portal.call(restart)
+    assert ctx.runtime.index.load("1482", seq).verify.revert_pending  # the restart did not clear it
+    _nothing_ships(live, prod, [f"deploy {good}", f"deploy {broken}", *rolled_back_to(good)], 1483)
+
+
+# -- the own commit survives a reopen and a retry ------------------------------------------------------------------
+
+
+def test_a_reopened_or_retried_ticket_keeps_its_own_commit_when_a_revert_commit_shipped(live, prod):
+    set_mode(live, "ask")
+    own = merged(live, 1491)
+    parked(live, 1491)
+    rt = ctx_of(live).runtime
+    old = latest(live, 1491)
+    old.verify.sha, old.verify.own_sha = "f" * 40, own  # a revert commit shipped as the run's sha
+    old.status = "failed"
+    from mifal.runtime.runindex import save_record
+
+    save_record(rt.paths, old)
+    rt.index.upsert(old)
+
+    async def reopen() -> None:
+        rt.deploy_group.reopen_rolled_back([1491], None)
+
+    live.portal.call(reopen)
+    again = latest(live, 1491)
+    assert again.seq > old.seq and again.verify.sha == "f" * 40 and again.verify.own == own
+    assert again.verify.wait_for == "rolled_back"
+
+
+# -- the other failed tickets finish with the next deploy that passes --------------------------------------------------
+
+
+def test_after_keep_it_live_a_later_deploy_that_passes_finishes_the_other_failed_tickets(live, prod):
+    set_mode(live, "ask")
+    failed, numbers = _failed_deploy_of_three(live, 1501)
+    decision = {"deploy": failed["id"], "action": "keep", "fix_ticket": 1502, "confirm": True}
+    assert live.post(f"{R}/deploy/merged/decision", json=decision).status_code == 202
+    wait_for_sync(lambda: _fix_runs(live, 1502), 60)
+    (root_of(live) / "smoke" / "api.yaml").unlink()  # the next deploy's smoke test passes
+    newest = merged(live, 1510)
+    parked(live, 1510)
+    before = len(calls(prod))
+    assert press(live).status_code == 202 and finished(live, 1510).status == "succeeded"
+    assert calls(prod)[before:] == [f"deploy {newest}"]
+    for n in (1501, 1503):  # not the picked one: it has its fix run
+        wait_for_sync(lambda n=n: latest(live, n).status == "succeeded", 60)
+        assert latest(live, n).verify.live_note.startswith("Live since")
+    assert latest(live, 1502).status != "succeeded" or _fix_runs(live, 1502)
+    assert len(calls(prod)) == before + 1  # settling deployed nothing
+
+
+# -- a leader that failed in its sandbox does not fail the others --------------------------------------------------------
+
+
+def test_a_failed_leader_sandbox_frees_the_members_instead_of_failing_them(live, prod):
+    set_mode(live, "ask")
+    first = merged(live, 1521)
+    parked(live, 1521)
+    merged(live, 1522)
+    parked(live, 1522)
+    rt = ctx_of(live).runtime
+    leader, member = latest(live, 1522), latest(live, 1521)
+    member.verify.wait_for, member.verify.deploy_id, member.verify.awaiting_approval = "group", f"1522-{leader.seq}", False
+    from mifal.runtime.runindex import save_record
+    from mifal.schemas import RunError
+
+    leader.status, leader.error = "failed", RunError(reason="sandbox_failed", message="the sandbox failed", step=None)
+    for r in (member, leader):
+        save_record(rt.paths, r)
+        rt.index.upsert(r)
+
+    async def ended() -> None:
+        rt.deploy_group.on_run_ended("1522", leader.seq)
+
+    live.portal.call(ended)
+    freed = latest(live, 1521)
+    assert freed.status == "waiting" and freed.verify.awaiting_approval and freed.verify.wait_for == ""
+    assert freed.error is None and calls(prod) == [] and first
+
+
+# -- a failed or running recovery action keeps the failed deploy visible ---------------------------------------------
+
+
+@pytest.mark.parametrize("recovery,visible", [("toggle_failed", True), ("rollback_failed", True), ("rolling_back", True),
+                                               ("toggled_off", False)])
+def test_only_a_resolved_recovery_decides_a_failed_deploy(live, prod, recovery, visible):
+    set_mode(live, "ask")
+    failed, numbers = _failed_deploy_of_three(live, 1541)
+    rt = ctx_of(live).runtime
+    ticket, _, seq = failed["id"].partition("-")
+    leader = rt.index.load(ticket, int(seq))
+    leader.verify.recovery = recovery
+    from mifal.runtime.runindex import save_record
+
+    save_record(rt.paths, leader)
+    rt.index.upsert(leader)
+    assert (view(live)["failed"] is not None) is visible
+
+
+# -- Pause all deploys: a queued run holds no merge line -------------------------------------------------------------
+
+
+def test_a_queued_run_under_pause_all_deploys_does_not_hold_the_merge_line(live, prod):
+    set_mode(live, "auto")
+    set_paused(live, True)
+    try:
+        merged(live, 1551)
+        rt = ctx_of(live).runtime
+        assert latest(live, 1551).status == "queued"
+
+        async def holds() -> bool:
+            return bool(rt._line_runs(-1))
+
+        assert live.portal.call(holds) is False
+    finally:
+        set_paused(live, False)

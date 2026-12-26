@@ -164,7 +164,16 @@ that ticket later doesn't revert the revert). **While the revert PR of a rolled-
 change ships**: not the button (also when the picked ticket is the leader or the deploy had one ticket), not an automatic deploy
 (it asks), not the Deploy page (409 `revert_open`; once the revert is on main a commit that has the change but not the revert
 needs the typed yes). This holds from the moment Roll back is pressed (`revert_pending` on the run), from the card, the run
-page, Telegram or the Deploy page.
+page, Telegram or the Deploy page. **A restart never lifts it**: the block ends only when the revert commit is on the base
+branch (a revert made by hand counts; mifal looks at every run, not only the latest ones). Every revert PR is merged with the message
+"This reverts commit <sha>." and the base branch is fetched after it, so the revert is found whatever the repo's squash setting is.
+**What the guard finds that the release log does not say** (a release made outside mifal, a failing `deploy.sh current`, a restart
+in the middle of a deploy) is kept in `.mifal/runtime/prod/live_guard.json` until the log has a newer entry: the button, the Deploy
+page and the CLI then show that live version as unknown or on another line of history, with both commits, and the typed "yes" is
+for exactly it. A commit the live one contains is never deployed, also with a "yes". **A failed Toggle off, a failed rollback or one
+that is still running** keeps the failed deploy and its panel visible; only a resolved outcome (rolled back, toggled off, kept) decides it.
+**A leader that fails in its sandbox** (nothing was deployed) frees the members: Ask tickets wait again, Auto tickets are queued and
+a new leader is chosen. **Pause all deploys**: a queued run does not hold the merge line.
 
 The rest of this section describes the machinery behind those actions (the decision rule, the rollback, the revert PR and the
 fix run). It starts by itself only for a failed **sandbox** test where the person chose "Fix run" (nothing was deployed then).

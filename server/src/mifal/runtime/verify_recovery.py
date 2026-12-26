@@ -346,6 +346,7 @@ class VerifyRecovery:
             self._save(record)
             self._notify("revert_pr", record)
             await self._merge_revert(record, number)
+            await self._fetch_base(gh, git)  # `origin/<base>` must show the revert now: it lifts the block on the button
         except (GitError, GitHubError, _RevertFailed) as exc:
             msg = f"The revert PR could not be merged: {exc}"
             info.recovery = "revert_failed"
@@ -359,6 +360,13 @@ class VerifyRecovery:
         self._end(record, step, t0, True, f"Revert PR #{info.revert_pr} merged: main matches prod")
         self._audit(record, "revert_merged", f"Revert PR #{info.revert_pr} merged", pr=info.revert_pr)
         return True
+
+    async def _fetch_base(self, gh: Any, git: Any) -> None:
+        try:
+            base = load_settings(self.rt.project).base_branch or (await asyncio.to_thread(gh.repo)).default_branch
+            await asyncio.to_thread(git.fetch, base)
+        except (GitError, GitHubError):
+            log.warning("could not fetch the base branch after the revert merge", exc_info=True)
 
     async def _open_revert_pr(self, record: RunRecord) -> int | None:
         info = record.verify
@@ -409,7 +417,9 @@ class VerifyRecovery:
             if pr.mergeable is False or pr.mergeable_state == "dirty":
                 raise _RevertFailed(f"PR #{number} has merge conflicts")
             if pr.mergeable_state in mm._OK_STATES:
-                await asyncio.to_thread(gh.merge_pr, number, method, pr.head_sha)
+                # the message carries the full sha, whatever the repo's squash setting: it is how the revert is found
+                await asyncio.to_thread(gh.merge_pr, number, method, pr.head_sha, None,
+                                        f"This reverts commit {record.verify.own}." if record.verify else None)
                 return
             kind, detail = await asyncio.to_thread(mm._blocker, gh, pr)
             if kind not in ("pending", "unknown", "behind"):
@@ -657,11 +667,8 @@ class VerifyRecovery:
                 continue
             record = self.rt.index.load(summary.ticket, summary.seq)
             info = record.verify
-            if info is not None and info.revert_pending and not info.revert_pr:
-                info.revert_pending = False  # the restart came before any revert PR existed: nothing is open to wait for
-                self._save(record)
-                self._audit(record, "interrupted", "The revert of this ticket did not start before the restart; revert it by hand")
-                fixed += 1
+            # a pending revert with no PR is NOT cleared here: the block stays until the revert commit is on the base
+            # branch (`DeployGroup._revert_state` sees one made by hand); a restart never lifts it
             if info is None or info.recovery not in BUSY:
                 continue
             info.recovery = None

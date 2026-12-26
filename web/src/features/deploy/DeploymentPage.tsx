@@ -33,7 +33,7 @@ function LiveCheckBlock({ check, sha, value, onChange, disabled }: { check: Depl
   if (check.relation === 'newer') return null
   if (check.relation === 'contained') {
     return (
-      <p role="alert" data-testid="deploy-live-contained" className="flex items-start gap-1.5 text-sm text-status-warn-text">
+      <p id="deploy-live-check" role="alert" data-testid="deploy-live-contained" className="flex items-start gap-1.5 text-sm text-status-warn-text">
         <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
         <span className="min-w-0 break-words">{short(sha)} is already live{check.live_release ? ` (release ${check.live_release})` : ''}. Nothing is deployed; use Rollback to go back.</span>
       </p>
@@ -41,7 +41,7 @@ function LiveCheckBlock({ check, sha, value, onChange, disabled }: { check: Depl
   }
   const unknown = check.relation === 'unknown'
   return (
-    <section data-testid="deploy-live-check" data-relation={check.relation} aria-label="What is live" className="space-y-2 rounded-xl border border-status-warn/40 bg-status-warn/5 p-3 text-sm sm:p-4">
+    <section id="deploy-live-check" data-testid="deploy-live-check" data-relation={check.relation} aria-label="What is live" className="space-y-2 rounded-xl border border-status-warn/40 bg-status-warn/5 p-3 text-sm sm:p-4">
       <p className="flex items-start gap-1.5 font-medium text-status-warn-text">
         <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
         <span className="min-w-0 break-words">{unknown ? 'mifal cannot tell what is live.' : 'The live version is on another line of history than this commit.'}</span>

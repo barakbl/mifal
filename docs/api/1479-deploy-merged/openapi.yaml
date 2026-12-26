@@ -120,6 +120,39 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
               example: {detail: '#99 is not in this deploy', reason: unknown_ticket}
+  /api/repos/{repo}/deploy/deploy:
+    post:
+      summary: Deploy a listed commit from the Deploy page (a part of the waiting tickets). Goes through the same guard as the button.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sha]
+              properties:
+                sha: {type: string}
+                exclude: {type: array, items: {type: string}}
+                confirm: {type: string, description: 'The yes for an unverified commit (the sandbox warning).'}
+                confirm_live: {type: string, description: 'A second yes, only for a live version that is unknown or on another line of history. The sandbox yes does not count here.'}
+                sandbox: {type: string}
+      responses:
+        '202':
+          description: The job started.
+        '409':
+          description: 'Not started. reason: busy, already_live (the live commit contains it: use Rollback), revert_open (a rolled-back change is not reverted on the base branch yet).'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'abc1234 is already live (commit abc1234): nothing to deploy; use Rollback to go back', reason: already_live}
+        '422':
+          description: 'confirm: the live version is unknown or on another line of history (or the commit still contains a rolled-back change whose revert is not in it) and confirm_live is not "yes".'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'mifal cannot tell what is live: type "yes" to deploy anyway', reason: confirm}
   /api/repos/{repo}/runs/{ticket}/{seq}/approve-deploy:
     post:
       deprecated: true
@@ -252,6 +285,10 @@ components:
         needs_yes: {type: boolean}
         risk: {$ref: '#/components/schemas/Risk'}
         tickets: {type: array, items: {$ref: '#/components/schemas/WaitingTicket'}}
+        held:
+          type: array
+          items: {$ref: '#/components/schemas/WaitingTicket'}
+          description: Waiting tickets whose sandbox test failed or is on hold but whose commit is inside the target. They ship too, so the person types yes.
         other_commits: {type: integer, description: Commits in the range that belong to no waiting ticket.}
         lost: {type: array, items: {$ref: '#/components/schemas/CommitRef'}, description: Live commits the target does not contain.}
         held: {type: array, items: {$ref: '#/components/schemas/WaitingTicket'}, description: Waiting tickets whose sandbox test failed or is on hold but whose commit is inside the target. They ship too, so needs_yes is true.}

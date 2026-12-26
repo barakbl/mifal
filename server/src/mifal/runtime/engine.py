@@ -1594,7 +1594,10 @@ class Runtime:
         A run that waits for a person (an approval, a sandbox question) does not: the next PRs merge and join the group.
         A deploy that runs holds the line for everyone, whoever merged last."""
         try:
-            runs = [r for r in prod_verify.open_verify_runs(self.index) if r.status != "waiting"]
+            paused = prod_verify.deploys_paused(self.project)
+            # under "Pause all deploys" a queued run is held back by the kill switch: it does not hold the line
+            runs = [r for r in prod_verify.open_verify_runs(self.index)
+                    if r.status != "waiting" and not (paused and r.status == "queued")]
         except Exception:  # noqa: BLE001 - never hold the line on a read that fails
             log.exception("could not read the verify runs of #%s", holder)
             return []
@@ -2036,10 +2039,12 @@ class Runtime:
 
     def queue_verify(
         self, number: int, workflow_id: str, sha: str, pr_number: int | None = None, force: bool = False,
+        own: str = "",
     ) -> RunRecord | None:
         """After a merge: start the task's `verify` run. None when this board does not verify (no Prod verify node, mode
         Off, or no `.mifal/prod/`). Ask mode parks the run until `approve_deploy`. `force`: a person retries a failed
-        verify, so the same merge is verified again."""
+        verify, so the same merge is verified again. `own`: the ticket's own commit
+        when `sha` is a revert commit that shipped for it, so a later rollback never reverts the revert."""
         try:
             _, version = self.load_active(workflow_id)
         except (WorkflowNotFound, WorkflowInactive):
@@ -2054,7 +2059,7 @@ class Runtime:
         latest = self.index.latest_for_issue(number)
         # with a sandbox the approval is asked after the sandbox passed (and shows its result), not up front
         info = VerifyInfo(
-            sha=sha, pr=pr_number, mode=mode, suites=list(node.suites), wait_s=node.wait_s, on_failure=node.on_failure,
+            sha=sha, own_sha=own if own and own != sha else "", pr=pr_number, mode=mode, suites=list(node.suites), wait_s=node.wait_s, on_failure=node.on_failure,
             awaiting_approval=mode == "ask" and not sandbox_mod.names(self.project), toggle=self._plan_toggle(number),
         )
         record = self.create_run(
@@ -2132,7 +2137,8 @@ class Runtime:
             return summarize(record)
         if record.workflow_id is None:
             raise RecoveryRefused("The run has no workflow")
-        again = self.queue_verify(number, record.workflow_id, record.verify.sha, record.verify.pr, force=True)
+        again = self.queue_verify(number, record.workflow_id, record.verify.sha, record.verify.pr, force=True,
+                                  own=record.verify.own)
         if again is None:
             raise RecoveryRefused("This board does not verify (Prod verify is off or prod is not set up)")
         append_event(self.paths, again.ticket, again.seq, "info", f"Retry of verify run {record.seq}")

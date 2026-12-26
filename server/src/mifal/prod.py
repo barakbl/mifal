@@ -285,9 +285,11 @@ class ProdService:
         if live.sha is None:
             if confirm_live == "unknown":
                 return  # the person saw that it is not known and typed "yes"
+            live_version.note_guard(self.project, live)
             raise LiveUnknown(f"mifal cannot tell what is live ({live.reason})", None, "unknown")
         relation = await asyncio.to_thread(live_version.compare, GitCli(self.project.root), live.sha, sha)
         if relation == "newer":
+            live_version.clear_guard(self.project)
             return
         if relation == "contained":
             raise AlreadyLive(
@@ -295,6 +297,7 @@ class ProdService:
                 live.sha, live.release)
         if confirm_live and confirm_live == live.sha:
             return  # the person saw exactly this live version and typed "yes"
+        live_version.note_guard(self.project, live)
         why = "is on another line of history than" if relation == "diverged" else "cannot be compared with"
         raise LiveUnknown(f"{sha[:7]} {why} the live commit {live.sha[:7]}: nothing deployed", live.sha, relation)
 

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from .. import deploy_manager, live_version, prod_verify
 from ..prod import ProdService
 from ..repo_base import base_branch_of
-from ..schemas import RunError, RunRecord
+from ..schemas import RunError, RunRecord, VerifyInfo
 from ..schemas.deploy_group import (
     Blocked, CommitRef, DeployMergedStarted, DeployMergedView, FailedDeploy, LiveVersion, RunningDeploy, TargetCommit,
     WaitingTicket,
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("mifal.runtime")
 
+_UNRESOLVED = ("rolling_back", "toggling", "toggle_failed", "rollback_failed")  # `VerifyInfo.recovery` that decides nothing
 _RISK = {"low": 0, "medium": 1, "high": 2}
 
 
@@ -196,6 +197,63 @@ class DeployGroup:
             if live_version.compare(git, live.sha, r.verify.sha) == "contained":
                 self._finish_live(r, live)
                 done.append(r)
+        done += self._finish_kept(live, git)
+        return done
+
+    def _decided_failure(self, rec: RunRecord) -> RunRecord | None:
+        """The leader of the failed deploy `rec` was part of, when a person decided to leave it live (keep it, toggle
+        off); None while undecided, after a rollback, or when `rec` did not fail in a deploy."""
+        info = rec.verify
+        if info is None or rec.status != "failed" or not info.deploy_id:
+            return None
+        leader = rec
+        if info.deploy_id != deploy_id_of(rec):
+            ticket, _, seq = info.deploy_id.partition("-")
+            try:
+                leader = self.rt.index.load(ticket, int(seq))
+            except (LookupError, ValueError, OSError):
+                return None
+        lv = leader.verify
+        if lv is None or lv.recovery == "rolled_back" or lv.revert_pr or lv.revert_pending:
+            return None
+        if info.decision == "keep" or lv.decision == "keep" or lv.recovery == "toggled_off":
+            return leader
+        return None
+
+    def _finish_kept(self, live: live_version.Live, git: GitCli) -> list[RunRecord]:
+        """A deploy that passed ships the tickets of an earlier failed deploy that a person left live (Keep it live, Toggle
+        off): each gets a new run that ends at once as live. The failed run is not rewritten; a ticket with a newer run
+        (the fix run) or one that was rolled back is skipped."""
+        if live.sha is None:
+            return []
+        history: list | None = None
+        done: list[RunRecord] = []
+        seen: set[str] = set()
+        for rec in self.rt.index.records_of_kind("verify", status="failed"):  # newest first
+            if rec.ticket in seen:
+                continue
+            seen.add(rec.ticket)
+            info = rec.verify
+            leader = self._decided_failure(rec)
+            if info is None or leader is None or leader.verify is None or rec.workflow_id is None:
+                continue
+            newest = self.latest_verify(int(rec.ticket)) if rec.ticket.isdigit() else None
+            if newest is None or newest.seq != rec.seq:
+                continue  # a newer run exists (the fix run, or a retry)
+            if live.sha == leader.verify.sha or live_version.compare(git, live.sha, info.sha) != "contained":
+                continue
+            if history is None:
+                history = ProdService(self.rt.project, self.rt.engine).history(200)
+            since = leader.started_at or leader.created_at
+            if not any(e.action in ("deploy", "rollback") and e.result == "ok" and e.sha != leader.verify.sha
+                       and live_version._later(e.at, since) for e in history):
+                continue  # no later deploy that worked: the kept release is still the live one
+            again = self.rt.create_run(
+                "verify", rec.ticket, workflow_id=rec.workflow_id, issue_ref=rec.issue, pr=rec.pr,
+                verify=VerifyInfo(sha=info.sha, own_sha=info.own_sha, pr=info.pr, mode=info.mode, suites=list(info.suites),
+                                  wait_s=info.wait_s, on_failure=info.on_failure, toggle=info.toggle))
+            self._finish_live(again, live)
+            done.append(again)
         return done
 
     def _unproven(self, live: live_version.Live) -> set[str]:
@@ -318,7 +376,7 @@ class DeployGroup:
                 view.lost = [CommitRef(sha=s, subject=subj) for s, subj in live_version.lost(git, live.sha, target_sha)]
             if view.state != "running":
                 view.state = "waiting"
-            digest = "|".join([live.sha or "-", target_sha, *(f"{t.number}:{t.seq}:{t.sha}" for t in [*view.tickets, *view.held])])
+            digest = "|".join([live.sha or "-", live.reason, target_sha, *(f"{t.number}:{t.seq}:{t.sha}" for t in [*view.tickets, *view.held])])
             view.expect = hashlib.sha1(digest.encode()).hexdigest()[:12]
             if view.paused:
                 view.blocked = Blocked(reason="paused", text="All deploys are paused (Settings → Pause all deploys)")
@@ -364,12 +422,10 @@ class DeployGroup:
         """A ticket that was rolled back and is being taken out of main: when the target still contains its change but
         not its revert, the revert commit ships instead (`revert_sha`). `open` while its revert PR is not merged yet
         (a rollback is under way, the PR is open or its merge failed): nothing that contains the change ships then."""
-        revert_sha: str | None = None
+        merged: list[str] = []
         revert_open = False
-        for summary in self.rt.index.list(limit=60):
-            if summary.kind != "verify":
-                continue
-            info = self.rt.index.load(summary.ticket, summary.seq).verify
+        for record in self.rt.index.records_of_kind("verify"):  # all of them: a stuck revert must outlive any amount of activity
+            info = record.verify
             if info is None or not (info.revert_pr or info.revert_pending):
                 continue
             own = info.own  # the ticket's own commit, not the revert commit that may have shipped as `sha`
@@ -394,8 +450,23 @@ class DeployGroup:
                     continue
             except GitError:
                 continue
-            revert_sha = found
-        return revert_sha, revert_open and revert_sha is None
+            if found not in merged:
+                merged.append(found)
+        if revert_open:  # any open revert blocks, whatever else is merged
+            return None, True
+        if not merged:
+            return None, False
+        for cand in merged:  # one commit that contains all the merged reverts, else the newest found
+            if all(o == cand or self._contains(git, cand, o) for o in merged):
+                return cand, False
+        return merged[0], False
+
+    @staticmethod
+    def _contains(git: GitCli, newer: str, older: str) -> bool:
+        try:
+            return git.is_ancestor(older, newer)
+        except GitError:
+            return False
 
     @staticmethod
     def _subject(git: GitCli, sha: str) -> str:
@@ -417,7 +488,8 @@ class DeployGroup:
             if (record.error is not None and record.error.reason == "sandbox_failed") or not any(
                     s.node_id == "deploy" for s in record.steps):
                 continue  # nothing was deployed: the sandbox "Fix run" path owns this failure
-            if info.decision or info.recovery:
+            # only a resolved outcome decides it: a failed or running action keeps the failure (and its panel) visible
+            if info.decision or (info.recovery and info.recovery not in _UNRESOLVED):
                 return None
             if self._retried_ok(record):
                 return None
@@ -532,7 +604,20 @@ class DeployGroup:
         for member in self.members_of(leader):
             info = member.verify
             assert info is not None
-            if leader.status == "failed":
+            if leader.status == "failed" and self._nothing_deployed(leader):
+                # the leader's sandbox failed before any deploy: the members did nothing wrong. Ask members wait for a
+                # person again; automatic ones go back to the queue so a new leader is picked
+                info.wait_for, info.leader, info.deploy_id, info.deploy_tickets = "", None, "", []
+                if info.mode == "auto":
+                    info.awaiting_approval, info.approved_at = False, None
+                    end_wait(member)
+                    member.status = "queued"
+                    self._save(member, f"The sandbox of #{leader.ticket} failed before any deploy: this one is queued again")
+                    self.rt.wake()
+                else:
+                    info.awaiting_approval = True
+                    self._save(member, "Waits for the next deploy")
+            elif leader.status == "failed":
                 member.error = RunError(reason=leader.error.reason if leader.error else "verify_failed",
                                         message=leader.error.message if leader.error else "The deploy failed",
                                         step=None)
@@ -556,6 +641,13 @@ class DeployGroup:
                     self._save(member, "Waits for the next deploy")
         self.settle()
         self._release_orphans()
+
+    @staticmethod
+    def _nothing_deployed(leader: RunRecord) -> bool:
+        """The run failed in its sandbox stage, or before any deploy step: nothing reached prod."""
+        if leader.error is not None and leader.error.reason == "sandbox_failed":
+            return True
+        return not any(s.node_id == "deploy" for s in leader.steps)
 
     def _reached(self, sha: str, leader_sha: str) -> bool:
         """The leader's deploy ships `sha`. When git cannot answer (a commit it does not have) the ticket was selected
@@ -595,7 +687,7 @@ class DeployGroup:
             old = self.latest_verify(n)
             if n == keep or old is None or old.verify is None or old.workflow_id is None:
                 continue
-            again = self.rt.queue_verify(n, old.workflow_id, old.verify.sha, old.verify.pr, force=True)
+            again = self.rt.queue_verify(n, old.workflow_id, old.verify.sha, old.verify.pr, force=True, own=old.verify.own)
             if again is None or again.verify is None or is_finished(again.status):
                 continue
             again.verify.awaiting_approval, again.verify.wait_for, again.verify.approved_at = True, "rolled_back", None
