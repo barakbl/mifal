@@ -12,7 +12,7 @@ from mifal.settings import save_repo_settings
 TOKEN = "prodtok-9f8e7d6c5b4a3210"
 
 # State: <state>/releases/<name>/db_revision, <state>/current, <state>/log (one line per call).
-# <state>/mode picks the behaviour: ok (default) | sleep | badjson | nojson | schema | leak | exit1
+# <state>/mode picks the behaviour: ok (default) | faildeploy (only `deploy` fails) | sleep | badjson | nojson | schema | leak | exit1
 FAKE_SCRIPT = """\
 #!/usr/bin/env bash
 STATE="{state}"
@@ -23,6 +23,7 @@ emit() {{ python3 -c 'import json,sys; print(json.dumps(dict(status=sys.argv[1],
 case "$MODE" in
   sleep) echo $$ > "$STATE/pid"; sleep 30; exit 0 ;;
   badjson) echo '{{not json'; exit 0 ;;
+  faildeploy) [ "$1" = deploy ] && {{ echo 'boom: the deploy broke'; exit 3; }} ;;
   nojson) echo 'boom: something broke'; exit 3 ;;
   schema) echo '{{"status": "maybe"}}'; exit 0 ;;
   leak) emit ok r1 rev "token is ${{PROD_ADMIN_TOKEN:-unset}}"; echo "stderr ${{PROD_ADMIN_TOKEN:-}}" >&2; exit 0 ;;
@@ -48,8 +49,21 @@ esac
 """
 
 
-def setup_prod(project: Project, state: Path, *, timeout_s: int = 20, env_allow: list[str] | None = None) -> Path:
-    """Write a fake deploy.sh + prod.yaml under `.mifal/prod/`; returns the state dir."""
+def seed_live(project: Project, state: Path, sha: str, release: str = "rbase") -> None:
+    """`sha` is live: the release log and the fake script's `current` both say so (an empty log means "unknown")."""
+    from mifal.prod import ProdService
+    from mifal.schemas import ProdResult
+
+    (state / "releases" / release).mkdir(parents=True, exist_ok=True)
+    (state / "releases" / release / "db_revision").write_text("rev0\n")
+    (state / "current").write_text(release + "\n")
+    ProdService(project)._record("deploy", ProdResult(status="ok", release=release, url="https://prod.example"), sha=sha)
+
+
+def setup_prod(project: Project, state: Path, *, timeout_s: int = 20, env_allow: list[str] | None = None,
+               live: bool = False) -> Path:
+    """Write a fake deploy.sh + prod.yaml under `.mifal/prod/`; returns the state dir. `live`: the repo's HEAD is
+    what is live (release log and `current`), so a later commit is plainly newer; False (the default) leaves the live version unknown: the first deploy needs a typed yes."""
     d = project.mifal_dir / "prod"
     d.mkdir(parents=True, exist_ok=True)
     state.mkdir(parents=True, exist_ok=True)
@@ -60,6 +74,12 @@ def setup_prod(project: Project, state: Path, *, timeout_s: int = 20, env_allow:
     )
     if env_allow is not None:
         save_repo_settings(project, RepoSettings(env_allow=env_allow))
+    if live:
+        import subprocess
+
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=project.root, capture_output=True, text=True)
+        if head.returncode == 0 and head.stdout.strip():
+            seed_live(project, state, head.stdout.strip())
     return state
 
 
@@ -67,6 +87,11 @@ def set_mode(state: Path, mode: str) -> None:
     (state / "mode").write_text(mode)
 
 
-def calls(state: Path) -> list[str]:
+def all_calls(state: Path) -> list[str]:
     p = state / "log"
     return p.read_text().splitlines() if p.exists() else []
+
+
+def calls(state: Path) -> list[str]:
+    """What the script was called with, without the bare `current` questions the guard asks before each deploy."""
+    return [c for c in all_calls(state) if c != "current"]

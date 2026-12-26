@@ -115,7 +115,9 @@ code as the app's buttons:
 - **Limits.** At most one message per item. When more than 5 new items are found within a minute they are sent as one
   summary message (no buttons) instead.
 - **Who.** Only chats in the allow-list get a message, and only they can press a button. Prod verify messages are
-  separate and unchanged. Callbacks: `i:<item>:<a|r|m|v|wr|wa|ws|wd>` (Answer, Retry, Retry merge, Mark reviewed; web access: this run, always, always `*.suffix`, deny), `iy:<item>`
+  separate: a waiting deploy has one **Open the deploy list** button (`dl:<repo>`), which shows what goes live and one
+  **Deploy all merged** button (`dm:<repo>:<digest>`); a list that changed since the message was sent is shown again and asked
+  again, an unknown live version is never deployed from Telegram, and an old per-ticket button (`d:`) never deploys (docs/prod.md). Callbacks: `i:<item>:<a|r|m|v|wr|wa|ws|wd>` (Answer, Retry, Retry merge, Mark reviewed; web access: this run, always, always `*.suffix`, deny), `iy:<item>`
   (send the confirmed answer), `in:<item>` (cancel).
 
 ## The `ChatService` contract

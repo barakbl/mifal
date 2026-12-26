@@ -101,6 +101,10 @@ class CardVerify(BaseModel):
     rolled_back_to: str | None = None
     revert_pr: int | None = None
     fix_seq: int | None = None
+    #: Deploy all merged: what a waiting card waits for, the other tickets of its deploy and "Live since ..."
+    wait_for: str = ""
+    deploy_tickets: list[int] = Field(default_factory=list)
+    live_note: str = ""
 
 
 class BlockerRef(BaseModel):

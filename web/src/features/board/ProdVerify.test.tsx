@@ -22,7 +22,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       getWorkflowBoard: vi.fn(), getRuntime: vi.fn(), moveIssue: vi.fn(), cancelIssue: vi.fn(), retryIssue: vi.fn(), getIssue: vi.fn(),
       listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(), listRuns: vi.fn(), listRepos: vi.fn(), getProdVerify: vi.fn(), setProdVerify: vi.fn(),
-      approveDeploy: vi.fn(), verifyAction: vi.fn(), sandboxDecision: vi.fn(),
+      getDeployMerged: vi.fn().mockResolvedValue({ state: 'empty', configured: true }), verifyAction: vi.fn(), sandboxDecision: vi.fn(),
     },
   }
 })
@@ -76,7 +76,6 @@ function setup(board: Board) {
   m.listRepos.mockResolvedValue(REPOS)
   m.getProdVerify.mockResolvedValue({ mode: board.prod_verify_mode, available: true, paused: !!board.deploys_paused })
   m.setProdVerify.mockImplementation(async (_r: string, _w: string, mode: string) => ({ mode, available: true, paused: false }))
-  m.approveDeploy.mockResolvedValue({})
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <ThemeProvider>
@@ -235,13 +234,14 @@ describe('Prod verify board', () => {
     expect(within(screen.getByTestId('card-71')).queryByTestId('test-time-71')).not.toBeInTheDocument()
   })
 
-  it('Ask mode: Approve deploy on the card calls the API once', async () => {
+  it('Ask mode: a waiting card has no button of its own and links to the one deploy button', async () => {
     setup(prodBoard())
     const block = within(await screen.findByTestId('verify-71'))
-    expect(block.getByText('Waiting for approval')).toBeInTheDocument()
-    await userEvent.click(block.getByTestId('approve-deploy-71'))
-    await waitFor(() => expect(m.approveDeploy).toHaveBeenCalledWith('test', '71', 2))
-    expect(screen.queryByTestId('approve-deploy-72')).not.toBeInTheDocument()
+    expect(block.getByText('Waiting for the next deploy')).toBeInTheDocument()
+    expect(block.getByTestId('verify-waits-71')).toHaveTextContent('Goes live with the next deploy')
+    expect(block.getByRole('link', { name: 'Open the Deploy all merged button' })).toHaveAttribute('href', '/r/test/deploy')
+    expect(block.queryByTestId('approve-deploy-71')).not.toBeInTheDocument()
+    expect(block.queryByTestId('cancel-deploy-71')).not.toBeInTheDocument()
   })
 
   it('the autonomy control saves Off / Ask / Auto', async () => {

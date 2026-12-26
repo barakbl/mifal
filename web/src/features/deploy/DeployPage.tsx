@@ -12,6 +12,7 @@ import type { DeployCommit, DeployedCommit, DeployManagerView } from '@/lib/api/
 import { formatRelative } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { DeployMerged } from './DeployMerged'
 import { JobPanel, Pill, short } from './DeployShared'
 
 /** The last deployed commit: history, shown for context. Not selectable. */
@@ -102,6 +103,7 @@ export default function DeployPage() {
           <p role="alert" data-testid="deploy-error" className="break-words text-sm text-status-fail-text">Couldn’t load the commits: {(q.error as Error | null)?.message ?? 'unknown error'}</p>
         ) : (
           <>
+            <DeployMerged />
             {view.last_deployed ? <LastDeployed last={view.last_deployed} count={view.deployments.length} /> : null}
             <p className="text-sm text-muted-foreground">
               {view.commits.length ? <>{view.commits.length} commit{view.commits.length === 1 ? '' : 's'} on <code className="font-mono">{view.base}</code> {view.commits.length === 1 ? 'is' : 'are'} not deployed yet, newest first. Pick the one to ship: everything up to it goes out.</> : null}

@@ -3,6 +3,8 @@ import type {
   DeployAgentTask,
   DeployChatMessage,
   DeployJob,
+  DeployMergedView,
+  MergedAction,
   DeployManagerView,
   DeployRelease,
   DeployedCommit,
@@ -14,7 +16,6 @@ import type {
   ProdStatus,
   ProdVerifyMode,
   ProdVerifySettings,
-  RunSummary,
   SmokeCardView,
   SmokeRunView,
   TogglesSetupReveal,
@@ -26,8 +27,13 @@ export const prodApi = {
   getProdVerify: (repo: string, workflow: string) => req<ProdVerifySettings>('GET', r(repo, `/workflows/${workflow}/prod-verify`)),
   setProdVerify: (repo: string, workflow: string, mode: ProdVerifyMode) =>
     req<ProdVerifySettings>('PUT', r(repo, `/workflows/${workflow}/prod-verify`), { mode }),
-  approveDeploy: (repo: string, ticket: string, seq: number) =>
-    req<RunSummary>('POST', r(repo, `/runs/${ticket}/${seq}/approve-deploy`)),
+  /** Deploy all merged: what the one button would ship (never runs deploy.sh) */
+  getDeployMerged: (repo: string) => req<DeployMergedView>('GET', r(repo, '/deploy/merged')),
+  /** `expect` is the list the person saw; `confirm` is "yes" when mifal cannot tell what is live */
+  deployMerged: (repo: string, expect: string, confirm = '') =>
+    req<{ id: string; sha: string; tickets: number[] }>('POST', r(repo, '/deploy/merged'), { expect, confirm }),
+  decideDeployMerged: (repo: string, deploy: string, action: MergedAction, fixTicket: number | null) =>
+    req<{ deploy: string; action: MergedAction; fix_ticket: number | null }>('POST', r(repo, '/deploy/merged/decision'), { deploy, action, fix_ticket: fixTicket, confirm: true }),
   /** URL of a file of a manual smoke run (smoke.json, an artifact) */
   smokeRunFileUrl: (repo: string, id: string, name: string) =>
     r(repo, `/prod/smoke/runs/${enc(id)}/files/${name.split('/').map(enc).join('/')}`),
@@ -46,7 +52,7 @@ export const prodApi = {
   /** `sandbox` is the sandbox to verify in ("" = the default one) */
   startDeployVerify: (repo: string, sha: string, exclude: string[] = [], sandbox = '') => req<DeployJob>('POST', r(repo, '/deploy/verify'), { sha, exclude, sandbox }),
   /** `confirm` is "yes" typed by the person: the server needs it for a commit that was not verified in a sandbox */
-  startDeploy: (repo: string, sha: string, exclude: string[] = [], confirm = '') => req<DeployJob>('POST', r(repo, '/deploy/deploy'), { sha, exclude, confirm }),
+  startDeploy: (repo: string, sha: string, exclude: string[] = [], confirm = '', confirmLive = '') => req<DeployJob>('POST', r(repo, '/deploy/deploy'), { sha, exclude, confirm, confirm_live: confirmLive }),
   /** record a commit as deployed without deploying it (the page asks "Are you sure?" first) */
   markDeployed: (repo: string, sha: string, exclude: string[] = []) => req<DeployedCommit>('POST', r(repo, '/deploy/mark'), { sha, exclude, confirm: 'yes' }),
   /** the deployment-agent: one read-only analysis task of a pending deployment */

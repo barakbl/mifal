@@ -31,7 +31,7 @@ from .prod import ProdBusy, ProdError, ProdService
 from .repo_base import base_branch_of
 from .runtime.paths import SMOKE_JSON
 from .schemas import (
-    DeployCommit, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DeployRisk, DeploySummary, DeployTicket,
+    DeployCommit, DeployedCommit, DeployJob, DeployLiveCheck, DeployLostCommit, DeployManagerView, DeployRelease, DeployRisk, DeploySummary, DeployTicket,
     DeployToggle, DeployWarning, SandboxJobRef, SandboxView,
 )
 from .toggles_setup import sources_of
@@ -416,11 +416,24 @@ def describe(ctx: RepoContext, sha: str) -> DeployRelease:
     for t in tickets:
         t.toggle_names = [x.name for x in toggle_views if x.ticket == t.number]
     return DeployRelease(
+        live_check=_live_view(ctx, git, chosen.sha),
         commit=chosen, commits=in_range, tickets=tickets, toggles=toggle_views, toggles_available=available,
         warnings=warnings, verified=verified_ok, last_deployed=listing.last,
         summary=summarize(in_range, {t.number: t.title for t in tickets}), risks=risks,
         overall_risk=overall_level(risks),  # type: ignore[arg-type]
     )
+
+
+def _live_view(ctx: RepoContext, git: GitCli, sha: str) -> DeployLiveCheck:
+    """The live version and how `sha` relates to it. Reads the release log; never runs deploy.sh."""
+    from . import live_version
+
+    live = live_version.read(ctx.project, ctx.engine)
+    relation = live_version.compare(git, live.sha, sha)
+    lost = []
+    if live.sha and relation in ("diverged", "unknown"):
+        lost = [DeployLostCommit(sha=s, subject=subj) for s, subj in live_version.lost(git, live.sha, sha)]
+    return DeployLiveCheck(relation=relation, live_sha=live.sha, live_release=live.release, reason=live.reason, lost=lost)
 
 
 def _commit_risks(git: GitCli, root: Path, commits: list[DeployCommit], runs: dict[int, RunRow]) -> list[DeployRisk]:
@@ -614,13 +627,52 @@ def _check_can_start(ctx: RepoContext, kind: str, sha: str, confirm: str = "",
     return chosen, commits[found[0]:]
 
 
+def _live_check(ctx: RepoContext, sha: str, confirm: str) -> str | None:
+    """Never older over newer (docs/prod.md): a commit the live one contains is refused, also with a typed yes. When the
+    live version is unknown or on another line of history, the typed yes is carried into the deploy as `confirm_live`.
+    `confirm` is the yes for the live version only: the sandbox warning's yes does not count here."""
+    from . import live_version
+
+    live = live_version.read(ctx.project, ctx.engine)
+    if live.sha is None:
+        if confirm.strip().lower() != "yes":
+            raise DeployError(422, f'mifal cannot tell what is live ({live.reason}): type "yes" to deploy anyway', "confirm")
+        return "unknown"
+    relation = live_version.compare(GitCli(ctx.project.root), live.sha, sha)
+    if relation == "contained":
+        raise DeployError(409, f"{sha[:7]} is already live (commit {live.sha[:7]}): nothing to deploy; use Rollback to go back", "already_live")
+    if relation == "newer":
+        return None
+    if confirm.strip().lower() != "yes":
+        why = "is on another line of history than" if relation == "diverged" else "cannot be compared with"
+        raise DeployError(422, f'{sha[:7]} {why} the live commit {live.sha[:7]}: type "yes" to deploy anyway', "confirm")
+    return live.sha
+
+
+def _revert_check(ctx: RepoContext, sha: str, confirm: str) -> None:
+    """A rolled-back change is never deployed again without an approval: while its revert PR is open nothing that
+    contains it ships; once the revert is on main, a commit that has the change but not the revert needs the typed yes."""
+    group = getattr(ctx.runtime, "deploy_group", None)
+    if group is None:
+        return
+    revert_sha, revert_open = group.revert_status(sha)
+    if revert_open:
+        raise DeployError(409, group.revert_open_text(sha), "revert_open")
+    if revert_sha is not None and confirm.strip().lower() != "yes":
+        raise DeployError(422, f'{sha[:7]} still contains a change that was rolled back; its revert {revert_sha[:7]} is '
+                               'not in it: type "yes" to deploy anyway', "confirm")
+
+
 def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None, exclude: list[str] | None = None,
-          confirm: str = "", sandbox_name: str = "") -> DeployJob:
+          confirm: str = "", sandbox_name: str = "", confirm_live_text: str = "") -> DeployJob:
     """Start a `verify` or `deploy` of a listed commit in a background thread. Blocking until it is started.
     `exclude` are the commits the person switched off: they are kept with the deployment record (the range up to `sha`
     is still what ships). A verify runs in `sandbox_name`, else in the default sandbox."""
     project = ctx.project
     chosen, in_range = _check_can_start(ctx, kind, sha, confirm, sandbox_name)
+    confirm_live = _live_check(ctx, chosen.sha, confirm_live_text) if kind == "deploy" else None
+    if kind == "deploy":
+        _revert_check(ctx, chosen.sha, confirm_live_text)
     chosen_sandbox = (sandbox_name or sandbox.get_default(project, ctx.engine)) if kind == "verify" else ""
     full = chosen.sha
     off = [c.sha for c in in_range if any(c.sha.startswith(e) or e.startswith(c.sha) for e in exclude or [])]
@@ -636,8 +688,14 @@ def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None, e
         _job_dir(project, job.id).mkdir(parents=True)
         _save(project, job)
         target = _verify_job if kind == "verify" else _deploy_job
-        args = (project, job, notify) if kind == "verify" else (project, job, notify, ctx.engine, plan)
-        thread = threading.Thread(target=target, args=args, name=f"mifal-deploy-{job.id}", daemon=True)
+        args = (project, job, notify) if kind == "verify" else (project, job, notify, ctx.engine, plan, confirm_live)
+        def run_job() -> None:
+            try:
+                target(*args)
+            finally:
+                _settle(ctx)  # what the job put live is finished (docs/prod.md)
+
+        thread = threading.Thread(target=run_job, name=f"mifal-deploy-{job.id}", daemon=True)
         with _state_lock:
             _threads[key] = thread
         thread.start()
@@ -646,6 +704,44 @@ def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None, e
             _running.pop(key, None)
         raise
     return job
+
+
+def _settle(ctx: RepoContext) -> None:
+    """Waiting tickets whose commit is now live are finished. Runs on the runtime's loop: it writes runs and events."""
+    runtime = ctx.runtime
+    loop = getattr(runtime, "_loop", None)
+    if runtime is None or loop is None:
+        return
+
+    def go() -> None:
+        try:
+            runtime.deploy_group.settle()
+        except Exception:  # noqa: BLE001 - a settle that fails is repeated by the next read of the list
+            log.exception("could not settle the waiting deploys")
+
+    try:
+        loop.call_soon_threadsafe(go)
+    except RuntimeError:  # the loop is closed: the runtime is stopping, the next start settles
+        log.info("the runtime stopped before the waiting deploys were settled")
+
+
+def _reopen_rolled_back(ctx: RepoContext, rolled_sha: str, target_release: str) -> None:
+    """After a rollback from the Deploy page the tickets of the rolled-back range wait again. On the runtime's loop."""
+    runtime = ctx.runtime
+    loop = getattr(runtime, "_loop", None)
+    if runtime is None or loop is None:
+        return
+
+    def go() -> None:
+        try:
+            runtime.deploy_group.reopen_after_rollback(rolled_sha, target_release, None)
+        except Exception:  # noqa: BLE001 - the rollback itself worked; the log tells what failed
+            log.exception("could not reopen the tickets after a rollback")
+
+    try:
+        loop.call_soon_threadsafe(go)
+    except RuntimeError:
+        log.info("the runtime stopped before the rolled-back tickets were reopened")
 
 
 def mark_deployed(ctx: RepoContext, sha: str, exclude: list[str] | None = None, confirm: str = "") -> DeployedCommit:
@@ -673,7 +769,9 @@ def mark_deployed(ctx: RepoContext, sha: str, exclude: list[str] | None = None, 
         s.add(row)
         s.commit()
         s.refresh(row)
-        return _deployed(row)
+        deployed = _deployed(row)
+    _settle(ctx)
+    return deployed
 
 
 def wait_idle(project: Project, timeout_s: float = 60.0) -> bool:
@@ -824,13 +922,13 @@ def _record_deployment(engine: Engine, job: DeployJob, plan: _Plan) -> None:
 
 
 def _deploy_job(project: Project, job: DeployJob, notify: Notify | None, engine: Engine | None = None,
-                plan: _Plan | None = None) -> None:
+                plan: _Plan | None = None, confirm_live: str | None = None) -> None:
     git = GitCli(project.root)
-    svc = ProdService(project)
+    svc = ProdService(project, engine)
     try:
         _append(project, job, f"Deploying {job.sha[:7]} with deploy.sh")
         try:
-            entry, result = asyncio.run(svc.deploy(job.sha))
+            entry, result = asyncio.run(svc.deploy(job.sha, confirm_live=confirm_live))
         except ProdError as exc:
             _append(project, job, str(exc))
             _finish(project, job, "failed", f"The deploy could not start: {exc}")
@@ -899,4 +997,5 @@ async def rollback(ctx: RepoContext, job_id: str, confirm: str) -> DeployJob:
     job.rolled_back = True
     _save(project, job)
     _append(project, job, f"Rolled back to {entry.release}: {result.summary}")
+    _reopen_rolled_back(ctx, job.sha, entry.release)
     return get_job(project, job_id) or job

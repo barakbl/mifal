@@ -96,6 +96,11 @@ class ChatService(ABC):
         """Replace a notification's text and drop its buttons. Services that cannot edit do nothing."""
         return None
 
+    async def edit_message(self, chat_id: str, message_id: str, reply: Reply) -> bool:
+        """Replace a sent message's text and buttons. False when the service cannot (or the message is gone): the caller
+        sends a new one."""
+        return False
+
     async def send_reply(self, incoming: IncomingMessage, reply: Reply) -> None:
         """Send a reply with buttons (for a tapped button, `incoming.message_id` is the message to replace).
         Services without buttons send the text."""

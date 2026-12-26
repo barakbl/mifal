@@ -316,24 +316,18 @@ def test_a_second_run_while_one_is_running_is_refused(live: TestClient, service,
 
 
 def test_run_is_refused_during_a_deploy(live: TestClient, service):
-    import asyncio
-
     from mifal import prod as prod_mod
 
     root = root_of(live)
     write_prod(root, service.url)
-    lock = prod_mod._locks.setdefault(str(root), asyncio.Lock())
-
-    async def hold():
-        await lock.acquire()
-
-    asyncio.new_event_loop().run_until_complete(hold())  # locked() is all the guard reads
+    lock = prod_mod._thread_lock(ctx_of(live).project)
+    assert lock.acquire(blocking=False)  # locked() is all the guard reads
     try:
         r = live.post(f"{URL}/run")
         assert r.status_code == 409 and "deploying" in r.json()["detail"]
         assert live.get(URL).json()["blocked_reason"] == "deploying"
     finally:
-        prod_mod._locks.pop(str(root), None)
+        lock.release()
     assert service.paths == []
 
 

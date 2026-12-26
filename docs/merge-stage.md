@@ -43,7 +43,7 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
   The branch's own commits are named `mifal(#n): <ticket title>` (at most 72 characters, the `mifal(#n):` prefix is what
   stacking reads) with the step in the commit body ("Coder, step 04 (round 1)", "Final changes before delivery",
   "Design <ref>"). The `(#n)` suffix is what "which PR moved the base" reads. The turn ends at the merge. On a board with a Prod verify node it ends after
-  Verifying (`docs/prod.md`): the merged PR keeps the turn until its verify run is over (`Runtime.verify_turns`).
+  Verifying (`docs/prod.md`): the merged PR keeps the turn while its verify run is queued or running (`Runtime.verify_turns`); a verify run that waits for a person (the Ask approval, a sandbox question) gives the turn back, so the next PRs merge and join the Deploy all merged group. A running deploy or smoke test holds the line for everyone, whoever merged last.
 - **Failing tests in the turn.** Failed targeted tests are rerun once (only the failed tests when their ids can be read
   from the output); a pass is recorded as a flake. A failing CI test job is rerun once per head (`CiRecovery`). If they
   still fail, the PR leaves the line to **Fix** (the Coder gets the failure: `checks_feedback`, or `tests` / `conflict`

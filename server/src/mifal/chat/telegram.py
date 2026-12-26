@@ -240,6 +240,18 @@ class TelegramService(ChatService):
                 return
             raise
 
+    async def edit_message(self, chat_id: str, message_id: str, reply: Reply) -> bool:
+        """New text and buttons in place. False: the message is gone or too long to edit, send a new one."""
+        chunks, body = _body(reply)
+        if not message_id.isdigit() or len(chunks) != 1:
+            return False
+        try:
+            await asyncio.to_thread(
+                self._transport, "editMessageText", {"chat_id": chat_id, "message_id": int(message_id), **body}, 15.0)
+        except TelegramError as exc:
+            return "not modified" in str(exc)  # the same list again is fine; anything else: a new message
+        return True
+
     async def send_reply(self, incoming: IncomingMessage, reply: Reply) -> None:
         """Text with an inline keyboard. A tapped button's message is edited in place (falls back to a new one)."""
         chunks, body = _body(reply)

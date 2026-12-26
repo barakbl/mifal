@@ -1360,6 +1360,10 @@ def _issue_call(fn):
             fail("gh is not logged in", "gh auth login")
         if e.status == 404:
             fail(f"not found: {e.detail}", "mifal board list", EXIT_NOT_FOUND)
+        if e.status == 422 and e.reason == "confirm":
+            fail(str(e.detail), "add --confirm yes", EXIT_REFUSED, code="confirm")
+        if e.status == 403 and e.reason == "agent_refused":
+            fail(str(e.detail), "ask the person to run it", EXIT_REFUSED, code="agent_refused")
         if e.status == 409:
             parsed = parse_error_line(str(e.detail))
             if parsed is not None:  # the server's refusal is already in the one-line form: print it as it is
@@ -3410,6 +3414,86 @@ def tailscale_disallow(login: Annotated[str, typer.Argument(help="Tailscale logi
 
 merge_app = AgentTyper(help="The merge defaults every new board starts with (who and what may auto-merge).", no_args_is_help=True)
 app.add_typer(merge_app, name="merge")
+
+
+# -- mifal deploy ------------------------------------------------------------------------------------
+
+deploy_app = AgentTyper(help="Deploy everything that is merged: one deploy, always the newest version (docs/prod.md).", no_args_is_help=True)
+app.add_typer(deploy_app, name="deploy")
+
+DEPLOY_NEEDS = "mifal serve running, the repo set up for prod (.mifal/prod/)"
+
+
+def _deploy_lines(view: dict[str, Any]) -> list[str]:
+    tickets = ", ".join(f"#{t['number']}" for t in view.get("tickets", []))
+    live = view.get("live") or {}
+    lines = [f"state: {view.get('state')}"]
+    if view.get("tickets"):
+        target = view.get("target") or {}
+        lines.append(f"{len(view['tickets'])} merged tickets go live: {tickets}")
+        lines.append(f"live now: {live.get('release') or 'unknown'} ({(live.get('sha') or '-')[:7]}); new: {(target.get('sha') or '-')[:7]}; highest risk: {view.get('risk')}")
+        if view.get("needs_yes"):
+            lines.append('mifal cannot tell what is live: pass --confirm yes to deploy anyway')
+    elif view.get("running"):
+        lines.append(f"running: {', '.join('#' + str(n) for n in view['running']['tickets'])} ({view['running']['step']})")
+    elif view.get("failed"):
+        lines.append(f"failed: {view['failed']['error']}")
+    return lines
+
+
+@deploy_app.command("list")
+@doc(
+    changes="nothing: it only reads what the Deploy all merged button would ship",
+    needs=DEPLOY_NEEDS,
+    output="text lines; --json: {schema, ok, state[empty|waiting|running|failed], expect, live{known,sha,release}, target{sha}, relation, needs_yes, risk, tickets[{number,title,sha,risk,wait_for}], other_commits, lost[], blocked, running, next[], failed}",
+    example="mifal deploy list --json",
+    exit="0 ok, 3 mifal serve not reachable, 4 no such repo",
+)
+def deploy_list(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Show the merged tickets that wait for a deploy, what is live and what the next deploy would put live."""
+    client = _issue_client(repo, url, home)
+    view = _issue_call(lambda: client.get("/deploy/merged"))
+    if cli_json.active():
+        cli_json.emit({"ok": True, **view})
+        return
+    for line in _deploy_lines(view):
+        typer.echo(line)
+
+
+@deploy_app.command("merged")
+@doc(
+    changes="production: runs deploy.sh once for the newest merged commit and smoke-tests once; every waiting ticket goes live with it. It asks for the list it just read, so a list that changed in between is refused (exit 5) and shown again. A person only (refused inside a mifal agent)",
+    needs=DEPLOY_NEEDS + ", at least one merged ticket waiting",
+    output="text lines; --json: {schema, ok, id, sha, tickets[]}; --dry-run: what would go live (it only reads, and runs no script)",
+    example="mifal deploy merged --yes  |  mifal deploy merged --confirm yes --yes  |  mifal deploy merged --dry-run --json",
+    exit="0 ok (the deploy started), 2 bad usage (needs --yes), 3 mifal serve not reachable, 4 no such repo, 5 refused (nothing waits, a deploy runs, deploys are paused, the list changed, the live version is unknown and --confirm yes is missing, or an agent)",
+)
+def deploy_merged_cmd(
+    confirm_: Annotated[str, typer.Option("--confirm", help='Type "yes" when mifal cannot tell what is live (unknown, or another line of history).')] = "",
+    yes: YesOpt = False,
+    dry_run: DryRunOpt = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Deploy all merged tickets once: the newest commit goes live and every waiting ticket with it."""
+    _refuse_for_agents("merged", "deploy")
+    client = _issue_client(repo, url, home)
+    view = _issue_call(lambda: client.get("/deploy/merged"))
+    if dry_run:
+        tickets = ", ".join(f"#{t['number']}" for t in view.get("tickets", [])) or "nothing"
+        target = (view.get("target") or {}).get("sha", "")[:7]
+        return dry_run_report([f"deploy {target or 'nothing'} for {tickets} (POST /deploy/merged); the live version is {(view.get('live') or {}).get('release') or 'unknown'}"])
+    if not view.get("tickets"):
+        fail("no merged ticket waits for a deploy", "mifal deploy list", EXIT_REFUSED, code="nothing_waiting")
+    tickets = ", ".join(f"#{t['number']}" for t in view["tickets"])
+    confirm(f"Deploy {tickets} to prod now?", yes)
+    started = _issue_call(lambda: client.post("/deploy/merged", {"expect": view["expect"], "confirm": confirm_}))
+    if cli_json.active():
+        cli_json.emit({"ok": True, **started})
+        return
+    typer.echo(f"deploy {started['id']} started: {tickets} go live together")
 
 
 def _merge_defaults_doc(settings: Any) -> dict[str, Any]:

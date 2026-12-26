@@ -297,6 +297,16 @@ class RunIndex:
             rows = list(s.exec(q).all())
         return [summarize(r) for r in self._load_rows(rows)]
 
+    def records_of_kind(self, kind: str, limit: int = 100000, status: str | None = None) -> list[RunRecord]:
+        """Every run of one kind (and status), newest first, loaded (not bounded by recency like `list`)."""
+        q = select(RunRow).where(RunRow.kind == kind)
+        if status is not None:
+            q = q.where(RunRow.status == status)
+        q = q.order_by(col(RunRow.created_at).desc(), col(RunRow.seq).desc()).limit(limit)
+        with Session(self.engine) as s:
+            rows = list(s.exec(q).all())
+        return self._load_rows(rows)
+
     def stacked_on(self, number: int) -> list[RunRow]:
         """The latest run row of each issue whose run is stacked on issue `number` (oldest issue first)."""
         q = select(RunRow).where(RunRow.stack_on == number, col(RunRow.kind).not_in(("review", "verify", "umbrella")))

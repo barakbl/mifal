@@ -79,9 +79,10 @@ test.describe('prod verify', () => {
     expect(merge.ok(), await merge.text()).toBe(true)
 
     // Ask mode: the verify run waits for the approval and nothing is deployed
-    const approve = page.getByTestId('approve-deploy-1')
+    const approve = page.getByTestId('column-deploying').getByTestId('deploy-merged-button') // one button for everything merged
     await expect(page.getByTestId('column-deploying').getByTestId('card-1')).toBeVisible({ timeout: 90_000 })
-    await expect(approve).toBeVisible()
+    await expect(page.getByTestId('verify-waits-1')).toContainText('Goes live with the next deploy')
+    await expect(approve).toBeVisible({ timeout: 30_000 })
     expect(fs.existsSync(path.join(THETA.dir, '.mifal', 'prod', 'calls.log'))).toBe(false)
 
     await approve.click()
