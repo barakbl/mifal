@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from ..envvars import parse_dotenv
 from ..home import load_global_settings
+from ..settings import get_setting, set_setting
 from ..schemas import AttentionList, ChatServiceStatus, ChatStatus, RunRecord
 from . import telegram as telegram_mod
 from .base import ChatService, register_service, registered_services
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("mifal.chat")
 
+APPROVAL_SETTING = "deploy_approval_messages"  # in the repo's settings: {"<service>:<chat_id>": message id}
 TELEGRAM_TOKEN_ENV = "MIFAL_TELEGRAM_BOT_TOKEN"
 TELEGRAM_ALLOWED_ENV = "MIFAL_TELEGRAM_ALLOWED_IDS"
 CHECK_TIMEOUT_S = 15.0
@@ -74,8 +76,8 @@ class ChatManager:
         self.notifier = Notifier(hub)
         self._lock = asyncio.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
-        #: (repo, service, chat) -> the id of the one deploy approval message of that repo, edited in place
-        self._approvals: dict[tuple[str, str, str], str] = {}
+        #: one lock per repo: two approval events close together give one message (the ids live in the repo's settings)
+        self._approval_locks: dict[str, asyncio.Lock] = {}
 
     async def _typing(self, service: str, chat_id: str) -> None:
         svc = self._running.get(service)
@@ -163,6 +165,8 @@ class ChatManager:
         """A Prod verify message (deploy started / finished, verify passed / failed, approval request) to every allowed
         person on every running service. Callable from any thread; never raises."""
         loop = self._loop
+        if loop is not None and event == "deploy_started":  # the next approval after a deploy is a message of its own
+            loop.call_soon_threadsafe(lambda: loop.create_task(self._forget_approvals(repo_id)))
         if loop is None or not self._running:
             return
         try:
@@ -170,40 +174,56 @@ class ChatManager:
         except Exception:  # noqa: BLE001 - a message that cannot be built is not worth failing a run
             log.exception("could not build the verify message")
             return
-        if event == "deploy_started":  # the next approval after a deploy is a message of its own
-            loop.call_soon_threadsafe(self._forget_approvals, repo_id)
         if event == "approval":  # one message per repo, edited as the list changes (docs/prod.md)
             loop.call_soon_threadsafe(lambda: loop.create_task(self._approval(repo_id, reply)))
             return
         loop.call_soon_threadsafe(lambda: loop.create_task(self._broadcast(reply)))
 
-    def _forget_approvals(self, repo_id: str) -> None:
-        for key in [k for k in self._approvals if k[0] == repo_id]:
-            del self._approvals[key]
+    def _approval_lock(self, repo_id: str) -> asyncio.Lock:
+        return self._approval_locks.setdefault(repo_id, asyncio.Lock())
+
+    async def _forget_approvals(self, repo_id: str) -> None:
+        async with self._approval_lock(repo_id):
+            try:
+                set_setting(self.hub.get(repo_id).engine, APPROVAL_SETTING, {})
+            except Exception:  # noqa: BLE001 - an unknown repo has nothing to forget
+                log.exception("could not forget the approval messages of %s", repo_id)
 
     async def _approval(self, repo_id: str, reply: Reply) -> None:
-        """The deploy approval of a repo: edit the message already sent for it, else send one and remember its id."""
-        try:
-            ctx = self.hub.get(repo_id)
-            group = ctx.runtime.deploy_group if ctx.runtime is not None else None  # type: ignore[attr-defined]
-            if group is not None:
-                view = await asyncio.to_thread(group.view)
-                if view.tickets:
-                    reply = approval_list_reply(repo_id, view, reply)
-        except Exception:  # noqa: BLE001 - the plain message still goes out
-            log.exception("could not build the deploy list for the approval message")
-        for name, service in list(self._running.items()):
-            for chat_id in sorted(self._allowed(name)):
-                key = (repo_id, name, chat_id)
-                try:
-                    mid = self._approvals.get(key)
-                    if mid is not None and await service.edit_message(chat_id, mid, reply):
-                        continue
-                    sent = await service.send_notification(chat_id, reply)
-                    if sent is not None:
-                        self._approvals[key] = sent
-                except Exception as exc:  # noqa: BLE001 - one unreachable chat must not stop the others
-                    log.warning("chat %s: could not notify %s: %s", name, chat_id, type(exc).__name__)
+        """The deploy approval of a repo: edit the message already sent for it, else send one and keep its id in the
+        repo's settings (a restart edits it too). One at a time per repo."""
+        async with self._approval_lock(repo_id):
+            try:
+                ctx = self.hub.get(repo_id)
+            except Exception:  # noqa: BLE001 - the message still goes out, without a remembered id
+                log.exception("could not find the repo %s for the approval message", repo_id)
+                ctx = None
+            try:
+                group = ctx.runtime.deploy_group if ctx is not None and ctx.runtime is not None else None  # type: ignore[attr-defined]
+                if group is not None:
+                    view = await asyncio.to_thread(group.view)
+                    if view.tickets:
+                        reply = approval_list_reply(repo_id, view, reply)
+            except Exception:  # noqa: BLE001 - the plain message still goes out
+                log.exception("could not build the deploy list for the approval message")
+            ids: dict[str, str] = {}
+            if ctx is not None:
+                stored = get_setting(ctx.engine, APPROVAL_SETTING, {})
+                ids = {str(k): str(v) for k, v in stored.items()} if isinstance(stored, dict) else {}
+            for name, service in list(self._running.items()):
+                for chat_id in sorted(self._allowed(name)):
+                    key = f"{name}:{chat_id}"
+                    try:
+                        mid = ids.get(key)
+                        if mid is not None and await service.edit_message(chat_id, mid, reply):
+                            continue
+                        sent = await service.send_notification(chat_id, reply)
+                        if sent is not None:
+                            ids[key] = sent
+                            if ctx is not None:
+                                set_setting(ctx.engine, APPROVAL_SETTING, dict(ids))
+                    except Exception as exc:  # noqa: BLE001 - one unreachable chat must not stop the others
+                        log.warning("chat %s: could not notify %s: %s", name, chat_id, type(exc).__name__)
 
     def notify_text(self, text: str) -> None:
         """A plain message to every allowed person on every running service. Callable from any thread; never raises."""

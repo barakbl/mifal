@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 // #1481: the WebKit phone audit runs in 3 parallel parts (the matrix of .github/workflows/ci.yml), one iPhone size each
 // (`PHONE_AUDIT_SIZES`), the rules' tests with part 1. Playwright's `--shard` is not used: it cuts phone-audit.spec.ts into
 // chunks of its listed tests, which would leave a part with no audit test, so no report and a failed `phone-audit`. Together the
-// parts must run exactly the tests of one unsharded WebKit run (without the Chromium sizes, which WebKit skips), each once,
+// parts must run exactly the tests of one unsharded WebKit run (without the Chromium sizes and the desktop picture, which WebKit skips), each once,
 // and every part must hold audit tests. The lists come from `playwright test --list`; the reporter is overridden because the
 // audit's own reporter deletes the results folder when it begins.
 const webDir = path.join(__dirname, '..')
@@ -35,7 +35,7 @@ function listTests(env: Record<string, string>, ...extra: string[]): string[] {
 // every WebKit part of the audit job's matrix: its projects and its sizes
 const parts = [...ci.matchAll(/- \{name: webkit \d+,[^}\n]*projects: "([^"]*)", sizes: "([^"]*)"\}/g)].map((m) => ({ projects: m[1].split(' ').filter(Boolean), sizes: m[2] }))
 const AUDIT = 'phone-audit.spec.ts'
-const CHROMIUM_SIZES = /phone-audit\.spec\.ts > (360|390|768) (light|dark) > /
+const CHROMIUM_SIZES = /phone-audit\.spec\.ts > (360|390|768|desktop) (light|dark) > /
 
 describe('the WebKit phone audit parts', () => {
   it('are three, each with its own size, and the rules in one only', () => {

@@ -234,7 +234,8 @@ export function measureTabBar(): { present: boolean; visible: boolean } {
 
 // ---- plain logic (vitest: src/phone-audit-rules.test.ts) ----
 
-export interface RouteVisit { label: string; url: string; expect?: string }
+/** `column`: a board column that must be in view before the checks and the shot (a phone shows one column at a time; a wide board scrolls) */
+export interface RouteVisit { label: string; url: string; expect?: string; column?: string }
 /**
  * A dialog, sheet, drawer or menu that a main button of a page opens (the "open things" pass of the audit). The page is
  * loaded again, the `click` selectors are clicked in order (Playwright locators: `[data-testid="x"]`, `text=...`), and `expect`
