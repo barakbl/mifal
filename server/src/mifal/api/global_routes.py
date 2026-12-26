@@ -524,10 +524,11 @@ def get_settings(request: Request) -> GlobalSettings:
 @router.put("/settings")
 async def put_settings(body: GlobalSettings, request: Request) -> GlobalSettings:  # on the loop: notify() wakes asyncio events
     hub = get_hub(request)
-    conflict = settings_mod.tip_conflict(body.tip_effort, body.tip_model)  # #1350: one comparison at a time
+    merged = settings_mod.keep_unsent(home_mod.load_global_settings(hub.home), body)  # a field the page did not send keeps its value
+    conflict = settings_mod.tip_conflict(merged.tip_effort, merged.tip_model)  # #1350: one comparison at a time
     if conflict:
         raise HTTPException(409, conflict)
-    saved = home_mod.save_global_settings(hub.home, body)
+    saved = home_mod.save_global_settings(hub.home, merged)
     hub.slots.notify()  # a larger global cap lets waiting repos start now, not on their next tick
     for ctx in hub.contexts():
         ctx.bus.runtime()

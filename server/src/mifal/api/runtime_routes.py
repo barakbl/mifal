@@ -1321,15 +1321,19 @@ def put_settings(body: RepoSettings, request: Request) -> RepoSettingsView:
     if default is not None and not WorkflowStore(_project(request)).exists(default):
         raise HTTPException(422, f"default workflow {default!r} does not exist")
     project = _project(request)
-    if body.tests_in == "ci" and settings_mod.load_repo_settings(project).tests_in != "ci":
+    stored = settings_mod.load_repo_settings(project)
+    merged = settings_mod.keep_unsent(stored, body)  # a field the client did not send keeps its value; a sent null inherits
+    if "web_access" not in body.model_fields_set:  # load_repo_settings marks it as set; an unsent block must stay untouched in config.yaml
+        merged.model_fields_set.discard("web_access")
+    if body.tests_in == "ci" and stored.tests_in != "ci":
         refusal = merge_tests_default.refuse_tests_in_ci(project)
         if refusal:
             raise HTTPException(422, refusal)
     global_ = settings_mod.load_global_settings(project.home)  # #1350: one comparison at a time, on what would be in force
-    conflict = settings_mod.tip_conflict(body.tip_effort or global_.tip_effort, body.tip_model or global_.tip_model)
+    conflict = settings_mod.tip_conflict(merged.tip_effort or global_.tip_effort, merged.tip_model or global_.tip_model)
     if conflict:
         raise HTTPException(409, conflict)
-    saved = settings_mod.save_repo_settings(project, body)
+    saved = settings_mod.save_repo_settings(project, merged)
     bus = _bus(request)
     bus.runtime()
     bus.board()

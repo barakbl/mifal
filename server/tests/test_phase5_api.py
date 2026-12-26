@@ -334,7 +334,7 @@ def test_default_effort_merge_and_save(api, project):
     r = api.put(f"{R}/settings", json={"default_effort": "high"})
     assert r.status_code == 200 and r.json()["effective"]["default_effort"] == "high"
     assert r.json()["overrides"]["default_effort"] == "high"
-    r = api.put(f"{R}/settings", json={})
+    r = api.put(f"{R}/settings", json={"default_effort": None})
     assert r.json()["effective"]["default_effort"] is None
 
 

@@ -57,7 +57,7 @@ Tables (separate metadata set from the per-repo DB — `db.HOME_TABLES` / `db.RE
   `enforce`), an ordered `paths` list of `{glob, level}`, `medium_lines` (800) and `high_lines` (2000). `GET/PUT
   /api/repos/{repo}/risk-rules`, `POST /api/repos/{repo}/risk-rules/preview`. See docs/merge-stage.md. Merging is one PR at a time per repo and base branch (the merge line, shared by every board of the repo); repos do not share a line.
 - `settings.load_repo_settings(project) -> RepoSettings`, `save_repo_settings(project, RepoSettings)`.
-- API: `GET/PUT /api/settings` → `GlobalSettings`; `GET /api/repos/{repo}/settings` → `RepoSettingsView`
+- API: `GET/PUT /api/settings` → `GlobalSettings` (a top-level field missing in a `PUT` body keeps its stored value; a sent one is saved, also at its default; on a repo `null` means inherit; a nested block that is sent replaces the stored one); `GET /api/repos/{repo}/settings` → `RepoSettingsView`
   `{overrides, effective}`; `PUT` takes `RepoSettings`, returns `RepoSettingsView`.
 - A phase-2 `runtime:` section is read as overrides (the old migration of it was removed, see docs/history.md).
 

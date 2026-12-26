@@ -564,7 +564,7 @@ def test_env_route_and_settings_round_trip(api, project) -> None:
     assert [(c["name"], c["allowed"], c["in_dotenv"]) for c in env.json()] == [("DB", False, True), ("TOKEN", True, True)]
     assert api.put(f"{R}/settings", json={"env_allow": ["bad name"]}).status_code == 422
     assert api.put(f"{R}/settings", json={"env_allow": [f"V{n}" for n in range(51)]}).status_code == 422
-    cleared = api.put(f"{R}/settings", json={}).json()
+    cleared = api.put(f"{R}/settings", json={"env_allow": [], "learn_from_runs": None}).json()
     assert cleared["overrides"]["env_allow"] == [] and cleared["overrides"]["learn_from_runs"] is None
     assert cleared["effective"]["learn_from_runs"] is True
     assert "runtime" not in yaml.safe_load((project.root / ".mifal" / "config.yaml").read_text() or "{}")
