@@ -242,6 +242,16 @@ Checklist for a new or changed command (the Coder and reviewer briefs carry the 
 - [ ] Regenerate `public/agents/cli.md` with `scripts/agent-docs.sh` (`test_site_agents.py` fails on drift).
 - [ ] New concept: `public/agents/concepts.md`. New doctor check: `public/agents/troubleshooting.md` with an anchor equal to its `id`. New command Claude would use: `plugins/mifal/skills/run/SKILL.md`.
 
+## `mifal agent stop [NAME]` (issue #1490)
+
+Run inside a mifal agent's shell (the step's mark `MIFAL_RUN`, `MIFAL_STEP`, `MIFAL_ROOT` is in its environment). It stops programs
+of the agent's own step and nothing else: found by the mark and the process tree, SIGTERM first, SIGKILL after 3 seconds. It is the
+safe replacement for `pkill -f`, `killall` and `kill $(pgrep ...)`, which the Bash guard refuses because they reach other agents.
+Without NAME it lists the step's programs (pid, running time, command); NAME is a pid or a word of the command. `--dry-run` stops
+nothing; `--json` prints `{schema, ok, step{run, id}, dry_run, programs[{pid, command, running_s}], stopped[{pid, command, signal}]}`.
+Exit 2 outside an agent step, 4 no program of the step matches, 5 (`not_yours`) NAME matches a program of another step, an agent, or
+one this step did not start. It never signals the command's own parents or the agents.
+
 ## `mifal issue extend` (issue #1405)
 
 `mifal issue extend N --minutes 60` gives the long agent step of ticket N more time; `mifal issue extend N --stop` ends it ("Stop here": the run fails as a

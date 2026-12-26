@@ -64,6 +64,7 @@ commands:
   challenger dismiss   Dismiss a challenge with a reason.
   challenger allow     Allow one thing a look asked for (one web page, or more budget for the second look).
   challenger deny      Deny one thing a look asked for.
+  agent stop           Stop a program you started, or list them.
   lab list             List the Lab's experiments, newest first, with how many Trials (confirmatory research) were counted and how many false results to expect.
   lab bench            Show which old tickets a Planner Trial can replay (the pool), how often they were used, and why other runs cannot be used.
   lab blocks           List the blocks a Lab experiment is made of: what can be replayed, what can be changed and what can be counted.
@@ -1261,6 +1262,23 @@ exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, challenge 
 changes: the running server: denies one request of a look; when all requests of the card are denied nothing runs
 needs: mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)
 example: mifal challenger deny 7 2
+```
+
+## mifal agent stop
+
+```text
+mifal agent stop [NAME] [--dry-run] [--json]
+Stop a program you started, or list them.
+args:
+  NAME  str  A pid, or a word of the program's command (`playwright`, `vite`). Without it the command lists your programs.
+options:
+  --dry-run    Print what it would do and change nothing.
+  --json       Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: without NAME a list (pid, running time, command); with NAME one line per stopped program; --json: {schema, ok, step{run, id}, dry_run, programs[{pid, command, running_s}], stopped[{pid, command, signal}]}
+exit: 0 ok (also a list with nothing in it), 2 not inside an agent step, 4 no program of your step matches NAME, 5 NAME matches a program of another step or one this step did not start (code not_yours)
+changes: stops programs of your own step only (found by mifal's mark and the process tree): SIGTERM, then SIGKILL after 3 seconds. Never an agent, never a program of another step or of the owner. --dry-run stops nothing
+needs: to run inside a mifal agent's step (MIFAL_RUN, MIFAL_STEP and MIFAL_ROOT are set in its environment)
+example: mifal agent stop playwright
 ```
 
 ## mifal lab list

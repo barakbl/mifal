@@ -337,6 +337,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["lab", "show", "3"], {"id": 3, "state": "counted"}),
         (["lab", "ask", "is it nice?"], {"ok": True, "id": "abc123", "state": "done", "result": {"answer": "cannot_test"}, "saved": None}),
         (["lab", "ask", "is it nice?", "--dry-run"], {"dry_run": True}),
+        (["agent", "stop"], {"ok": True, "step": {"run": "9/1", "id": "03-coder"}, "dry_run": False, "programs": [], "stopped": []}),
         (["lab", "bench"], {"runs": 5, "usable": 2, "groups": [{"size": "1-3"}], "uses": [{"times": 0}], "left_out": [{"reason": "not_succeeded"}]}),
         (["lab", "blocks"], {"steps": [{"id": "planner"}], "changes": [], "measures": [{"id": "file_match", "unit": "fraction", "direction": "higher"}]}),
         (["lab", "new", "--file", str(root / "lab.yaml")], {"ok": True, "id": 3}),
@@ -376,7 +377,9 @@ def _matches(actual: Any, expected: Any) -> bool:
     return actual == expected
 
 
-def test_every_command_prints_one_json_document(fake_client, local, tmp_path):
+def test_every_command_prints_one_json_document(fake_client, local, tmp_path, monkeypatch):
+    for name, value in {"MIFAL_RUN": "9/1", "MIFAL_STEP": "03-coder", "MIFAL_ROOT": str(tmp_path)}.items():
+        monkeypatch.setenv(name, value)  # `mifal agent stop` reads the step's mark (#1490)
     vault = _setup_vault(tmp_path)
     ran: set[str] = set()
     for argv, expected in _cases(local, vault):
@@ -387,11 +390,11 @@ def test_every_command_prints_one_json_document(fake_client, local, tmp_path):
         document = doc_of(result)
         assert "error" not in document, argv
         assert _matches(document, expected), (argv, document)
-        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "challenger", "lab", "tailscale", "publish", "merge"} else argv[0])
+        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "challenger", "lab", "tailscale", "publish", "merge", "agent"} else argv[0])
     assert {"doctor", "report time", "version"} <= ran
     # every command is covered: a new command without a case here fails this list
     commands = set(all_commands()) - EXEMPT
-    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "challenger", "lab", "tailscale", "publish", "merge"} else 1]) for argv, _ in _cases(local, vault)}
+    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "challenger", "lab", "tailscale", "publish", "merge", "agent"} else 1]) for argv, _ in _cases(local, vault)}
     assert commands <= covered | {"issue watch", "smoke"}, sorted(commands - covered)
 
 

@@ -442,6 +442,34 @@ on Linux, `ps eww` on macOS; the current user's processes only).
 - The brief of a problem about a running step lists the step's marked processes (pid, parent, run time, CPU, command) next to the
   machine load, so "busy running tests", "waiting on a hung command" and "burning CPU" can be told apart.
 
+### An agent stops only what it started (#1490)
+
+On 25 Dec 2026 one Coder ran `pkill -f "playwright test"`; the instructions of every agent of the repo held "run `npx playwright
+test` as it is" on the command line of its `claude` process, so the search matched all of them and four other runs failed with
+exit code 143. Four layers keep it from happening again:
+
+- **The Bash guard** (`runtime/stop_guard.py`, called from `bash_guard.command_denial` at every depth: `sh -c`, `eval`, `trap`,
+  `xargs`) refuses `pkill`, `killall`, `skill`, `fuser -k`, `fkill`, `kill-port`, `kill -1`, `kill 0`, a negative number, and
+  `kill` of a number that comes from a search (`$(pgrep ...)`, `lsof`, `ps`, a loop variable, backticks). `kill` of a job (`%1`),
+  of `$!`, of `$(jobs -p)` and of a number of a program of the agent's own step stays allowed (`leftovers.owns_pid_for`). The
+  refusal says what to do instead.
+- **`mifal agent stop [NAME]`** (`cli_agent.py`) stops programs of the own step only, by the mark above and the process tree:
+  SIGTERM, SIGKILL after 3 s. Never an agent (a marked process whose parent is the server), never the command's own parents.
+  Without a name it lists them. `--dry-run` signals nothing; `--json` prints `{schema, ok, step, dry_run, programs, stopped}`.
+  Exit 2 outside an agent step, 4 nothing matches, 5 (`not_yours`) the match belongs to another step.
+- **No instructions on the command line.** `agent_sdk.move_instructions` writes the system prompt to a `0600` file in the step's
+  folder (`--append-system-prompt-file`, or `--system-prompt-file` for a box agent) and removes it when the session ends. The
+  process list shows only the repo, ticket and step.
+- **Being stopped is not the ticket's fault.** When the agent's process ends by SIGHUP, SIGINT, SIGKILL or SIGTERM and mifal did
+  not send it (not a cancel, not a time limit, not `leftovers.stop` of the step, not the service stopping), the reason is
+  `killed_outside`, not `step_error`. The step continues once, in place, with its session and its uncommitted work (a fresh start
+  with the full brief when there is no session). The second time the run fails with `killed_outside`. Deaths are kept per repo
+  (`runtime/killed_outside.json`, the last 100) with the command found in the agents' shell commands of the last minute
+  (`runtime/killed_outside.py`); two or more agents within 10 seconds are one `agents_killed` card (`docs/attention.md`).
+  The merge stage's Coder (resolve conflicts, fix tests after the rebase) follows the same rules: its programs carry the mark
+  with the step id `merge-coder`, its prompt has the stop rule, it continues once, and the second time the stage fails as an
+  `error` titled "an agent was stopped from outside twice" (not as a conflict or failing tests: that would send the ticket back).
+
 ## Actions apply to run states (#495)
 
 Every action in the catalog says which states of the ticket's latest run it accepts (`applies_to`, next to the action in `runtime/manager/actions.py`). The brief names the run's state and lists only the actions that apply. After the model answers, options whose action does not apply are dropped, `recommended` moves to the next valid option, and a `warning` manager event (and run event) names what was dropped. When no option is left the problem stays a plain item. `close_issue` on a queued, running or waiting run cancels it first, then closes. If an apply is refused because the state changed in between, the event says why and the problem goes back to `open`, so the manager asks again with the state as it is now.

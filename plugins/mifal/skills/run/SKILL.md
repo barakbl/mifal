@@ -83,6 +83,10 @@ If `answer` or `close` exits with code 5 the run is not waiting (somebody answer
 
 On the final line, report the result: succeeded, failed (with the error) or cancelled, and the PR URL if there is one. For a failed run offer `mifal issue retry <n> --mode resume` (continue at the failed step) or `--mode scratch` (a fresh run). When it failed with `retries_exhausted` and has an open PR, resume is refused: offer `mifal issue send-back <n> --note "..."` (`--note` is required; `--dry-run` shows it first; one more round on the same PR, with a full retry budget) or `--mode scratch`. When a stacked ticket's blocker merged as a squash and the PR still carries the blocker's commits (a merge conflict, a card line "Carries #N's commits"), run `mifal issue rebase <n> --dry-run` (it lists the commits it would drop), then without `--dry-run`: it rebases the PR onto the base branch, pushes with a lease and resumes a failed run. Refused while the run is active; a conflict is named with its files and nothing is pushed.
 
+## Stopping a program you started
+
+Inside a mifal agent, stop only what you started: `mifal agent stop` lists the programs of your step, `mifal agent stop NAME` stops one (SIGTERM, then SIGKILL; `--dry-run` shows what it would stop). Never `pkill`, `killall` or `kill $(pgrep ...)`: they reach other agents and the guard refuses them.
+
 ## Safety rules
 
 - **Confirm with the user before `mifal issue cancel` or `mifal issue close`.** Always. After the user agrees, run it with `--yes`: your shell has no terminal, so without it the command exits 2.

@@ -80,6 +80,9 @@ triage_app = AgentTyper(help="Triage new GitHub issues: pick a board and a prior
 app.add_typer(triage_app, name="triage")
 challenger_app = AgentTyper(help="The Challenger's challenges: list, show, accept, dismiss (talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(challenger_app, name="challenger")
+from .cli_agent import agent_app  # noqa: E402  #1490: `mifal agent stop`
+
+app.add_typer(agent_app, name="agent")
 lab_app = AgentTyper(help="The Lab: locked experiments on old tickets. Plain word and scientific word side by side, e.g. Explore / Trial (exploratory / confirmatory research), the locked plan (pre-registration), looks (interim analyses) (docs/lab.md; talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(lab_app, name="lab")
 
