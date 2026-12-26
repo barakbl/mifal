@@ -1028,3 +1028,26 @@ def test_agents_stopped_together_are_one_message_without_buttons(env, ctx):
     assert len(sent) == 1
     assert "🛑" in sent[0]["text"] and "Agents stopped from outside" in sent[0]["text"] and "#11, #12 and #13" in sent[0]["text"]
     assert env.buttons(sent[0]) == []  # nothing to mark reviewed: it only tells
+
+
+# ---- #1471: a ticket of another author waits for the owner's OK ---------------------------------
+
+
+def test_author_ok_item_is_pushed_once_without_a_button(env, ctx):
+    from mifal import ticket_ok
+
+    issue(ctx, 9, author="mallory", labels=["mifal:ready"], title="Add search")
+    env.push()
+    env.push()  # a second pass: nothing new
+    sent = env.fake.sent(ALLOWED)
+    assert len(sent) == 1 and "Waiting for your OK" in sent[0]["text"] and "#9" in sent[0]["text"]
+    assert env.buttons(sent[0]) == []
+    assert ticket_ok  # imported to make a missing module fail here, not in the push
+
+
+def test_every_switch_kind_has_an_emoji_and_a_label():
+    from mifal.chat import notify
+
+    missing = [k for k in notify.SWITCHES if k not in notify._EMOJI or k not in notify._LABEL]
+    assert missing == []
+    assert "lab" in notify._EMOJI and "lab" in notify._LABEL

@@ -36,6 +36,18 @@ describe('merge stages on a touch screen', () => {
     await userEvent.click(within(bar).getByTestId('stage-open'))
     expect(router.state.location.hash).toBe('#merge')
   })
+
+  it('starts after the run bar before it, so the two touch targets never overlap', async () => {
+    window.matchMedia = ((q: string) => ({
+      matches: q === '(pointer: coarse)', media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+    })) as unknown as typeof window.matchMedia
+    m.getDashboard.mockResolvedValue(makeDashboard({ lanes: [makeLane({ stages: [makeStage({ run_seq: 1 })] })] }))
+    open()
+    const bar = await screen.findByTestId('stage-bar')
+    const runs = screen.getAllByTestId('run-bar')
+    const right = Math.max(...runs.map((r) => parseFloat(r.style.left) + parseFloat(r.style.width)))
+    expect(parseFloat(bar.style.left)).toBeGreaterThanOrEqual(right)
+  })
 })
 
 describe('merge stages on the timeline', () => {

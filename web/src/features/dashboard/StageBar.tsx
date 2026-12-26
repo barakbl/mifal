@@ -27,15 +27,19 @@ export interface StageBarProps {
   /** the step under the pointer or focus */
   activeStep: string | null
   onOpen: (lane: DashLane, stage: MergeStageRecord) => void
+  /** the right edge of the last run bar that starts before this stage (px), or -Infinity */
+  after: number
   onActive: (lane: DashLane, stage: MergeStageRecord, step: MergeStageStep | null, el: HTMLElement | null) => void
 }
 
 /** One merge stage after the runs of its lane: a group of step segments in the merge colour. With a mouse and keyboard
  * each step is a focusable button (hover or focus shows its card); a click opens the task's merge details. On a touch
  * screen the whole bar is one button of at least 44 x 44 px that opens the same details, and the steps only colour it. */
-export const StageBar = memo(function StageBar({ lane, stage, x, w, now, activeStep, onOpen, onActive }: StageBarProps) {
+export const StageBar = memo(function StageBar({ lane, stage, after, x, w, now, activeStep, onOpen, onActive }: StageBarProps) {
   const segs = stageStepFractions(stage, now)
   const coarse = useSyncExternalStore(subscribeCoarse, coarseNow, () => false)
+  // on a touch screen the bar is a 44 px button: it starts after the run bar before it, so the two targets never overlap
+  const shift = coarse && after + 2 > x ? after + 2 : x
   return (
     <div
       role="group"
@@ -50,7 +54,7 @@ export const StageBar = memo(function StageBar({ lane, stage, x, w, now, activeS
         stage.status === 'failed' && 'ring-1 ring-status-fail/70',
         stage.status === 'running' && 'motion-safe:animate-pulse',
       )}
-      style={{ left: x, width: w }}
+      style={{ left: shift, width: Math.max(w - (shift - x), 0) }}
     >
       {segs.length === 0 && <span aria-hidden className={cn('absolute inset-0 opacity-70', stageBg(stage))} />}
       {coarse && (

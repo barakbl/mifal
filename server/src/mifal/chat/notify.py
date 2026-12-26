@@ -62,9 +62,9 @@ SUMMARY_LINES = 15
 MAX_ANSWER = 8000  # AnswerReviewRequest.note
 HANDLED = "Nothing to do: this was already handled"
 RESOLVED_NOTE = "Handled: this no longer waits for you."
-_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "brain_recurring": "🔁", "stub": "🪧", "web_access": "🌐", "more_time": "⏳", "umbrella_stuck": "🧱", "design_check": "🎨", "challenge": "🤔", "lab": "🧪", "agents_killed": "🛑"}
+_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "brain_recurring": "🔁", "stub": "🪧", "web_access": "🌐", "more_time": "⏳", "umbrella_stuck": "🧱", "design_check": "🎨", "challenge": "🤔", "lab": "🧪", "agents_killed": "🛑", "author_ok": "🙋"}
 _LABEL = {"question": "Question", "environment": "Environment problem", "run_failed": "Run failed",
-          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "brain_recurring": "Fix the source", "stub": "Orphaned stub", "web_access": "Web access", "more_time": "More time", "umbrella_stuck": "Umbrella stuck", "design_check": "Design check missing", "challenge": "Challenge", "lab": "Lab", "agents_killed": "Agents stopped from outside"}
+          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "brain_recurring": "Fix the source", "stub": "Orphaned stub", "web_access": "Web access", "more_time": "More time", "umbrella_stuck": "Umbrella stuck", "design_check": "Design check missing", "challenge": "Challenge", "lab": "Lab", "agents_killed": "Agents stopped from outside", "author_ok": "Waiting for your OK"}
 ENDED_NOTE = "mifal resumed: the Claude usage limit is over."
 
 
@@ -237,7 +237,7 @@ def _buttons(
     def b(label: str, act: str) -> Button:
         return Button(label, f"i:{item.id}:{act}")
 
-    if item.kind in ("usage_limit", "more_time", "agents_killed"):  # more_time (#1405): only a person in mifal answers
+    if item.kind in ("usage_limit", "more_time", "agents_killed", "author_ok"):  # more_time (#1405): only a person in mifal answers
         return ()
     if item.kind in ("manager", "brain_recurring"):  # one button per option (the recommended one starred), then Dismiss
         rows = tuple(
