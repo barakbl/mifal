@@ -60,7 +60,7 @@ from .runtime.paths import TRACE_JSONL
 from .runtime.runindex import now_iso
 from .runtime.trace import read_trace
 from .schemas import (
-    Assumption, BulkDecisionRequest, BulkDecisionResult, DecisionRequest, DesignBrief, DroppedChanges, FinishGate, MissingShot, Pin,
+    Assumption, BulkDecisionRequest, BulkDecisionResult, DecisionRequest, DesignBrief, DroppedChanges, FinishGate, GateBlockerKind, GateItem, MissingShot, Pin,
     ReviewInfo, ReviewState, RunRecord, ScreenRequest, ScreensState, Shot, ShotsState, ShotsStatus,
 )
 from .studio import _EPS, StudioBudgetExceeded, _parked_step, remaining_usd
@@ -592,26 +592,32 @@ class DesignReview:
         carried into the tickets (`settle_for_finish`)."""
         versions = self.b._versions(design, option)
         if not versions:
-            return FinishGate(blockers=["Nothing is built yet."])
+            return FinishGate(blockers=["Nothing is built yet."], items=[GateItem(kind="not_built", message="Nothing is built yet.")])
         latest = versions[-1]
         blockers: list[str] = []
+        items: list[GateItem] = []
+
+        def add(kind: GateBlockerKind, message: str) -> None:
+            blockers.append(message)
+            items.append(GateItem(kind=kind, message=message))
+
         mine = self._findings_of(design, option)
         carried = sum(1 for p in mine if p.get("status") in ("proposed", "carried"))
         accepted = sum(1 for c in self._items(design, option) if c.get("status") == "approved")
         screens = self._screen_list(design, option, latest, record)
         unapproved = [x.screen for x in screens if x.status not in ("approved", "not needed")]
         if unapproved:
-            blockers.append(
+            add("unapproved",
                 f"{len(unapproved)} screen{' is' if len(unapproved) == 1 else 's are'} not approved yet: " + ", ".join(unapproved)
                 + ". Approve each screen (or mark it not needed)."
             )
         if accepted:
-            blockers.append(
+            add("apply",
                 f"{accepted} approved change{'s' if accepted != 1 else ''} not applied yet: apply the changes first."
             )
         reviews = self._reviews(design, option, latest, record)
         if reviews and reviews[-1].get("status") == "running":
-            blockers.append("A review is running.")
+            add("review_running", "A review is running.")
         overrides = self.shot_overrides(design, option)
         approved_screens = da.frozen_screens(design, option)
         missing = [
@@ -619,7 +625,7 @@ class DesignReview:
             if _override_key(m.screen, m.state) not in overrides and m.screen not in approved_screens
         ]
         if missing:
-            blockers.append(
+            add("missing_shots",
                 f"{len(missing)} state{' has' if len(missing) == 1 else 's have'} no screenshot: "
                 + ", ".join(_state_name(m.screen, m.state) for m in missing)
                 + ". Retake the screenshots, rebuild the links, or override each with a reason."
@@ -627,7 +633,7 @@ class DesignReview:
         plan = self._docs_plan(record, design, option, latest)
         docs_notice = ""
         if plan is not None and not plan.fits:
-            blockers.append(
+            add("docs_too_big",
                 f"The docs PR would be {dd.mb(plan.light_total)} MB: over the {_df_limit() // (1024 * 1024)} MB limit even "
                 "without the dark screenshots. Split the design."
             )
@@ -638,7 +644,7 @@ class DesignReview:
         every = all_shot_items(brief) if brief.screens else []
         cap = design_shots.MAX_ITEMS
         if any(_override_key(i.screen, i.state) not in overrides for i in every[cap:]):
-            blockers.append(
+            add("too_many_states",
                 f"the brief has {len(every)} states and the studio shoots at most {cap}: split the design or override the rest"
             )
         if index.get("status") == "ok":
@@ -651,7 +657,7 @@ class DesignReview:
                 and ((r.screen, r.state) in planned if r.state else r.screen in planned_screens)
             ]
             if lacking:
-                blockers.append(
+                add("requirement_shots",
                     f"{len(lacking)} requirement{' is' if len(lacking) == 1 else 's are'} marked verify: screenshot but "
                     f"{'has' if len(lacking) == 1 else 'have'} no screenshot: " + shotless_message(lacking)
                     + ". Retake the screenshots, or override each state with a reason."
@@ -659,27 +665,27 @@ class DesignReview:
         shooting = any(k[:3] == (record.ticket, record.seq, option) for k in _SHOTS_ACTIVE)
         gone = [] if shooting else da.missing_files(design, option)  # a retake clears the folder: the files come back
         if gone:
-            blockers.append("The approved screenshots of " + ", ".join(gone) + " are gone: reopen and approve the screen again.")
+            add("shots_gone", "The approved screenshots of " + ", ".join(gone) + " are gone: reopen and approve the screen again.")
         if shooting:
-            blockers.append("Screenshots are being taken.")
+            add("shots_running", "Screenshots are being taken.")
         if self.b._running(record, option) is not None:
-            blockers.append("A build or change is running.")
+            add("job_running", "A build or change is running.")
         surface = coder_decides_surface(self.b._brief_text(design))
         if surface:
-            blockers.append(
+            add("surface",
                 "The surface (a modal or a full window) is a design decision, not the coder's: choose one for "
                 + "; ".join(f"“{q}”" for q in surface) + "."
             )
         open_questions = len(unanswered(self.b._brief_text(design)))
         if open_questions:
-            blockers.append(
+            add("questions",
                 f"{open_questions} open question{' is' if open_questions == 1 else 's are'} unanswered: answer each, "
-                "or set it to \"Coder decides\"."
+                "or leave it to the designer."
             )
         done = [r for r in reviews if r.get("status") == "done"]
         return FinishGate(
             can_finish=not blockers, open_questions=open_questions, review_version=latest if done else None,
-            blockers=blockers, carried=carried, missing_shots=missing, unapproved=unapproved,
+            blockers=blockers, items=items, carried=carried, missing_shots=missing, unapproved=unapproved,
             overrides={_state_name(*k.split("::", 1)): v for k, v in overrides.items() if "::" in k},
             docs_bytes=None if plan is None else (plan.light_total if plan.dark_dropped else plan.total),
             dark_left_out=bool(docs_notice), docs_notice=docs_notice,

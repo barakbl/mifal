@@ -546,6 +546,17 @@ def _fake_assumptions(prompt: str) -> list[dict[str, Any]]:
     ]
 
 
+def _fake_answers(prompt: str) -> list[dict[str, str]]:
+    """`[fake:answers]` answers every question listed under "Questions the designer decides" (#1501);
+    `[fake:answers-partial]` leaves the last one out."""
+    if "[fake:answers" not in prompt:
+        return []
+    found = re.findall(r"^- `(q\d+)`: ", prompt, re.M)
+    if "[fake:answers-partial]" in prompt:
+        found = found[:-1]
+    return [{"id": i, "answer": f"The demo decides {i}: it shows the choice on its own screen."} for i in found]
+
+
 def _fake_screen(prompt: str) -> str:
     from mifal.design_brief import parse_brief_markdown
 
@@ -743,6 +754,8 @@ def _design_default(req: AgentRequest) -> _Base | None:
         structured = (
             {"summary": "Built the demo.", "assumptions": _fake_assumptions(prompt)} if "[fake:assumptions" in prompt else None
         )
+        if "[fake:answers" in prompt:
+            structured = {**(structured or {"summary": "Built the demo."}), "answers": _fake_answers(prompt)}
         return _Base(text="Built the demo.", structured=structured, edits=edits)
     if prompt.startswith("# Design change request"):
         ids = re.findall(r"^- id: (p\d+)", prompt, re.M)
@@ -753,7 +766,8 @@ def _design_default(req: AgentRequest) -> _Base | None:
             text="Applied the change request.",
             structured={"summary": "Applied the change request.", "pins": [
                 {"id": i, "outcome": outcome, "reason": "left as it was" if outcome == "skipped" else "done"} for i in ids
-            ], **({"assumptions": _fake_assumptions(prompt)} if "[fake:assumptions" in prompt else {})},
+            ], **({"assumptions": _fake_assumptions(prompt)} if "[fake:assumptions" in prompt else {}),
+                **({"answers": _fake_answers(prompt)} if "[fake:answers" in prompt else {})},
             edits=[{"path": "index.html", "append": "\n<!-- changed by the change request -->\n" + marks}, *flags],
         )
     return None
