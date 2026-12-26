@@ -1134,3 +1134,6 @@ from .step_time import StepTimeFacts as StepTimeFacts
 from .step_time import StepTimeRequest as StepTimeRequest
 from .step_time import StepTimeRunState as StepTimeRunState
 from .step_time import StepTimeView as StepTimeView
+from .stack_rebase import RebaseCommit as RebaseCommit
+from .stack_rebase import StackRebasePreview as StackRebasePreview
+from .stack_rebase import StackRebaseResult as StackRebaseResult

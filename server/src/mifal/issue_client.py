@@ -136,6 +136,11 @@ class Client:
     def post(self, path: str, body: Any = None) -> Any:
         return self.request("POST", path, body if body is not None else {})
 
+    def post_slow(self, path: str, timeout: float, body: Any = None) -> Any:
+        """A POST that may take minutes (a rebase that runs the tests before it pushes): `timeout` is the wait, in seconds."""
+        raw = self._open("POST", self._url(path), body if body is not None else {}, "application/json", timeout)
+        return json.loads(raw) if raw else None
+
     def latest_run(self, number: int) -> dict[str, Any] | None:
         """The run detail of the issue's newest run (highest seq), or None when it has no run yet."""
         runs = self.get(f"/runs?ticket={number}")

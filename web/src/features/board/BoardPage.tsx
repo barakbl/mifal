@@ -11,6 +11,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { RebaseDialog } from './CarriedNote'
 import { SiteHeader } from '@/components/site-header'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { useWorkflowActivation } from '@/features/workflows/activation'
@@ -218,6 +219,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null)
   const [holdAsk, setHoldAsk] = useState<{ number: number; open: number } | null>(null)
   const [closing, setClosing] = useState<number | null>(null)
+  const [rebasing, setRebasing] = useState<number | null>(null)
   const [sendingBack, setSendingBack] = useState<number | null>(null)
   const [sendNote, setSendNote] = useState<string | null>(null) // One more round: the findings left, as the note to start with
   const [modelFor, setModelFor] = useState<number | null>(null)
@@ -279,6 +281,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
         case 'cancel_run': setConfirm({ kind: 'cancel', number: n }); break
         case 'rerun_reviews': setConfirm({ kind: 'rerun', number: n }); break
         case 'retry_merge': void retryMerge(n); break
+        case 'rebase_onto_base': setRebasing(n); break
         case 'move_up': case 'move_down': case 'move_top': {
           const move = lineMovePlan(b, card, { move: action === 'move_up' ? 'up' : action === 'move_down' ? 'down' : 'top' })
           if ('before' in move) void actions.moveInLine(n, move.before)
@@ -600,6 +603,8 @@ function BoardScreen({ workflow }: { workflow: string }) {
               onClose={() => setClosing(null)}
               onConfirm={(reason) => { if (closing != null) void actions.closeFailed(closing, reason); setClosing(null) }}
             />
+
+            {rebasing != null && <RebaseDialog number={rebasing} open onClose={() => setRebasing(null)} />}
 
             {confirm?.kind === 'rerun' && confirmCard?.run && (
               <RerunReviewsConfirm

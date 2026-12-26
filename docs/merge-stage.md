@@ -29,6 +29,10 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
   Once the base PR has merged the card says "#n merged: moving onto main". If that move conflicts (or its tests
   fail), the stack is cleared and a `conflict` Fix run starts with the conflicted files and the base in its note, once
   per main commit. When no Fix can start, the card is Can't merge: "moving onto main conflicts in ...", with Send back.
+  A PR that still carries the commits of a merged blocker (a squash merge leaves them behind, they conflict with the new
+  ones) is repaired with `mifal issue rebase N` or the card's "Rebase onto main" (#1489): the carried commits are dropped, the
+  targeted tests run, the branch is pushed with a lease and the PR retargeted. A run without a CI step moves onto the base
+  branch before its PR opens, so it never gets there.
 - **What the turn does,** holding the line until it ends: rebase onto `origin/<base>` (the Coder resolves conflicts);
   the targeted tests, when the rebase brought in new base commits (with the "Fix after rebase" Coder rounds); push;
   wait for CI (`required_checks`); merge. mifal sets the squash (and merge-commit) title itself to `<PR title> (#n)`,

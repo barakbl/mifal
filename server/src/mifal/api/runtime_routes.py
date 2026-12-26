@@ -64,11 +64,13 @@ from ..runtime.paths import (
     VERDICT_JSON,
     RuntimePaths,
 )
-from ..runtime.ports import GitHub, GitHubError, Ports
+from ..runtime.ports import GitError, GitHub, GitHubError, Ports
 from ..runtime.run_story import DiffTotals, build_story
 from ..runtime.status_comment import UMBRELLA_SUMMARY_MARKER, review_comment_url
 from ..runtime.trace import read_trace
 from ..schemas import (
+    StackRebasePreview,
+    StackRebaseResult,
     CoderModelPreset,
     PhoneShots,
     WebAnswerRequest,
@@ -173,6 +175,8 @@ class RuntimeLike(Protocol):
     ) -> RunSummary: ...
     async def stack_retry_blocker(self, number: int) -> RunSummary: ...
     async def stack_unstack(self, number: int) -> RunSummary: ...
+    async def stack_rebase_preview(self, number: int) -> StackRebasePreview: ...
+    async def stack_rebase(self, number: int) -> StackRebaseResult: ...
     async def release_hold(self, number: int) -> RunSummary: ...
     async def stack_cancel(self, number: int) -> list[RunSummary]: ...
     async def approve_deploy(self, number: int, seq: int | None = None) -> RunSummary: ...
@@ -459,6 +463,26 @@ async def stack_retry_blocker(number: IssueParam, request: Request) -> RunSummar
 async def stack_unstack(number: IssueParam, request: Request) -> RunSummary:
     """A paused stacked run: rebase it onto the base branch, retarget its PR and continue as a normal run."""
     return await _stack_action(number, _runtime(request).stack_unstack)  # type: ignore[no-any-return]
+
+
+@router.get("/issues/{number}/stack/rebase")
+async def stack_rebase_preview(number: IssueParam, request: Request) -> StackRebasePreview:
+    """#1489: what rebasing the PR onto the base branch would drop and keep. Read only."""
+    try:
+        return await _stack_action(number, _runtime(request).stack_rebase_preview)  # type: ignore[no-any-return]
+    except GitError as exc:
+        raise HTTPException(502, f"git: {exc}") from exc
+
+
+@router.post("/issues/{number}/stack/rebase")
+async def stack_rebase(number: IssueParam, request: Request) -> StackRebaseResult:
+    """#1489: rebase the PR onto the base branch (dropping the commits of a merged blocker), test, push with a lease and
+    retarget the PR. 409 with the reason (nothing was pushed) when the run is active, there is no open PR, or it conflicts."""
+    try:
+        with _owner_acting(request):
+            return await _stack_action(number, _runtime(request).stack_rebase)  # type: ignore[no-any-return]
+    except GitError as exc:
+        raise HTTPException(502, f"git: {exc}") from exc
 
 
 @router.post("/issues/{number}/hold/resume")

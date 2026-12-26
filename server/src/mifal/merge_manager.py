@@ -404,6 +404,14 @@ def remember_retarget_conflict(engine: Engine, number: int, run_seq: int, detail
         set_setting(engine, RETARGET_KEY, data)
 
 
+def forget_retarget_conflict(engine: Engine, number: int) -> None:
+    """The PR was moved onto the base branch by hand (`mifal issue rebase`): its "Can't merge: moving onto main" note is stale."""
+    with _store_lock:
+        conflicts: dict[str, Any] = {str(k): v for k, v in retarget_conflicts(engine).items()}
+        if conflicts.pop(str(number), None) is not None:
+            set_setting(engine, RETARGET_KEY, conflicts)
+
+
 def clear_merge_state(engine: Engine, number: int) -> None:
     """A new run starts for the task: drop the card's merge state and stage record of the earlier PR.
     A merged PR stays merged. The stage rows and files (`merge/stages/<n>.json`) stay as history."""

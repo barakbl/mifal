@@ -89,6 +89,9 @@ LAB_ASKED = {"id": "abc123", "state": "done", "question": "is it nice?", "starte
                         "reason": "Taste cannot be counted.", "explore_note": "An Explore may help."}}
 
 
+REBASED = {"case": "nothing_carried", "blocker": None, "base": "main", "branch": "mifal/issue-12", "dropped": [], "kept": [], "warnings": []}
+
+
 class FakeBoardClient:
     repo = "o-r"
     base = ""
@@ -97,6 +100,8 @@ class FakeBoardClient:
         return path
 
     def get(self, path: str) -> Any:
+        if path.endswith("/stack/rebase"):
+            return REBASED
         if path == "/issues/12/review/picks":  # #1473: no answer round: the answer goes the old way
             raise ic.ApiError(409, "error: this question has no answer round. next: answer it as before", "no_round")
         if path == "/workflows":
@@ -148,6 +153,9 @@ class FakeBoardClient:
             return {"id": 3, "state": "draft", "version": 1}
         assert (method, path) == ("PUT", "/ideas/4/brief")
         return {"id": 4, "maturity": "shaping", "brief_versions": 3}
+
+    def post_slow(self, path: str, timeout: float, body: Any = None) -> Any:
+        return {**REBASED, "changed": True, "head": "9a8b7c6", "kept_ref": None, "resumed_seq": None}
 
     def post(self, path: str, body: Any = None) -> Any:
         if path == "/lab/ask":
@@ -301,6 +309,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["issue", "send-back", "12", "--note", "fix the join"], {"ok": True}),
         (["issue", "accept-design", "12", "--reason", "fine", "--yes"], {"ok": True, "ticket": 12}),
         (["issue", "check-design", "12"], {"ok": True, "ticket": 12}),
+        (["issue", "rebase", "12"], {"ok": True, "case": "nothing_carried", "changed": True, "head": "9a8b7c6"}),
         (["idea", "add", "dark mode", "--tag", "ui"], {"ok": True, "idea": {"id": 4, "tags": ["ui"]}}),
         (["idea", "list"], {"ideas": [{"id": 4}]}),
         (["idea", "note", "4", "also phone"], {"ok": True, "idea": {"id": 4}}),
