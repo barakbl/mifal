@@ -256,3 +256,56 @@ def test_the_step_helper_reads_what_a_resumed_run_carries_over_once(on, rt):
     write_steps(on, 1471, 2, first)  # the resume carried the same step over
     sweep_at(rt, "17:00:00")
     assert cause_cards(on) == []
+
+
+# ---- a job red in rounds that are not next to each other; what expires ----------------------------------
+
+
+def test_a_job_red_in_rounds_one_and_three_is_a_circle(on, rt):
+    rounds = [_ci(1, 8, [], "lint-x"), _ci(2, 9, [], "build-y"), _ci(3, 10, [], "lint-x")]
+    issue(on, 9)
+    write_steps(on, 9, 1, rounds)
+    sweep_at(rt, "11:00:00")
+    [card] = cause_cards(on)
+    assert store.data_of(card)["sigs"] == ["job:lint-x"] and store.data_of(card)["cases"][0]["rounds"] == 2
+
+
+def test_a_finding_repeated_once_and_then_approved_is_not_a_circle(on, rt):
+    steps = [dict(s) for s in recorded("1474")["steps"] if s["index"] in (13, 25)]
+    approved = {**steps[1], "index": 26, "id": "26-ui-review", "started_at": "2026-12-25T17:40:00+00:00",
+                "finished_at": "2026-12-25T17:45:00+00:00", "verdict": {"verdict": "approved", "findings": []}}
+    issue(on, 1474)
+    write_steps(on, 1474, 2, steps)
+    sweep_at(rt, "17:32:00")
+    assert len(cause_cards(on)) == 1  # noticed at the second time, as recorded
+    write_steps(on, 1474, 2, [*steps, approved])
+    other = sweep_at(rt, "17:46:00")
+    assert not [p for p in other if p.kind == "loop" and "review:1474:n_rev_ui" in store.data_of(p).get("sigs", [])]
+
+
+def test_an_empty_coder_round_followed_by_a_round_with_a_commit_is_not_a_circle(on, rt):
+    steps = [s for s in recorded("1474")["steps"] if s["id"] in ("52-coder", "60-ui-review")]
+    steps = [{**s, "verdict": {"findings": []}} if s.get("role") == "reviewer" else s for s in steps]
+    later = {**steps[0], "index": 70, "id": "70-coder", "started_at": "2026-12-25T20:20:00+00:00",
+             "finished_at": "2026-12-25T20:30:00+00:00", "commit": "abc1234", "diff_files": ["a.py"]}
+    issue(on, 1474)
+    write_steps(on, 1474, 2, [*steps, later])
+    sweep_at(rt, "20:40:00")
+    assert cause_cards(on) == []
+
+
+def test_a_check_that_timed_out_and_then_passed_is_not_a_circle(on, rt):
+    a = _timeout(3, "n_tests", "Timed out after 600s", None, "2026-12-25T10:00:00+00:00", "2026-12-25T10:10:00+00:00")
+    b = _timeout(6, "n_tests", "Timed out after 600s", None, "2026-12-25T10:20:00+00:00", "2026-12-25T10:30:00+00:00")
+    ok = {**b, "index": 9, "id": "09-n_tests", "status": "succeeded", "summary": "Tests passed",
+          "started_at": "2026-12-25T10:40:00+00:00", "finished_at": "2026-12-25T10:45:00+00:00"}
+    issue(on, 8)
+    write_steps(on, 8, 1, [a, b, ok])
+    sweep_at(rt, "10:50:00")
+    assert cause_cards(on) == []
+
+
+def test_a_cancelled_ticket_raises_no_circle(on, rt):
+    write_recorded(on, "1471", status="cancelled")
+    sweep_at(rt, "18:03:00")
+    assert cause_cards(on) == []

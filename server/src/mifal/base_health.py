@@ -197,7 +197,7 @@ def evaluate(hub: GitHub, engine: Engine, rules: MergeRules) -> BaseHealth:
         _save(engine, data)
     if health.state in ("green", "red") and any_run_id is not None:
         record_test_times(hub, engine, sha, any_run_id)
-    if health.state in ("green", "red"):
+    if health.state in ("green", "red") and not pending:  # a red head with a job still running would store it unfinished
         record_check_times(engine, sha, checks)
     return health
 

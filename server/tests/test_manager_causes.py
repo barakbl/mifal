@@ -86,7 +86,7 @@ def test_the_model_says_mifal_with_evidence_and_the_card_offers_the_ticket_first
     key = make_card(world)
     assert decide(world) == 1
     data = decision_of(world, key)
-    assert data["analysis"].startswith("Cause: mifal (a guess).") and data["origin"]["where"] == "mifal"
+    assert "Cause: mifal (a guess)." in data["analysis"] and data["origin"]["where"] == "mifal"
     assert [o["action"] for o in data["options"]] == ["open_cause_ticket", "wait", "open_ticket"]
     draft = data["options"][0]["params"]
     assert draft["title"] and "Cause: mifal (a guess)" in draft["body"] and "no test id" in draft["body"]  # the cause and its evidence
@@ -102,7 +102,7 @@ def test_a_sure_cause_is_not_marked_as_a_guess(world):
     world.spy.reply = reply({**MIFAL, "sure": True})
     key = make_card(world)
     decide(world)
-    assert decision_of(world, key)["analysis"].startswith("Cause: mifal.")
+    assert "Cause: mifal." in decision_of(world, key)["analysis"]
 
 
 def test_an_origin_in_mifal_or_the_checks_without_evidence_becomes_unknown(world):
@@ -110,7 +110,7 @@ def test_an_origin_in_mifal_or_the_checks_without_evidence_becomes_unknown(world
     key = make_card(world)
     decide(world)
     data = decision_of(world, key)
-    assert data["origin"]["where"] == "unknown" and data["analysis"].startswith("Cause: unknown (a guess).")
+    assert data["origin"]["where"] == "unknown" and "Cause: unknown (a guess)." in data["analysis"]
     assert "open_cause_ticket" not in [o["action"] for o in data["options"]]
 
 
@@ -119,7 +119,7 @@ def test_unknown_is_a_valid_answer_and_a_ticket_cause_has_no_ticket_offer(world)
     key = make_card(world)
     decide(world)
     data = decision_of(world, key)
-    assert data["analysis"].startswith("Cause: this ticket.")
+    assert "Cause: this ticket." in data["analysis"]
     assert "open_cause_ticket" not in [o["action"] for o in data["options"]]
 
 
@@ -130,20 +130,20 @@ def test_an_answer_without_origin_is_invalid_and_the_card_says_unknown(world):
     assert decide(world) == 1
     assert len(world.spy.calls) == 2  # asked twice
     data = decision_of(world, key)
-    assert data["analysis"].startswith("Cause: unknown (the search did not run") and data["search_pending"] is True
+    assert "Cause: unknown (a guess)." in data["analysis"] and "did not run" in data["analysis"] and data["search_pending"] is True
     assert store.get_problem(world.ctx.engine, key).state == "waiting_owner"
     world.spy.reply = reply()  # later: a valid answer, in the same card
     world.rt.manager_clock.now = at("19:00:00")
     assert decide(world) == 1
     assert [p.key for p in cause_rows(world)] == [key]
-    assert decision_of(world, key)["analysis"].startswith("Cause: mifal")
+    assert "Cause: mifal" in decision_of(world, key)["analysis"]
 
 
 def test_the_budget_used_up_shows_unknown_without_a_call_and_searches_later_in_the_same_card(world):
     switch_on(world.ctx.project, cap=0.0)
     key = make_card(world)
     assert decide(world) == 1 and world.spy.calls == []  # no model call
-    assert decision_of(world, key)["analysis"].startswith("Cause: unknown (the search did not run: the daily budget is used up)")
+    assert "did not run (the search did not run: the daily budget is used up)" in decision_of(world, key)["analysis"]
     assert decide(world) == 0 and world.spy.calls == []  # still capped: nothing new, no second card
     switch_on(world.ctx.project, cap=5.0)  # the budget is back
     assert decide(world) == 1 and len(world.spy.calls) == 1
@@ -381,7 +381,8 @@ def test_the_cause_coming_back_after_the_fix_merged_is_a_new_card_that_says_so(w
     write_steps(world.ctx, 1471, 2, raws)
     write_run(world.ctx.project, world.ctx.engine, "1471", 3, status="running", workflow_id="default")  # keep the ticket's latest run running
     sweep_at(world, "18:00:00", "2026-12-29")
-    new = [p for p in cause_rows(world) if p.key != key]
+    # (the copied rounds also repeat two failing tests of the old rounds: those are causes of their own and say nothing of the fix)
+    new = [p for p in cause_rows(world) if p.key != key and p.summary.startswith("Came back")]
     assert len(new) == 1 and new[0].summary.startswith(f"Came back 3 days after #{number} merged")
     assert causes.get(world.ctx.engine, key)["outcome"] == "came_back"
     assert store.data_of(new[0])["episode"] == 2
@@ -413,3 +414,89 @@ def test_the_detectors_call_no_model(world):
     write_recorded(world.ctx, "1474")
     sweep_at(world, "20:16:00")
     assert world.spy.calls == []  # detecting and grouping never ask the agent: only `decide` does
+
+
+# ---- the decided card follows the cause (#1486 review) -----------------------------------------------
+
+
+def test_the_decided_card_says_what_stands_still_and_names_a_ticket_that_joins_later(world):
+    key = make_card(world)
+    decide(world)
+    first = shown(world, key).summary
+    assert "#1471 goes in circles" in first and "Cause: mifal" in first and "#1474" not in first
+    write_recorded(world.ctx, "1474", upto=9)  # a second ticket hits the same cause after the decision
+    sweep_at(world, "17:08:00")
+    again = shown(world, key).summary
+    assert "#1471" in again and "#1474" in again and "Cause: mifal" in again
+    assert store.get_problem(world.ctx.engine, key).last_decision_id is not None  # the same decision: nothing is sent again
+
+
+def test_the_decided_card_of_a_cause_that_came_back_says_so(world):
+    key, number = opened(world)
+    merge_ticket(world, number, "2026-12-26T10:00:00+00:00")
+    sweep_at(world, "11:00:00", "2026-12-26")
+    from datetime import datetime
+
+    from manager_circles_helpers import recorded, write_steps
+
+    raws = []
+    for step in recorded("1471")["steps"][:2]:
+        raw = dict(step)
+        for field in ("started_at", "finished_at"):
+            raw[field] = (datetime.fromisoformat(step[field]) + timedelta(days=3)).isoformat()
+        raws.append(raw)
+    write_steps(world.ctx, 1471, 2, raws)
+    write_run(world.ctx.project, world.ctx.engine, "1471", 3, status="running", workflow_id="default")
+    sweep_at(world, "18:00:00", "2026-12-29")
+    [new] = [p for p in cause_rows(world) if p.summary.startswith("Came back")]
+    decide(world)
+    assert shown(world, new.key).summary.startswith(f"Came back 3 days after #{number} merged")
+
+
+def test_an_open_ticket_keeps_its_cause_after_eight_quiet_days(world):
+    key, number = opened(world)
+    sweep_at(world, "10:00:00", "2027-01-03")  # nobody looked for 8 days
+    mine = [c for c in causes.load(world.ctx.engine) if c.get("ticket_no") == number]
+    assert [c["key"] for c in mine] == [key] and mine[0]["episode"] == 1
+    assert [p.key for p in cause_rows(world)] == [key]
+
+
+def test_report_to_mifal_is_once_per_cause(world, monkeypatch):
+    from mifal.runtime.manager import track
+
+    monkeypatch.setattr(track, "is_mifal_repo", lambda project: False)
+    key = make_card(world)
+    decide(world)
+    click(world, key)
+    assert len(world.gh._state.outside_issues) == 1  # noqa: SLF001
+    assert causes.get(world.ctx.engine, key)["reported"] is True
+    store.set_state(world.ctx.engine, key, "waiting_owner")
+    calls = len(world.spy.calls)
+    world.rt.manager_clock.now = at("19:00:00")
+    assert decide(world) == 0 and len(world.spy.calls) == calls  # not decided (and not offered) again
+    with pytest.raises(apply.ApplyError) as exc:
+        click(world, key)
+    assert exc.value.status == 409 and "already" in exc.value.message
+
+
+def test_same_as_of_a_weak_first_answer_merges_nothing_when_the_stronger_one_disagrees(world):
+    first = make_card(world)
+    write_recorded(world.ctx, "1474")
+    sweep_at(world, "20:16:00")
+    [other] = [p for p in cause_rows(world) if p.key != first and "review:1474:n_rev_ui" in store.data_of(p)["sigs"]]
+    answers = [reply(same_as=first, confidence=0.2), reply(confidence=0.9)]
+    world.spy.reply = lambda req: answers.pop(0)(req)
+    go(agent.decide(world.rt, other.key))
+    assert len(world.spy.calls) == 2
+    assert causes.get(world.ctx.engine, first) is not None  # the answer that is shown did not say "same"
+    assert store.get_problem(world.ctx.engine, first).state != "resolved"
+
+
+def test_a_finished_watch_is_not_joined_by_same_as(world):
+    key, number = opened(world)
+    merge_ticket(world, number, "2026-12-26T10:00:00+00:00")
+    sweep_at(world, "11:00:00", "2026-12-26")
+    sweep_at(world, "10:30:00", "2027-01-09")
+    assert causes.get(world.ctx.engine, key)["outcome"] == "gone"
+    assert causes.merge(world.ctx.engine, "other", key) == ""
+    assert causes.get(world.ctx.engine, key) is not None

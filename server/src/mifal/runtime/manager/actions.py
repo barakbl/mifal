@@ -674,14 +674,20 @@ async def _report_mifal(ctx: RepoContext, row: ManagerProblemRow, p: TicketParam
     from ..redact import default_redactor
 
     from ...settings import load_manager
+    from . import causes
 
     if not load_manager(ctx.project).report_misses:
         raise ApplyError(409, "Reporting to mifal is turned off (manager.report_misses)")
     create = getattr(_github(ctx), "create_issue_on", None)
     if create is None:
         raise ApplyError(409, "This GitHub connection cannot open an issue on another repository")
+    cause = causes.get(ctx.engine, row.key) if causes.is_cause_row(row) else None
+    if cause is not None and cause.get("reported"):
+        raise ApplyError(409, "This cause was reported to mifal already")
     redactor = default_redactor()  # the text was redacted when it was built; the click sends it as shown, redacted again
     issue = await asyncio.to_thread(create, MIFAL_REPO, redactor.text(p.title), redactor.text(p.body))
+    if cause is not None:
+        causes.mark_reported(ctx.engine, row.key)
     return Outcome(f"Reported to {MIFAL_REPO}: {issue.url or '#' + str(issue.number)}")
 
 

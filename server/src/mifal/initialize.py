@@ -110,6 +110,7 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
         "6b0ba560773107f40846469626c8d2d202ebb2a372ad9900c77e21c549d37d28",  # #1034: good/bad/ugly and a forecast
         "8b5d59cb75ef5de8a62334bf6f512f09f4fee27718f939482e6f8c3ca53c82a0",  # #1186: a held PR is the owner's to mark
         "43eb596fba356585fcefc3337897a2ab8dc411f9c46d8cb07bb8e9d2f5606c79",  # #1486: a cause card names where the cause lies
+        "7ebe9faaee544b197481134c052c5492e14e503de52c9399ea94643dd392cb43",  # #1486: the same text with the 5.5 ids
     }),
 }
 

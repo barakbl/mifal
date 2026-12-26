@@ -151,3 +151,37 @@ def test_jobs_that_got_slow_at_the_same_commit_are_one_cause(ctx, rt):
     sweep_once(rt)
     cards = [p for p in problems(ctx, "slow_check") if store.data_of(p).get("cause_card")]
     assert len(cards) == 1 and sorted(store.data_of(cards[0])["sigs"]) == ["slow:server (1)", "slow:server (2)"]
+
+
+def test_a_red_head_with_a_job_still_running_is_stored_only_when_every_job_has_ended(ctx):
+    gh = FakeGitHub()
+    sha = gh.get_ref_sha(gh.default_branch())
+    end = datetime.now(timezone.utc)
+    audit_done = job("phone-audit-run (webkit)", 30, end)
+    gh.set_checks(sha, [job("lint", 2, end, "failure"), GhCheck(name="phone-audit-run (webkit)", state="pending")])  # type: ignore[arg-type]
+    base_health.evaluate(gh, ctx.engine, MergeRules(auto_ci_recovery=False))
+    assert check_times._load(ctx.engine) == []  # noqa: SLF001  (the long job would be lost for this commit)
+    gh.set_checks(sha, [job("lint", 2, end, "failure"), audit_done])
+    base_health.evaluate(gh, ctx.engine, MergeRules(auto_ci_recovery=False))
+    [stored] = check_times._load(ctx.engine)  # noqa: SLF001
+    assert stored["jobs"] == {"lint": 120.0, "phone-audit-run (webkit)": 1800.0}
+
+
+def test_a_job_that_stays_slow_after_the_fix_merged_is_not_reported_as_gone_or_forgotten(ctx, rt):
+    from mifal.runtime.manager import causes
+
+    turn_on(ctx)
+    history(ctx.engine, 17, 27)
+    rt.manager_clock.now = NOW
+    sweep_once(rt)
+    [card] = [p for p in problems(ctx, "slow_check") if store.data_of(p).get("cause_card")]
+    merged = NOW - timedelta(days=1)
+    causes._mutate(ctx.engine, card.key, ticket_no=5, merged_at=merged.isoformat(), watch_until=(merged + timedelta(days=14)).isoformat())  # noqa: SLF001
+    sweep_once(rt)  # the newest three commits all ran before the merge: they say nothing about the fix
+    assert causes.get(ctx.engine, card.key)["outcome"] == ""
+    for i, days in enumerate((0.6, 0.4, 0.2)):  # three commits with the fix, still slow
+        commit(ctx.engine, 30 + i, days, 27)
+    sweep_once(rt)
+    assert causes.get(ctx.engine, card.key)["outcome"] == "came_back"
+    new = [p for p in problems(ctx, "slow_check") if p.key != card.key and store.data_of(p).get("cause_card")]
+    assert len(new) == 1 and new[0].summary.startswith("Came back")

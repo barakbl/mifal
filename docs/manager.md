@@ -460,7 +460,7 @@ The attention item, the brief ("The merge" section) and the inbox and Telegram l
 ## Causes, tickets and the watch (#1486)
 
 On 25 Dec 2026 nothing merged for more than three hours although four tickets were running, and nobody was told: the circles
-had no shape the old `loop` detector knew (an audit with no test ids, a finding repeated in five rounds). The detectors
+had no shape the old `loop` detector knew (an audit with no test ids, a finding repeated in four rounds). The detectors
 below use **no model**; the search for the cause stays inside the daily budget.
 
 **Signals.** `circles.py` reads the run records of each open ticket whose latest run has not delivered; `standstill.py` and
@@ -471,7 +471,8 @@ check work) and the evidence (steps, files, run links).
   over: counted once). Jobs come from `failed_jobs` of the step's `result.json`, without the gathering jobs of the repo's
   workflows (`needs` and `if: always()`). Two red rounds match on the job's full name, else on its name without the `(...)`
   part. **Progress is not a circle:** both rounds name their failing tests, the names are at least as many as the red real
-  jobs, and they are all new or a strict subset of the round before. Signature `test:<id>` when the same test is red twice,
+  jobs, and they are all new or a strict subset of the round before. Every round is compared with every earlier one, so a job
+  that is red in rounds one and three (and green in two) is a circle too; rounds before the last passed CI are not read. Signature `test:<id>` when the same test is red twice,
   else `job:<name>`. A single red round whose ids do not explain its jobs gives a *once* signal: it raises nothing alone, but
   joins a cause with the same signature ("also hit").
 * *Out of time twice:* `timeout:ci` (the CI summary says it did not finish) and `timeout:<node>` for a local check.
@@ -480,22 +481,28 @@ check work) and the evidence (steps, files, run links).
   that answer exists only as prose, and no detector reads it with a model.
 * *An empty Coder round:* a succeeded Coder step with no commit and no diff, followed by another check or review round. It joins
   the ticket's review circle, else it is `empty:<ticket>`.
-* A ticket whose run waits for a person gives no *new* signal; a signal that already has a card stays.
+* A ticket whose run waits for a person gives no *new* signal; a signal that already has a card stays. A cancelled run gives none.
+  Circles expire: a review circle counts only while the reviewer's *latest* round still holds the repeated finding, an empty
+  Coder round is dropped once a later Coder round made a commit, and a local check's time-outs are dropped once it passed.
 * *Standstill:* signature `standstill:<last merged PR>`. *Slow check:* `slow:<job>`; the times are recorded from now on, once per
   base commit, in the merge pass that already reads the checks (settings key `check_times`, 30 days, at most 400 commits; no extra
   GitHub call), so `slow_check` is blind for about the first 10 days.
 
 **Causes.** `causes.py` groups the signals (settings key `manager_causes`). Equal signatures are one cause; a running ticket that is
-red once with the signature of a confirmed cause joins it; a standstill joins an open cause that holds up a running ticket, and
-the other way round. One cause is **one problem row** (key = the first signature and an *episode*): one Inbox card and one
+red once with the signature of a confirmed cause joins it. A standstill is **its own cause and card** (it says since when
+nothing has merged and which tickets run), never folded into a circle's card, and it ends with the next merge. One cause is **one problem row** (key = the first signature and an *episode*): one Inbox card and one
 Telegram message, updated while the cause lasts. A cause that returns after 7 days unseen, or after its fix merged, is a new
-episode with a new key, so it is sent again. The problem's `detail` has `cause_card: true`, the tickets, signatures, rounds,
+episode with a new key, so it is sent again. A cause whose ticket is open and not merged stays the same cause however long it
+is quiet. The decided card's text is built by code from the cause as it is now (what stands still or how the check got slower:
+the job, old and new time, from which commit; the tickets; the cost; "Came back N days after #M merged"), then the cause line,
+then the model's text. It is rewritten, under the same decision, whenever a ticket joins, so nothing is sent again. The problem's `detail` has `cause_card: true`, the tickets, signatures, rounds,
 minutes and evidence. These kinds never run an action by themselves, whatever the levels say (`auto.maybe_auto`).
 
 **Where the cause lies.** The usual decision call, with two more fields: `origin {where, text, evidence[], sure}` with `where`
 one of `ticket`, `checks`, `mifal`, `unknown` (the brief lists the tickets stuck at the same time and the other known causes; the
 prompt says to look in mifal first and that `unknown` is a good answer), and `same_as` (the key of a known cause this one is
-the same as: the two join before the card is shown). `mifal` or `checks` without evidence becomes `unknown`; the analysis starts
+the same as: the two join when this answer is the one that is shown, never for a weaker first answer that was escalated, and never
+with a cause whose watch has ended). `mifal` or `checks` without evidence becomes `unknown`; the analysis starts
 with a line made by code (`Cause: mifal (a guess). ...`). Only `wait`, `open_ticket` and `change_setting` are offered to the model.
 With the daily budget used up, or after two invalid answers, a card made by code says "Cause: unknown (the search did not run)"
 and the search runs again, in the same card, once there is budget.
@@ -506,7 +513,8 @@ what it cost (extra rounds, minutes), and as the first criterion a test that fai
 draft; when a second ticket joins, the draft in the stored decision is rewritten (no model call), so what is shown is what is
 opened. One cause is one ticket: a second case is added as **one comment per held-up ticket** on the open ticket, from the
 decision pass (never the sweep), and counted as posted only after GitHub accepted it. Undo closes the ticket. A cause in `mifal`
-seen in a repo that is not mifal's own offers the existing **Report to mifal** (`report_misses`) instead, with no watch.
+seen in a repo that is not mifal's own offers the existing **Report to mifal** (`report_misses`) instead, with no watch; it is
+reported once per cause (the cause then is not decided or offered again).
 
 **The watch.** After the ticket merges, the manager watches for 14 days. A round that *started* after the merge with the
 same signature (or the model's `same_as` on a watched cause) is "Came back N days after #M merged": a new episode and a new

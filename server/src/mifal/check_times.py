@@ -39,6 +39,8 @@ class SlowJob:
     #: the first commit after which every commit is over the limit, and its time
     since_sha: str
     since_at: str
+    #: when the oldest of the newest commits ran: a round started after this ran with every one of them
+    latest_from_at: str = ""
 
 
 def _when(value: str | None) -> datetime | None:
@@ -115,5 +117,6 @@ def slow_jobs(engine: Engine, now: datetime) -> list[SlowJob]:
             if not _over(base, float(c["jobs"][job])):
                 break
             since = (at, c)
-        out.append(SlowJob(job, base, recent, str(since[1].get("sha") or ""), since[0].isoformat()))
+        out.append(SlowJob(job, base, recent, str(since[1].get("sha") or ""), since[0].isoformat(),
+                       mine[-NOW_COMMITS][0].isoformat()))
     return out

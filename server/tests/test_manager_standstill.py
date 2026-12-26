@@ -130,3 +130,23 @@ def test_no_running_ticket_no_standstill(on, rt):
     sweep_at(rt, "21:00:00")
     assert cards(on) == []
     assert timedelta(hours=2) == standstill.MIN_LIMIT
+
+
+def test_a_circle_and_a_standstill_together_are_two_cards_and_the_card_says_nothing_merges(on, rt):
+    from manager_circles_helpers import write_gathering_workflow, write_recorded
+
+    write_gathering_workflow(on)
+    day_of_merges(on)
+    for t in RUNNING[1:]:
+        running(on, t, "2026-12-25T13:00:00+00:00")
+    write_recorded(on, "1471", upto=22)  # 1471 goes in circles in the same hours
+    sweep_at(rt, "19:16:00")
+    [stand] = cards(on)
+    [circle] = [p for p in problems(on, "loop") if store.data_of(p).get("cause_card")]
+    assert stand.key != circle.key and stand.ticket is None and circle.ticket == 1471
+    assert stand.summary.startswith("Nothing has merged since 2026-12-25 17:15") and "#1474" in stand.summary
+    assert store.data_of(stand)["sigs"] == ["standstill:6"] and store.data_of(circle)["sigs"] == ["job:phone-audit-run"]
+    merged(on, 7, "2026-12-25T19:20:00+00:00", "2026-12-25T13:00:00+00:00", "2026-12-25T13:01:00+00:00")
+    sweep_at(rt, "19:21:00")  # the merge ends the standstill; the circle of 1471 goes on with its own card
+    assert [(c.key, c.state) for c in cards(on)] == [(stand.key, "resolved")]
+    assert [(c.key, c.state) for c in problems(on, "loop") if store.data_of(c).get("cause_card")] == [(circle.key, "open")]

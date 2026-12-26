@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
+from itertools import combinations
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -207,7 +208,7 @@ def _ci_signals(data: TicketData) -> list[Signal]:
     rounds, _ = _rounds(data)
     real = [r for r in rounds if not r.timed_out]
     found: dict[str, list[Round]] = defaultdict(list)
-    for prev, cur in zip(real, real[1:]):
+    for prev, cur in combinations(real, 2):  # every earlier round against every later one: A, B, A is a circle of A
         if _progress(prev, cur):
             continue
         shared_ids = sorted(set(prev.ids) & set(cur.ids))
@@ -219,6 +220,8 @@ def _ci_signals(data: TicketData) -> list[Signal]:
             for r in (prev, cur):
                 if r not in found[sig]:
                     found[sig].append(r)
+    for rs in found.values():
+        rs.sort(key=lambda r: (r.seq, r.start))
     out: list[Signal] = []
     for sig, rs in found.items():
         out.append(Signal(
@@ -247,6 +250,9 @@ def _timeout_signals(data: TicketData) -> list[Signal]:
     """A local check that ran out of time more than once."""
     by_node: dict[str, list[tuple[RunRecord, StepRecord]]] = defaultdict(list)
     for record, st in data.steps():
+        if st.node_type == "check" and st.check_kind != "ci" and st.status == "succeeded":
+            by_node.pop(st.node_id, None)  # the check passed since: its earlier time-outs are over
+            continue
         text = f"{st.summary or ''} {st.error.message if st.error else ''}"
         if st.node_type == "check" and st.check_kind != "ci" and st.status == "failed" and "Timed out after" in text:
             by_node[st.node_id].append((record, st))
@@ -279,11 +285,15 @@ def _verdict_rounds(data: TicketData, record: RunRecord) -> dict[str, list[tuple
 def _review_signals(data: TicketData) -> list[Signal]:
     """The same reviewer raising the same finding again although no Coder change in between touched the finding's file (d3)."""
     best: dict[str, Signal] = {}
+    latest_record = {node: record.seq for record in data.records for node in _verdict_rounds(data, record)}
     for record in data.records:
         coders = [(st.index, fo.changed_files(data.read(record, st, DIFF_PATCH))) for st in record.steps if st.role == "coder"]
         for node, rounds in _verdict_rounds(data, record).items():
+            if latest_record.get(node) != record.seq:
+                continue  # a later run of this reviewer has the say
             involved: list[StepRecord] = []
             evidence: list[str] = []
+            last_same = False
             for (a, fa), (b, fb) in zip(rounds, rounds[1:]):
                 changed = set().union(*[c for idx, c in coders if a.index < idx < b.index] or [set()])
                 same = False
@@ -297,12 +307,13 @@ def _review_signals(data: TicketData) -> list[Signal]:
                     same = True
                     evidence.append(f"{node} again, round {len(involved) + 2}: {file or 'no file'}"
                                     f"{':' + str(f['line']) if f.get('line') else ''} {str(f.get('summary') or '')[:140]}")
+                last_same = same
                 if same:
                     for st in (a, b):
                         if st not in involved:
                             involved.append(st)
-            if not involved:
-                continue
+            if not involved or not last_same:
+                continue  # the reviewer's latest round no longer holds the repeated finding
             first_end, last_start = when(involved[0].finished_at), when(involved[-1].started_at)
             sig = f"review:{data.ticket}:{node}"
             signal = Signal(
@@ -322,7 +333,10 @@ def _empty_rounds(data: TicketData) -> list[Signal]:
     for n, (record, st) in enumerate(steps):
         if st.role != "coder" or st.status != "succeeded" or st.commit or data.read(record, st, DIFF_PATCH).strip():
             continue
-        if any(later.node_type in ("check", "review") or later.role == "reviewer" for _, later in steps[n + 1:]):
+        later_steps = [later for _, later in steps[n + 1:]]
+        if any(later.role == "coder" and later.status == "succeeded" and later.commit for later in later_steps):
+            continue  # a later round did change the code: the ticket moved on
+        if any(later.node_type in ("check", "review") or later.role == "reviewer" for later in later_steps):
             found.append((record, st))
     if not found:
         return []

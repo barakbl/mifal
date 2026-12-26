@@ -830,6 +830,8 @@ async def decide(rt: Runtime, key: str) -> str:
             ticket=row.ticket, link=row.link, data={"decide_failed": True, "model": final.model},
         )
         return decide_unknown(rt, row, "no valid answer") if causes.is_cause_row(row) else "failed"
+    if causes.is_cause_row(row):
+        causes.apply_same_as(rt, row, final.event_id)
     if final.options < 1 and final.dropped_for_state:
         # every option is refused by the run's state: the analysis is shown with Discuss and Dismiss only
         store.set_state(rt.engine, key, "waiting_owner", last_decision_id=final.event_id)
@@ -909,7 +911,7 @@ async def decide_pending(rt: Runtime) -> int:
     for row in store.list_problems(rt.engine):
         if row.state in store.UNRESOLVED and causes.is_cause_row(row):
             cause = causes.get(rt.engine, row.key)
-            if cause is not None and cause.get("ticket_no"):
+            if cause is not None and (cause.get("ticket_no") or cause.get("reported")):
                 try:  # its ticket is open: a second case is a comment on it, and the ticket is not offered again
                     await causes.post_cases(rt, row.key)
                 except Exception:  # noqa: BLE001 - tried again on the next pass

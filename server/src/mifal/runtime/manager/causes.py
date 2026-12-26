@@ -36,6 +36,8 @@ KEY = "manager_causes"
 SILENCE = timedelta(days=7)
 #: after the fix merged, the manager watches this long
 WATCH = timedelta(days=14)
+#: a standstill that has not been signalled for this long has ended: the next one is a new card (and a new message)
+STANDSTILL_SILENCE = timedelta(days=1)
 #: a finished watch is kept this long (the next episode's number needs it), then dropped
 KEEP_AFTER_WATCH = timedelta(days=90)
 WATCH_KIND = store.WATCH_KIND
@@ -136,9 +138,18 @@ def summary_of(cause: dict[str, Any]) -> str:
     extra = f" (+{len(sigs) - 1} more)" if len(sigs) > 1 else ""
     kind = kind_of(cause)
     if kind == STANDSTILL:
-        text = f"Nothing has merged for a long time although {_tickets_text(cause.get('tickets') or [])} are running"
+        since = next((str(c.get("first_at") or "")[:16].replace("T", " ") for c in cause.get("cases") or [] if c.get("first_at")), "")
+        text = (f"Nothing has merged{' since ' + since + ' UTC' if since else ' for a long time'} although "
+                f"{_tickets_text(cause.get('tickets') or [])} {'is' if len(cause.get('tickets') or []) == 1 else 'are'} running")
     elif kind == SLOW:
-        text = what[0].upper() + what[1:]
+        case = next((c for c in cause.get("cases") or [] if c.get("old_s")), {})
+        if case:
+            at = str(case.get("since_at") or "")[:10]
+            text = (f"The CI job {str(case.get('sig', '')).partition(':')[2]} took {round(float(case.get('new_s') or 0) / 60)} min on the "
+                    f"newest commits; two weeks ago {round(float(case.get('old_s') or 0) / 60)} min. It got slower from commit "
+                    f"{str(case.get('since') or '')[:7]}{' (' + at + ')' if at else ''} on{extra}")
+        else:
+            text = what[0].upper() + what[1:] + extra
     else:
         text = f"{_tickets_text(cause.get('tickets') or [])} {'go' if len(cause.get('tickets') or []) != 1 else 'goes'} in circles: {what}{extra}"
     back = cause.get("came_back_of")
@@ -157,15 +168,26 @@ def _same_slowdown(c: dict[str, Any], s: Signal) -> bool:
     return s.kind == SLOW and bool(since) and any(case.get("since") == since for case in c.get("cases") or [])
 
 
+def _open_ticket(c: dict[str, Any]) -> bool:
+    """A ticket was opened for this cause and has not merged: the cause stays one ticket however long it is quiet."""
+    return bool(c.get("ticket_no")) and not c.get("merged_at") and not c.get("outcome")
+
+
 def _live(c: dict[str, Any], now: datetime) -> bool:
+    if c.get("outcome") or c.get("merged_at"):
+        return False
+    if _open_ticket(c):
+        return True
     last = when(c.get("last_seen"))
-    return not c.get("outcome") and not c.get("merged_at") and last is not None and now - last < SILENCE
+    limit = STANDSTILL_SILENCE if kind_of(c) == STANDSTILL else SILENCE
+    return last is not None and now - last < limit
 
 
 def _case_of(s: Signal, *, also: bool = False) -> dict[str, Any]:
     return {
         "ticket": s.ticket, "sig": s.sig, "rounds": s.rounds, "minutes": s.minutes, "first_at": s.first_at,
-        "started_at": s.started_at, "evidence": s.evidence[-4:], "also_hit": also, **({"since": s.extra["since"]} if s.extra.get("since") else {}),
+        "started_at": s.started_at, "evidence": s.evidence[-4:], "also_hit": also,
+        **{k: s.extra[k] for k in ("since", "since_at", "old_s", "new_s") if s.extra.get(k)},
     }
 
 
@@ -223,12 +245,6 @@ def update(engine: Engine, signals: list[Signal], now: datetime, running: set[in
                 if merged is not None and (when(s.started_at) or now) <= merged:
                     continue  # a round that began before the fix merged ran without it
             target = next((c for c in causes if _live(c, now) and (s.sig in (c.get("sigs") or []) or _same_slowdown(c, s))), None)
-            if target is None and s.kind == STANDSTILL:
-                target = next((c for c in seen if kind_of(c) != STANDSTILL and set(c.get("tickets") or []) & running), None)
-                target = target or next((c for c in causes if _live(c, now) and kind_of(c) != STANDSTILL
-                                         and set(c.get("tickets") or []) & running), None)
-            if target is None and s.kind == CIRCLE and s.ticket in running:
-                target = next((c for c in causes if _live(c, now) and kind_of(c) == STANDSTILL), None)
             if target is None:
                 target = _new_cause(s, causes, now)
                 if fixed is not None:
@@ -249,7 +265,7 @@ def update(engine: Engine, signals: list[Signal], now: datetime, running: set[in
         kept = []
         for c in causes:
             end = when(c.get("watch_until")) or when(c.get("last_seen")) or now
-            if end < horizon and c not in seen:
+            if end < horizon and c not in seen and not _open_ticket(c):
                 continue
             kept.append(c)
         save(engine, kept)
@@ -283,7 +299,7 @@ def circle_signals(ctx: detect.DetectCtx) -> list[Signal]:
     gather = circles.gathering_jobs(ctx.project.root) if ctx.project is not None else set()
     out: list[Signal] = []
     for number, latest in detect._latest_runs(ctx.engine).items():  # noqa: SLF001
-        if latest.status == "succeeded":
+        if latest.status == "succeeded" or latest.status == "cancelled":  # a cancelled run is not stuck
             continue
         with Session(ctx.engine) as s:
             rows = list(s.exec(select(RunRow).where(RunRow.ticket == latest.ticket, RunRow.kind != "verify").order_by(col(RunRow.seq))).all())
@@ -311,10 +327,10 @@ def slow_signals(ctx: detect.DetectCtx) -> list[Signal]:
     for job in check_times_mod.slow_jobs(ctx.engine, ctx.now):
         old, new = round(job.old_s / 60), round(job.new_s / 60)
         out.append(Signal(
-            sig=f"slow:{job.job}", kind=SLOW, rounds=1, first_at=job.since_at, started_at=job.since_at,
+            sig=f"slow:{job.job}", kind=SLOW, rounds=1, first_at=job.since_at, started_at=job.latest_from_at or job.since_at,
             evidence=[f"{job.job} took {new} min on the newest commits; two weeks ago {old} min. It got slower from "
                       f"commit {job.since_sha[:7]} ({job.since_at[:16].replace('T', ' ')} UTC) on."],
-            extra={"since": job.since_sha, "old_s": job.old_s, "new_s": job.new_s, "job": job.job},
+            extra={"since": job.since_sha, "since_at": job.since_at, "old_s": job.old_s, "new_s": job.new_s, "job": job.job},
         ))
     return out
 
@@ -402,37 +418,68 @@ def _shown(action: str, params: dict[str, Any]) -> str:
     return f"{sends}, only on your click:\n\n{params.get('title', '')}\n\n{params.get('body', '')}"
 
 
-def refresh_draft(engine: Engine, cause: dict[str, Any]) -> bool:
-    """The cases changed and no ticket is open: rewrite the draft in the stored decision, so what the card shows is what is
-    opened. No model call. True when something was rewritten."""
+def cause_line(origin: dict[str, Any]) -> str:
+    where = WHERE.get(str(origin.get("where")), "unknown")
+    return f"Cause: {where}{'' if origin.get('sure') else ' (a guess)'}."
+
+
+def card_text(cause: dict[str, Any], data: dict[str, Any]) -> str:
+    """What the decided card says, built by code from the cause as it is now (what stands still, what it cost, where the
+    cause is), then the model's own text. It starts with the code's part so the cut at 1500 characters never loses it."""
+    head = f"{summary_of(cause)}. {cause_line(data.get('origin') or {})} "
+    return f"{head}{data.get('analysis_model', '')}{data.get('same_note', '')}"[:1500].strip()
+
+
+def _stamp(cause: dict[str, Any]) -> list[Any]:
+    cases = sorted(([c.get("ticket"), c.get("sig")] for c in cause.get("cases") or []), key=str)
+    return [summary_of(cause), cases]
+
+
+def rewrite_event(engine: Engine, event_id: int, cause: dict[str, Any], *, drafts: bool) -> bool:
+    """Rewrite the code-written parts of a stored decision (the head of the analysis and, while no ticket is open, the
+    ticket drafts in its options). The decision keeps its id, so nothing is sent again. True when something changed."""
     import json
 
-    if cause.get("ticket_no"):
-        return False
-    row = store.get_problem(engine, cause["key"])
-    if row is None or row.last_decision_id is None:
-        return False
-    shown = sorted((c.get("ticket"), c.get("sig")) for c in cause.get("cases") or [])
-    if cause.get("shown") == [list(p) for p in shown]:
-        return False
     with Session(engine) as s:
-        event = s.get(ManagerEventRow, row.last_decision_id)
+        event = s.get(ManagerEventRow, event_id)
         if event is None:
             return False
         data = store.data_of(event)
         changed = False
-        for option in data.get("options") or []:
-            if isinstance(option, dict) and option.get("action") in CAUSE_ACTIONS:
-                option["params"] = drafted(engine, cause)
-                option["why"] = _shown(str(option["action"]), option["params"])
-                changed = True
+        if "analysis_model" in data:
+            text = card_text(cause, data)
+            if text != data.get("analysis"):
+                data["analysis"], event.text, changed = text, text, True
+        if drafts:
+            for option in data.get("options") or []:
+                if isinstance(option, dict) and option.get("action") in CAUSE_ACTIONS:
+                    option["params"] = drafted(engine, cause)
+                    option["why"] = _shown(str(option["action"]), option["params"])
+                    changed = True
         if changed:
             event.data_json = json.dumps(data, default=str)
             s.add(event)
             s.commit()
-    if changed:
-        _mutate(engine, cause["key"], shown=[list(p) for p in shown])
     return changed
+
+
+def refresh_draft(engine: Engine, cause: dict[str, Any]) -> bool:
+    """The cases changed: rewrite the decided card (its text, and the draft while no ticket is open) so what the card shows
+    is what is true and what is opened. No model call. True when something was rewritten."""
+    row = store.get_problem(engine, cause["key"])
+    if row is None or row.last_decision_id is None:
+        return False
+    stamp = _stamp(cause)
+    if cause.get("shown") == stamp:
+        return False
+    changed = rewrite_event(engine, row.last_decision_id, cause, drafts=not (cause.get("ticket_no") or cause.get("reported")))
+    _mutate(engine, cause["key"], shown=stamp)
+    return changed
+
+
+def mark_reported(engine: Engine, key: str) -> None:
+    """The cause was reported to mifal (once): it is not decided or offered again."""
+    _mutate(engine, key, reported=True)
 
 
 # ---- the card's decision -------------------------------------------------------------------------
@@ -442,13 +489,14 @@ def unknown_decision(cause: dict[str, Any], why: str) -> dict[str, Any]:
     """The card made by code when the search did not run (budget used up, or two invalid answers): the cause is unknown,
     and the search runs again in the same card once there is budget."""
     evidence = [e for case in cause.get("cases") or [] for e in case.get("evidence") or []][:4]
-    text = f"Cause: unknown ({why}). {summary_of(cause)}. " + " ".join(evidence)
+    origin = {"where": "unknown", "text": "", "evidence": [], "sure": False}
+    model_text = f"The search for the cause did not run ({why}). " + " ".join(evidence)
     return {
-        "analysis": text[:1500],
+        "analysis": card_text(cause, {"origin": origin, "analysis_model": model_text}), "analysis_model": model_text,
         "options": [{"action": "wait", "params": {"minutes": 60, "for": "the cause to be searched"}, "label": "Leave it for now",
                      "why": "The search for the cause runs again as soon as the manager has budget."}],
         "recommended": 0, "confidence": 0.3, "escalate": False,
-        "origin": {"where": "unknown", "text": "", "evidence": [], "sure": False},
+        "origin": origin,
         "search_pending": True, "model": "none", "valid": True, "cost_usd": 0.0,
         "tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0},
     }
@@ -473,15 +521,9 @@ def finish_decision(rt: Runtime, row: ManagerProblemRow, data: dict[str, Any]) -
     origin = {"where": where, "text": str(origin.get("text") or "")[:600], "evidence": evidence[:6], "sure": sure}
     out = dict(data)
     out["origin"] = origin
-    note = ""
-    same = str(data.get("same_as") or "")
-    if same and same != row.key:
-        merged = merge(rt.engine, row.key, same)
-        if merged:
-            note = f" The manager judged this to be the same cause as one it knew before ({merged})."
-            cause = get(rt.engine, row.key) or cause
     cause = _mutate(rt.engine, row.key, origin=origin) or cause
-    out["analysis"] = f"Cause: {WHERE[where]}{'' if sure else ' (a guess)'}. {data.get('analysis', '')}{note}"[:1500]
+    out["analysis_model"] = str(data.get("analysis") or "")
+    out["analysis"] = card_text(cause, out)  # the merge of `same_as` happens once, for the answer that is shown (`apply_same_as`)
     given = [o for o in data.get("options") or [] if isinstance(o, dict)]
     recommended = int(data.get("recommended") or 0)
     pick = given[recommended] if 0 <= recommended < len(given) else None
@@ -492,7 +534,7 @@ def finish_decision(rt: Runtime, row: ManagerProblemRow, data: dict[str, Any]) -
     offer: dict[str, Any] | None = None
     if where in ("mifal", "checks"):
         if where == "mifal" and not track.is_mifal_repo(rt.project):
-            if load_manager(rt.project).report_misses:
+            if load_manager(rt.project).report_misses and not cause.get("reported"):
                 offer = {"action": "report_mifal", "label": "Report to mifal"}
         else:
             offer = {"action": "open_cause_ticket", "label": "Open a ticket for the cause"}
@@ -502,10 +544,39 @@ def finish_decision(rt: Runtime, row: ManagerProblemRow, data: dict[str, Any]) -
         offer["why"] = _shown(offer["action"], offer["params"])
         options.insert(0, offer)
         index += 1
-        _mutate(rt.engine, row.key, shown=sorted([[c.get("ticket"), c.get("sig")] for c in cause.get("cases") or []]))
+    _mutate(rt.engine, row.key, shown=_stamp(cause))
     out["options"] = options[:5]
     out["recommended"] = min(index, max(len(out["options"]) - 1, 0))
     return out
+
+
+def apply_same_as(rt: Runtime, row: ManagerProblemRow, event_id: int) -> bool:
+    """The answer that is shown said this cause is one the manager knew: they become one (once, for the final answer only,
+    so a weaker first answer that was escalated merges nothing). The card and the draft are rebuilt. True when merged."""
+    import json
+
+    event = store.get_event(rt.engine, event_id)
+    data = store.data_of(event) if event is not None else {}
+    same = str(data.get("same_as") or "")
+    if not same or same == row.key:
+        return False
+    merged = merge(rt.engine, row.key, same)
+    if not merged:
+        return False
+    note = f" The manager judged this to be the same cause as one it knew before ({merged})."
+    with Session(rt.engine) as s:
+        stored = s.get(ManagerEventRow, event_id)
+        if stored is not None:
+            d = store.data_of(stored)
+            d["same_note"] = note
+            stored.data_json = json.dumps(d, default=str)
+            s.add(stored)
+            s.commit()
+    cause = get(rt.engine, row.key)
+    if cause is not None:
+        rewrite_event(rt.engine, event_id, cause, drafts=not (cause.get("ticket_no") or cause.get("reported")))
+        _mutate(rt.engine, row.key, shown=_stamp(cause))
+    return True
 
 
 def merge(engine: Engine, keep: str, drop: str) -> str:
@@ -515,7 +586,7 @@ def merge(engine: Engine, keep: str, drop: str) -> str:
         causes = load(engine)
         a = next((c for c in causes if c["key"] == keep), None)
         b = next((c for c in causes if c["key"] == drop), None)
-        if a is None or b is None:
+        if a is None or b is None or b.get("outcome"):  # a finished watch is a record, not a cause to join
             return ""
         for s in b.get("sigs") or []:
             if s not in a["sigs"]:
@@ -528,7 +599,7 @@ def merge(engine: Engine, keep: str, drop: str) -> str:
         if b.get("ticket_no") and not a.get("ticket_no"):
             for field in ("ticket_no", "merged_at", "watch_until", "posted"):
                 a[field] = b.get(field)
-        if b.get("merged_at"):  # the fixed cause came back: the watch ends with "came back"
+        if b.get("merged_at"):  # the fixed cause (still watched) came back: the watch ends with "came back"
             merged = when(b["merged_at"]) or datetime.now(timezone.utc)
             a["came_back_of"] = {"ticket": b.get("ticket_no"), "days": max((datetime.now(timezone.utc) - merged).days, 0), "cause": drop}
             b["outcome"] = "came_back"
