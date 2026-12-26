@@ -583,3 +583,42 @@ def _summary_of(md: str) -> str:
     """The first lines of the profile that are not headings: what the card shows."""
     lines = [ln.strip() for ln in md.splitlines() if ln.strip() and not ln.startswith("#")]
     return "\n".join(lines[:6])[:600]
+
+
+# -- the demo's own theme (#1503) -------------------------------------------------------------------------------
+
+_THEME_STEMS = ("theme", "tokens", "palette", "brand")
+_LOOK_DECL = re.compile(r"(?:^|[;{\s])(?:--[\w-]+|color|background(?:-color)?|font(?:-family)?)\s*:", re.I)
+
+
+def _squash(css: str) -> str:
+    return "".join(_strip_comments(css).split()).lower()
+
+
+def own_theme(demo: Path | None, look_css: str) -> str | None:
+    """The path (relative to the demo folder) of the demo's own theme file, or None. A theme file is a plain `.css` file
+    named theme, tokens, palette or brand that sets colors, fonts or custom properties and differs from the neutral css and
+    from the repo's profile css (`look_css`); else a changed `design-profile.css`, only when the repo look is neutral.
+    A `style.css` alone is not one: every demo has it."""
+    from .design_docs import plain_files  # late: design_docs imports a module that imports this one
+
+    files = plain_files(demo)
+    neutral, repo = _squash(NEUTRAL_CSS), _squash(look_css)
+
+    def theme_like(rel: str) -> bool:
+        return rel.lower().endswith(".css") and any(s in Path(rel).stem.lower() for s in _THEME_STEMS)
+
+    def read(rel: str) -> str | None:
+        return _read(files[rel])
+
+    for rel in sorted((r for r in files if theme_like(r)), key=lambda r: (Path(r).name.lower() != "theme.css", r)):
+        text = read(rel)
+        if text is None or not _LOOK_DECL.search(_strip_comments(text)):
+            continue
+        if _squash(text) not in (neutral, repo):
+            return rel
+    if "design-profile.css" in files and repo == neutral:
+        text = read("design-profile.css")
+        if text is not None and _squash(text) != neutral:
+            return "design-profile.css"
+    return None

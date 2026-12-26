@@ -26,11 +26,62 @@ def _mentions(text: str, name: str) -> bool:
     return bool(words) and re.search(r"(?<!\w)" + r"\W+".join(map(re.escape, words)) + r"(?!\w)", text.lower()) is not None
 
 
-def screen_problems(facts: dict[str, Any], screen: str, entry: dict[str, str]) -> list[str]:
-    """What the Layout `entry` of `screen` gets wrong against the facts. [] for a screen the facts do not know."""
+_NAV_WORDS = re.compile(r"\b(side ?bar|side ?nav\w*|navigation|nav|rail|menu)\b", re.I)
+_ENTRY_KEYS = ("surface", "desktop", "phone", "look", "interactions")
+
+
+def _pane_key(p: dict[str, Any]) -> tuple[str, str]:
+    """A pane is told apart by its side and its label without digits (a counter differs from screen to screen)."""
+    return (str(p.get("side", "")), re.sub(r"\d+", "", str(p.get("label", ""))).strip().lower())
+
+
+def _parts(facts: dict[str, Any], screen: str) -> tuple[set[str], set[tuple[str, str]]]:
+    """(tab and column names, pane keys) visible anywhere on `screen`."""
+    names: set[str] = set()
+    panes: set[tuple[str, str]] = set()
+    for st in _cells(facts, screen):
+        for vp in st.values():
+            if isinstance(vp, dict):
+                names.update(vp.get("tabs", []))
+                names.update(vp.get("columns", []))
+        panes.update(_pane_key(p) for p in (st.get("desktop") or {}).get("panes", []))
+    return names, panes
+
+
+def frame_parts(facts: dict[str, Any], entries: list[tuple[str, dict[str, str]]]) -> dict[str, Any]:
+    """What the shared frame is (#1503): the tabs, columns and panes (`{"names": set, "panes": set}`) that count as part of
+    it, given `entries`, the `(screen, Layout entry)` of the ticket(s) that build the frame. A part counts only when it is
+    visible on a screen a frame ticket owns, visible on more than half of the screens of the facts, and the frame's Layout
+    describes it: a tab or column by name, a pane by a navigation word (sidebar, rail, menu...) or by its label."""
+    screens = list((facts.get("screens") or {}).keys())
+    out: dict[str, Any] = {"names": set(), "panes": set()}
+    if not screens or not entries:
+        return out
+    text = " ".join(e.get(k, "") for _, e in entries for k in _ENTRY_KEYS)
+    per = {s: _parts(facts, s) for s in screens}
+    mine = [per[s] for s, _ in entries if s in per]
+    half = len(screens) / 2
+    for name in {n for names, _ in mine for n in names}:
+        if sum(1 for names, _ in per.values() if name in names) > half and _mentions(text, name):
+            out["names"].add(name)
+    for key in {k for _, panes in mine for k in panes}:
+        if sum(1 for _, panes in per.values() if key in panes) > half and (
+            _NAV_WORDS.search(text) or (key[1] and _mentions(text, key[1]))
+        ):
+            out["panes"].add(key)
+    return out
+
+
+def screen_problems(
+    facts: dict[str, Any], screen: str, entry: dict[str, str], frame: dict[str, Any] | None = None,
+) -> list[str]:
+    """What the Layout `entry` of `screen` gets wrong against the facts. [] for a screen the facts do not know. `frame`
+    (`frame_parts`): the parts the shared frame ticket describes are not reported here."""
     states = _cells(facts, screen)
     if not states:
         return []
+    frame_names: set[str] = (frame or {}).get("names", set())
+    frame_panes: set[tuple[str, str]] = (frame or {}).get("panes", set())
     text = " ".join(entry.get(k, "") for k in ("surface", "desktop", "phone", "look", "interactions"))
     out: list[str] = []
     # columns and tabs: named when they are there in more than one state (or the screen has one state). A phone folds the
@@ -51,15 +102,19 @@ def screen_problems(facts: dict[str, Any], screen: str, entry: dict[str, str]) -
     itself = {n for n, k in kinds.items() if k == "tab" and _mentions(screen, n)}
     for kind in ("column", "tab"):
         missing = [
-            n for n in kinds if kinds[n] == kind and count[n] >= need and not _mentions(text, n) and not (itself and kind == "tab")
+            n for n in kinds
+            if kinds[n] == kind and count[n] >= need and n not in frame_names and not _mentions(text, n)
+            and not (itself and kind == "tab")
         ]
         if missing:
             out.append(f"{screen!r}: the Layout leaves out the {kind}{'s' if len(missing) > 1 else ''} {', '.join(missing)} that the demo shows")
-    has_pane = sum(
-        1 for st in states if isinstance(st.get("desktop"), dict) and st["desktop"].get("panes")
-    )
+
+    def own_panes(st: dict[str, Any]) -> list[dict[str, Any]]:
+        return [p for p in (st.get("desktop") or {}).get("panes", []) if _pane_key(p) not in frame_panes]
+
+    has_pane = sum(1 for st in states if isinstance(st.get("desktop"), dict) and own_panes(st))
     if has_pane >= need and not _PANE_WORDS.search(text):
-        sides = sorted({p.get("side", "") for st in states for p in (st.get("desktop") or {}).get("panes", [])} - {""})
+        sides = sorted({p.get("side", "") for st in states for p in own_panes(st)} - {""})
         out.append(f"{screen!r}: the Layout leaves out the {'/'.join(sides) or 'side'} pane that the demo shows beside the main part")
     # the surface
     dialogs = [bool(vp.get("dialogs")) for st in states for vp in st.values() if isinstance(vp, dict)]

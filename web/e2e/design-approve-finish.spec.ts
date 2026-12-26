@@ -251,15 +251,19 @@ test.describe('approve, finish and tour', () => {
     await expect(dialog.getByTestId('split-requirements')).toBeVisible()
     await expect(dialog.getByTestId('split-docs-pr')).toBeVisible()
     await shoot(page, 'R47', 'finish-popup', 'splitting-into-tickets', async () => { await expect(dialog.getByTestId('split-requirements')).toBeVisible() }, false)
-    // R63: every requirement has an owner; the umbrella and the docs PR are set here
+    // R63: every requirement has an owner (#1503: folded behind a count; opening it shows the list); the umbrella and the docs PR are set here
+    await expect(dialog.getByTestId('split-requirements')).toContainText('all have a ticket')
+    await dialog.getByTestId('split-requirements').locator('summary').click()
     for (const id of ['R1', 'R2', 'R3']) {
       await expect(dialog.getByTestId(`requirement-${id}`)).toBeVisible()
       await expect(dialog.getByTestId(`requirement-owner-${id}`)).toBeVisible()
     }
+    await expect(dialog.getByTestId('finish-needs-you')).toContainText('Nothing needs you')
     await expect(dialog.getByTestId('finish-ready')).toContainText('Ready to create 2 tickets') // #1416: nothing to fix
     await expect(dialog.getByTestId('split-umbrella')).toHaveValue('Saved searches on the board')
     await shoot(page, 'R63', 'finish-popup', 'requirements-with-owners', async () => { await expect(dialog.getByTestId('split-requirements')).toBeVisible() }, false)
-    // R76: the second ticket waits for the first
+    // R76: the second ticket waits for the first (the building order is folded)
+    await dialog.getByTestId('split-order').locator('summary').click()
     await expect(dialog.getByTestId('split-order-1')).toBeVisible()
     await expect(dialog.getByTestId('split-order-2')).toContainText('after the ones above')
     await dialog.getByTestId('finish-create').click()
@@ -289,7 +293,7 @@ test.describe('approve, finish and tour', () => {
       await page.goto(rp(`/design/${ISSUE}`))
       await page.getByTestId('finish-design').click()
       const dialog = page.getByTestId('finish-dialog')
-      await expect(dialog.getByTestId('finish-must-fix')).toContainText('Must be fixed before Finish (2)')
+      await expect(dialog.getByTestId('finish-must-fix')).toContainText('2 things need you before Finish')
       await expect(dialog.getByTestId('fix-give-R3')).toBeVisible()
       await expect(dialog.getByTestId('fix-drop-ref-R2')).toBeVisible()
       await expect(dialog.getByTestId('finish-create')).toBeDisabled()

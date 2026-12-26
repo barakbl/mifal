@@ -22,6 +22,8 @@ export interface Requirement {
   source: string
   ticket: string | null
   verify: 'screenshot' | 'e2e' | 'unit' | 'manual'
+  /** about the split itself: no ticket owns it, Finish checks it (#1503) */
+  split_check?: boolean
 }
 export interface SplitDraft {
   key: string
