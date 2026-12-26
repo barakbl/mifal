@@ -85,6 +85,53 @@ export function stageRect(stage: MergeStageRecord, now: number, v: View): BarRec
   return { x, w: Math.max(MIN_BAR_PX, xOf(end, v) - x), start, end, live: isStageOpen(stage) }
 }
 
+/** A touch target is at least 44 px wide (the 2.75rem `min-width` of a button on a coarse pointer in index.css). */
+export const TOUCH_BAR_PX = 44
+/** The space kept between two touch bars of one lane. */
+export const TOUCH_GAP_PX = 2
+
+export interface LaneBars { runs: { run: DashRun; x: number; w: number }[]; stages: { stage: MergeStageRecord; x: number; w: number }[] }
+
+/**
+ * The final x and width of every bar in a lane. With a mouse these are the time-based rectangles, cut at the edges.
+ * On a touch screen every bar is at least 44 px wide, so bars are spaced from left to right (each starts after the
+ * real right edge of the one before), then pushed back inside the right edge from right to left (long bars shrink first).
+ */
+export function laneBars(lane: DashLane, now: number, view: View, width: number, coarse: boolean): LaneBars {
+  type Item = { kind: 'run' | 'stage'; i: number; at: number; x: number; w: number }
+  const items: Item[] = []
+  const place = (kind: Item['kind'], i: number, r: BarRect) => {
+    if (r.x + r.w < -2 || r.x > width + 2) return
+    const x = Math.max(r.x, -2)
+    items.push({ kind, i, at: r.x, x, w: Math.min(r.w - (x - r.x), width + 4) })
+  }
+  lane.runs.forEach((run, i) => place('run', i, barRect(run, now, view)))
+  lane.stages.forEach((stage, i) => place('stage', i, stageRect(stage, now, view)))
+  if (coarse) {
+    const order = [...items].sort((a, b) => a.at - b.at || (a.kind === b.kind ? a.i - b.i : a.kind === 'run' ? -1 : 1))
+    let prevRight = -Infinity
+    for (const it of order) {
+      const x = Math.max(it.x, prevRight + TOUCH_GAP_PX)
+      it.w = Math.max(TOUCH_BAR_PX, it.x + it.w - x)
+      it.x = x
+      prevRight = x + it.w
+    }
+    let limit = width
+    for (let k = order.length - 1; k >= 0; k--) {
+      const it = order[k]
+      if (it.x + it.w > limit) {
+        it.x = Math.min(it.x, limit - TOUCH_BAR_PX)
+        it.w = limit - it.x
+      }
+      limit = it.x - TOUCH_GAP_PX
+    }
+  }
+  return {
+    runs: items.filter((it) => it.kind === 'run').map((it) => ({ run: lane.runs[it.i], x: it.x, w: it.w })),
+    stages: items.filter((it) => it.kind === 'stage').map((it) => ({ stage: lane.stages[it.i], x: it.x, w: it.w })),
+  }
+}
+
 /** The steps of a stage as fractions of its bar (a step without a start is dropped; a running step ends at `now`). */
 export function stageStepFractions(stage: MergeStageRecord, now: number): { step: MergeStageStep; left: number; width: number }[] {
   const [start, end] = stageSpan(stage, now)
