@@ -416,7 +416,8 @@ def _cause_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
                      + (" (hit once, joined by its signature)" if case.get("also_hit") else ""))
         for e in (case.get("evidence") or [])[:3]:
             lines.append(f"  - {_untrusted(_cut(str(e), CUT_LINE))}")
-    others = [c for c in causes.load(rt.engine) if c["key"] != row.key]
+    mine = causes.kind_of(cause)
+    others = [c for c in causes.load(rt.engine) if c["key"] != row.key and causes.kind_of(c) == mine]
     if others:
         lines += ["", "Other causes the manager knows (use a key as `same_as` when this one is the same cause):"]
         for c in others[-8:]:

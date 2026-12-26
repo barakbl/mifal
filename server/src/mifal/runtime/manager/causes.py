@@ -575,8 +575,31 @@ def apply_same_as(rt: Runtime, row: ManagerProblemRow, event_id: int) -> bool:
     cause = get(rt.engine, row.key)
     if cause is not None:
         rewrite_event(rt.engine, event_id, cause, drafts=not (cause.get("ticket_no") or cause.get("reported")))
+        _drop_spent_offers(rt.engine, event_id, cause)
         _mutate(rt.engine, row.key, shown=_stamp(cause))
     return True
+
+
+def _drop_spent_offers(engine: Engine, event_id: int, cause: dict[str, Any]) -> None:
+    """The joined cause already has its ticket (or its report): the card must not offer it again (every click would fail)."""
+    import json
+
+    spent = {a for a, f in (("open_cause_ticket", "ticket_no"), ("report_mifal", "reported")) if cause.get(f)}
+    if not spent:
+        return
+    with Session(engine) as s:
+        event = s.get(ManagerEventRow, event_id)
+        if event is None:
+            return
+        data = store.data_of(event)
+        options = [o for o in data.get("options") or [] if not (isinstance(o, dict) and o.get("action") in spent)]
+        if not options or len(options) == len(data.get("options") or []):
+            return
+        data["options"] = options
+        data["recommended"] = 0
+        event.data_json = json.dumps(data, default=str)
+        s.add(event)
+        s.commit()
 
 
 def merge(engine: Engine, keep: str, drop: str) -> str:
@@ -588,6 +611,8 @@ def merge(engine: Engine, keep: str, drop: str) -> str:
         b = next((c for c in causes if c["key"] == drop), None)
         if a is None or b is None or b.get("outcome"):  # a finished watch is a record, not a cause to join
             return ""
+        if kind_of(a) != kind_of(b):  # a standstill, a slow check and a circle are different cards: they never join
+            return ""
         for s in b.get("sigs") or []:
             if s not in a["sigs"]:
                 a["sigs"].append(s)
@@ -596,6 +621,8 @@ def merge(engine: Engine, keep: str, drop: str) -> str:
                 a["tickets"].append(t)
         a["cases"] = [*a.get("cases", []), *[c for c in b.get("cases") or [] if (c.get("ticket"), c.get("sig")) not in
                                               {(x.get("ticket"), x.get("sig")) for x in a.get("cases", [])}]]
+        if b.get("reported"):
+            a["reported"] = b["reported"]
         if b.get("ticket_no") and not a.get("ticket_no"):
             for field in ("ticket_no", "merged_at", "watch_until", "posted"):
                 a[field] = b.get(field)

@@ -500,3 +500,37 @@ def test_a_finished_watch_is_not_joined_by_same_as(world):
     assert causes.get(world.ctx.engine, key)["outcome"] == "gone"
     assert causes.merge(world.ctx.engine, "other", key) == ""
     assert causes.get(world.ctx.engine, key) is not None
+
+
+# ---- same_as keeps kinds apart, and does not bring back spent offers -----------------------------
+
+
+def _stored(key, sigs, **extra):
+    return {"key": key, "episode": 1, "sigs": sigs, "kind": "loop", "tickets": [], "cases": [], "first_seen": "2026-12-25T10:00:00+00:00",
+            "last_seen": "2026-12-25T10:00:00+00:00", "ticket_no": None, "merged_at": None, "watch_until": None, "outcome": None, **extra}
+
+
+def test_same_as_never_joins_causes_of_different_kinds(world):
+    engine = world.ctx.engine
+    causes.save(engine, [_stored("c-circle", ["job:lint"]), _stored("c-stand", ["standstill:12"]), _stored("c-slow", ["slow:test"])])
+    for keep, drop in (("c-circle", "c-stand"), ("c-stand", "c-circle"), ("c-circle", "c-slow"), ("c-slow", "c-stand")):
+        assert causes.merge(engine, keep, drop) == ""
+    assert {c["key"] for c in causes.load(engine)} == {"c-circle", "c-stand", "c-slow"}
+    assert causes.kind_of(causes.get(engine, "c-stand")) == causes.STANDSTILL
+    assert causes.merge(engine, "c-circle", "c-circle2") == ""
+
+
+def test_joining_a_cause_with_an_open_ticket_removes_the_spent_offers(world):
+    first = make_card(world)
+    write_recorded(world.ctx, "1474")
+    sweep_at(world, "20:16:00")
+    [other] = [p for p in cause_rows(world) if p.key != first and "review:1474:n_rev_ui" in store.data_of(p)["sigs"]]
+    causes.set_ticket(world.ctx.engine, first, 900)
+    causes._mutate(world.ctx.engine, first, reported=True)
+    world.spy.reply = reply(same_as=first)
+    go(agent.decide(world.rt, other.key))
+    kept = causes.get(world.ctx.engine, other.key)
+    assert kept["ticket_no"] == 900 and kept["reported"]
+    actions_left = [o["action"] for o in decision_of(world, other.key)["options"]]
+    assert "open_cause_ticket" not in actions_left and "report_mifal" not in actions_left
+    assert actions_left

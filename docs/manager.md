@@ -501,7 +501,7 @@ minutes and evidence. These kinds never run an action by themselves, whatever th
 **Where the cause lies.** The usual decision call, with two more fields: `origin {where, text, evidence[], sure}` with `where`
 one of `ticket`, `checks`, `mifal`, `unknown` (the brief lists the tickets stuck at the same time and the other known causes; the
 prompt says to look in mifal first and that `unknown` is a good answer), and `same_as` (the key of a known cause this one is
-the same as: the two join when this answer is the one that is shown, never for a weaker first answer that was escalated, and never
+the same as, listed only among causes of the same kind, since a standstill, a slow check and a circle never join: the two join when this answer is the one that is shown, never for a weaker first answer that was escalated, and never
 with a cause whose watch has ended). `mifal` or `checks` without evidence becomes `unknown`; the analysis starts
 with a line made by code (`Cause: mifal (a guess). ...`). Only `wait`, `open_ticket` and `change_setting` are offered to the model.
 With the daily budget used up, or after two invalid answers, a card made by code says "Cause: unknown (the search did not run)"
