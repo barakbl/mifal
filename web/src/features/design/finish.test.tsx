@@ -672,7 +672,7 @@ describe('the requirements panel', () => {
     expect(screen.getByTestId('requirement-R2')).toHaveTextContent('verify: screenshot')
     expect(screen.getByTestId('finish-create')).toBeDisabled()
     await waitFor(() => expect(screen.getByTestId('finish-needs-fix')).toHaveTextContent('1 thing to fix before Finish'))
-    expect(await screen.findByTestId('finish-must-fix')).toHaveTextContent('Must be fixed before Finish (1)')
+    expect(await screen.findByTestId('finish-must-fix')).toHaveTextContent('1 thing needs you before Finish')
     await user.selectOptions(screen.getByTestId('requirement-owner-R2'), 't2')
     expect(screen.queryByTestId('requirements-problems')).not.toBeInTheDocument()
     await user.selectOptions(screen.getByTestId('requirement-owner-R1'), 't2') // moving takes it from the first ticket: never two owners
@@ -716,7 +716,7 @@ describe('the contract from the demo (#1303)', () => {
     renderPage()
     await user.click(await screen.findByTestId('finish-design'))
     expect(await screen.findByTestId('must-fix-facts-Ideas page')).toHaveTextContent('leaves out the columns Ready, Closed')
-    expect(screen.getByTestId('finish-must-fix')).toHaveTextContent('Must be fixed before Finish (1)')
+    expect(screen.getByTestId('finish-must-fix')).toHaveTextContent('1 thing needs you before Finish')
     await user.type(screen.getByTestId('layout-reason-Ideas page'), 'four columns')
     await waitFor(() => expect(screen.getByTestId('finish-create')).toBeEnabled())
     // past the 300 ms pause of the check, the box is still there with what was typed, and typing goes on
@@ -724,7 +724,7 @@ describe('the contract from the demo (#1303)', () => {
     await user.type(screen.getByTestId('layout-reason-Ideas page'), ' on purpose')
     expect(screen.getByTestId('layout-reason-Ideas page')).toHaveValue('four columns on purpose')
     expect(m.checkDesignSplit.mock.calls.length).toBe(calls) // the reason is not part of the check
-    expect(screen.queryByText(/Must be fixed before Finish/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/1 thing needs you before Finish/)).not.toBeInTheDocument()
     expect(screen.queryByTestId('finish-needs-fix')).not.toBeInTheDocument()
     await user.click(await createReady())
     await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
@@ -741,7 +741,7 @@ describe('the contract from the demo (#1303)', () => {
     const user = userEvent.setup()
     renderPage()
     await user.click(await screen.findByTestId('finish-design'))
-    expect(await screen.findByTestId('finish-must-fix')).toHaveTextContent('Must be fixed before Finish (1)')
+    expect(await screen.findByTestId('finish-must-fix')).toHaveTextContent('1 thing needs you before Finish')
     expect(screen.getByTestId('finish-needs-fix')).toHaveTextContent('1 thing to fix before Finish')
     expect(screen.getByTestId('finish-create')).toBeDisabled()
   })
