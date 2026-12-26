@@ -34,6 +34,7 @@ commands:
   issue cancel         Cancel the issue's active run.
   issue retry          Retry the issue's last run.
   issue send-back      Send the issue back to the Coder for one more round: a new run on the same branch and PR, with a full retry budget.
+  issue rebase         Move the issue's PR onto the base branch and drop the commits it carries from a merged blocker.
   issue accept-design  Accept a design umbrella as it is, without its design acceptance passing: it is closed with the reason.
   issue check-design   Run the design acceptance of a design umbrella again: the repo's own screenshot tests, compared with the design.
   idea add             Capture an idea.
@@ -636,6 +637,26 @@ exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5
 changes: the running server and GitHub: starts a feedback run on the same branch and PR, and comments the note on the PR
 needs: mifal serve running; the latest run succeeded, failed or was cancelled, and the issue has an open PR; a person (refused inside a mifal agent)
 example: mifal issue send-back 42 --note "fix the join: it drops the last verdict"
+```
+
+## mifal issue rebase
+
+```text
+mifal issue rebase N [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Move the issue's PR onto the base branch and drop the commits it carries from a merged blocker.
+args:
+  N  int, required  Issue number.
+options:
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: the case (carried_from_merged, blocker_not_merged or nothing_carried), the dropped commits and the new head; --json: {schema, ok, case, blocker, base, branch, dropped, kept, warnings, changed, head, kept_ref, resumed_seq}; --dry-run --json: the same without changed, head, kept_ref, resumed_seq
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused (the server answered 409: the run is active, no open PR, the branch differs from GitHub, a conflict (the files are named) or failed tests; nothing was pushed)
+changes: the running server, git and GitHub: rebases the issue's PR onto the base branch, drops the commits it carries from a merged blocker (a squash merge leaves them behind), runs the tests of the changed files when they run here, pushes with a lease and retargets the PR; resumes the run when its latest run failed or was cancelled
+needs: mifal serve running; the issue has an open PR and its run is not active; a person (refused inside a mifal agent)
+example: mifal issue rebase 25 --dry-run
 ```
 
 ## mifal issue accept-design

@@ -42,6 +42,8 @@ from .. import sandbox as sandbox_mod
 from ..graph import load_graph_file, validate_for_activation
 from ..logs import repo_context
 from ..schemas import (
+    StackRebasePreview,
+    StackRebaseResult,
     AcceptDesignRequest,
     AnswerReviewRequest,
     WebChoice,
@@ -293,6 +295,16 @@ def loop_names(loops: bool | Collection[str]) -> frozenset[str]:
     if unknown := names - LOOPS.keys():
         raise ValueError(f"unknown loop(s) {', '.join(sorted(unknown))}; known: {', '.join(LOOPS)}")
     return names
+
+
+
+def _rebase_view(p: Any, model: Any, **extra: Any) -> Any:
+    """The schema of a `stack.RebasePreview` (commits as `sha` / `subject`, short shas)."""
+    def commits(rows: list[tuple[str, str]]) -> list[dict[str, str]]:
+        return [{"sha": sha[:7], "subject": subject} for sha, subject in rows]
+
+    return model(case=p.case, blocker=p.blocker, base=p.base, branch=p.branch, dropped=commits(p.dropped),
+                 kept=commits(p.kept), warnings=list(p.warnings), **extra)
 
 
 class Runtime:
@@ -966,9 +978,10 @@ class Runtime:
     # ---- run creation ---------------------------------------------------------------------
 
     def _base_merged(self, number: int) -> bool:
-        """The PR of the run's stack base is merged or closed: its branch is deleted, so it is no base for a new run."""
+        """The PR of the run's stack base was closed without a merge: it is no base for a new run. A merged base is kept
+        (#1489): the run moves onto the base branch with `stack_base_sha`, dropping the blocker's commits."""
         base = self.index.latest_for_issue(number)
-        return base is not None and base.pr is not None and base.pr.state in ("merged", "closed")
+        return base is not None and base.pr is not None and base.pr.state == "closed"
 
     def create_run(
         self, kind: RunKind, ticket: str, issue: GhIssueDetail | None = None, *, workflow_id: str | None = None,
@@ -2685,6 +2698,53 @@ class Runtime:
     async def stack_unstack(self, number: int) -> RunSummary:
         """A paused stacked run: rebase it onto the base branch and continue it as a normal run."""
         return summarize(await self.stack.unstack(number))
+
+    def _rebase_target(self, number: int) -> RunRecord:
+        latest = self.index.latest_for_issue(number)
+        if latest is None:
+            raise LookupError(f"Issue #{number} has no runs")
+        return latest
+
+    async def stack_rebase_preview(self, number: int) -> StackRebasePreview:
+        """#1489: what `stack_rebase` would drop and keep. Read only. LookupError: no run; ValueError: nothing to rebase."""
+        return _rebase_view(await self.stack.rebase_preview(self._rebase_target(number)), StackRebasePreview)  # type: ignore[no-any-return]
+
+    async def stack_rebase(self, number: int) -> StackRebaseResult:
+        """#1489: move the PR's own commits onto the base branch and drop the carried commits of a merged blocker; the
+        run resumes only when its latest run failed or was cancelled. LookupError: no run; ValueError (409): the run is
+        active, no open PR, the branch differs from GitHub, a conflict (the files) or failed tests: nothing was pushed."""
+        from .. import merge_manager  # late: the merge manager imports the runtime
+
+        latest = self._rebase_target(number)
+        done = await self.stack.rebase_onto_base(latest)
+        if done.conflicts:
+            raise ValueError(f"Rebasing #{number} onto {done.base} conflicts in {', '.join(done.conflicts[:10])}; nothing was pushed")
+        if done.failure:
+            raise ValueError(f"The tests failed after rebasing #{number} onto {done.base}; nothing was pushed\n{done.failure[:500]}")
+        await asyncio.to_thread(merge_manager.forget_retarget_conflict, self.engine, number)
+        fresh = self.index.latest_for_issue(number) or latest
+        resumed: int | None = None
+        warnings: list[str] = []
+        try:
+            if fresh.stack_hold is not None and fresh.stack_hold.kind == "stack":
+                before = fresh.seq
+                # its stack is gone: the tick would never resume it
+                await self.stack._resume(fresh, f"#{number} was rebased onto {done.base}: resumed")
+                after = (self.index.latest_for_issue(number) or fresh).seq
+                resumed = after if after != before else None  # a run that only was paused is not started again
+            elif is_failed_or_cancelled(fresh.status):
+                resumed = (await self.retry_issue(number, "resume")).seq
+        except (ValueError, LookupError) as exc:  # the branch is rewritten and pushed already: report it, do not refuse
+            warnings.append(
+                f"Rebased and pushed, but the run was not resumed: {exc}. "
+                f"Next: mifal issue send-back {number}, or retry it from scratch with mifal issue retry {number} --mode scratch"
+            )
+        self.bus.board()
+        result = _rebase_view(  # type: ignore[no-any-return]
+            done.preview, StackRebaseResult, changed=done.changed, head=done.head, kept_ref=done.kept_ref or None,
+            resumed_seq=resumed)
+        result.warnings.extend(warnings)
+        return result  # type: ignore[no-any-return]
 
     async def stack_cancel(self, number: int) -> list[RunSummary]:
         """A paused stacked run: cancel every run stacked on its failed blocker."""

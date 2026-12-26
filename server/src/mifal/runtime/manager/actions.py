@@ -352,8 +352,12 @@ async def _rebase_onto_base(ctx: RepoContext, row: ManagerProblemRow, p: NoParam
         done = await rt.stack.rebase_onto_base(record)
     except GitError as exc:
         raise ApplyError(502, f"git: {exc}") from exc
+    except ValueError as exc:
+        raise ApplyError(409, str(exc)) from exc
     if done.conflicts:
         raise ApplyError(409, f"Rebasing #{n} onto the base conflicts in {', '.join(done.conflicts[:10])}; nothing was pushed")
+    if done.failure:
+        raise ApplyError(409, f"The tests failed after rebasing #{n} onto the base; nothing was pushed\n{done.failure[:500]}")
     run = await rt.retry_issue(n, "resume")
     return Outcome(
         f"Rebased #{n} onto {done.base}: dropped {done.dropped} carried commit(s), kept the old head at {done.kept_ref}; "

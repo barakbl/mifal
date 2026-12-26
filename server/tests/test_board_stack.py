@@ -172,3 +172,38 @@ def test_a_closed_issue_whose_pr_was_closed_unmerged_is_not_counted_merged():
     assert _stack_state(issue, RunRow(**base, pr_state="closed"), False) == "closed_not_planned"
     assert _stack_state(issue, RunRow(**base, pr_state="merged"), False) == "merged"
     assert _stack_state(issue, RunRow(**base, pr_state=None), False) == "merged"
+
+
+def test_a_pr_that_still_carries_a_merged_blockers_commits_shows_carried_from(tmp_path):
+    """#1489: the stack tick finds open sub-ticket PRs that lead with a merged blocker's commits (local refs only)."""
+    from test_manager_rebase import stale_stack
+    from test_stacked_runs import pr_of
+
+    from mifal.runtime.runindex import save_record
+
+    async def main():
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        stale_stack(h, a, b)
+        for n in (a, b):  # the runs know their PRs: A's merged, B's open
+            rec = h.record(n)
+            rec.pr = rec.pr.model_copy(update={"state": "merged" if n == a else "open"})
+            save_record(h.paths, rec)
+            h.rt.index.upsert(rec)
+        rb = h.record(b)
+        rb.stack_on = rb.stack_pr = rb.stack_base_sha = None  # (the stack was dropped, the commits were not)
+        rb.base_branch = "main"
+        save_record(h.paths, rb)
+        h.rt.index.upsert(rb)
+        h.git.fetch("main")
+        await h.rt.stack.tick()
+        assert h.rt.stack.carried_from == {b: a}
+        board = build_board(h.project, h.engine, h.rt, "default")
+        assert {c.number: c.carried_from for c in board.cards if c.number in (a, b)} == {a: None, b: a}
+        await h.rt.stack_rebase(b)
+        await h.rt.stack.tick()
+        assert h.rt.stack.carried_from == {}
+        assert pr_of(h, b).base == "main"
+        await h.rt.stop()
+
+    asyncio.run(main())

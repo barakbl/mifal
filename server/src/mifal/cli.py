@@ -1572,6 +1572,59 @@ def issue_send_back(
     typer.echo(f"Sent back. {_status_line(summary)}")
 
 
+_REBASE_WAIT_S = 1800.0  # the rebase runs the tests of the changed files before it pushes
+
+
+def _rebase_lines(doc: dict[str, Any]) -> list[str]:
+    """The text of a rebase preview or result: which case it is and which commits are dropped."""
+    what = {
+        "carried_from_merged": f"carries commits of merged #{doc.get('blocker')}",
+        "blocker_not_merged": "carries commits of a ticket that has not merged"
+        + (f" (#{doc['blocker']})" if doc.get("blocker") else ""),
+        "nothing_carried": "carries no commits of another ticket",
+    }[doc["case"]]
+    lines = [f"{doc['branch']} {what}; own commits: {len(doc['kept'])}, dropped: {len(doc['dropped'])}"]
+    lines += [f"  drop {c['sha']} {c['subject']}" for c in doc["dropped"]]
+    lines += [f"warning: {w}" for w in doc["warnings"]]
+    return lines
+
+
+@issue_app.command("rebase")
+@doc(changes="the running server, git and GitHub: rebases the issue's PR onto the base branch, drops the commits it carries from a merged blocker (a squash merge leaves them behind), runs the tests of the changed files when they run here, pushes with a lease and retargets the PR; resumes the run when its latest run failed or was cancelled", needs="mifal serve running; the issue has an open PR and its run is not active; a person (refused inside a mifal agent)", output="the case (carried_from_merged, blocker_not_merged or nothing_carried), the dropped commits and the new head; --json: {schema, ok, case, blocker, base, branch, dropped, kept, warnings, changed, head, kept_ref, resumed_seq}; --dry-run --json: the same without changed, head, kept_ref, resumed_seq", example="mifal issue rebase 25 --dry-run", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused (the server answered 409: the run is active, no open PR, the branch differs from GitHub, a conflict (the files are named) or failed tests; nothing was pushed)")
+def issue_rebase(
+    number: IssueArg,
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Move the issue's PR onto the base branch and drop the commits it carries from a merged blocker."""
+    _refuse_for_agents("rebase")
+    client = _issue_client(repo, url, home)
+    path = f"/issues/{number}/stack/rebase"
+    if dry_run:  # asks the server what it would drop: read only, nothing is pushed or recorded
+        doc = _issue_call(lambda: client.get(path))
+        if cli_json.active():
+            cli_json.emit({"dry_run": True, **doc})
+            return
+        for line in _rebase_lines(doc):
+            typer.echo(f"dry run: {line}" if not line.startswith(("  ", "warning")) else line)
+        typer.echo(f"dry run: would rebase #{number} onto {doc['base']}, push with a lease and retarget the PR (POST {path})")
+        return
+    doc = _issue_call(lambda: client.post_slow(path, _REBASE_WAIT_S))
+    if cli_json.active():
+        cli_json.emit({"ok": True, **doc})
+        return
+    for line in _rebase_lines(doc):
+        typer.echo(line)
+    if not doc["changed"]:
+        typer.echo(f"Nothing to move: #{number} already sits on {doc['base']}. The PR points at it.")
+    else:
+        typer.echo(f"Rebased #{number} onto {doc['base']}: head {doc['head']}, the old head is kept at {doc['kept_ref']}.")
+    if doc.get("resumed_seq") is not None:
+        typer.echo(f"Resumed as run {doc['resumed_seq']}.")
+
+
 @issue_app.command("accept-design")
 @doc(changes="the running server and GitHub: closes the design umbrella with the reason", needs="mifal serve running, a design umbrella; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket}", example="mifal issue accept-design 42 --reason \"fine as it is\" --yes", exit="0 ok, 2 bad usage or needs --yes (no terminal), 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def issue_accept_design(

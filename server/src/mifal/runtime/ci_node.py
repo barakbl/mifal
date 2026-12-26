@@ -90,14 +90,11 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
         sha = await _call(git.commit_all, worktree, branch_commit_message(r.issue.number, r.issue.title, FINAL_DETAIL))
         if sha:
             ex._event("git.commit", f"Committed leftover changes {sha[:7]}", sha=sha)
-        if r.stack_on is not None and r.kind in ("issue", "feedback"):
-            outcome = await _move_off_merged_base(ex, step, worktree)
-            if outcome == "fail":
-                return "fail"
-            moved = outcome == "moved"
-        elif r.stack_on is None and r.kind in ("issue", "feedback"):
-            if await _drop_carried_commits(ex, step, worktree) == "fail":
-                return "fail"
+        was_stacked = r.stack_on is not None
+        outcome, _changed = await move_before_push(ex, step, worktree)
+        if outcome == "fail":
+            return "fail"
+        moved = was_stacked and outcome == "moved"
         if r.kind in ("issue", "feedback") and await _stray_to_coder(ex, step, worktree):
             return "fail"
         if not await _call(git.has_diff, worktree, r.base_sha):
@@ -139,6 +136,28 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
     step.ci_heads = list(dict.fromkeys([local_head, head]))
     ex._event("info", f"Waiting for CI on {short}", step=step.id, pr=number)
     return await _wait(ex, step, number, head, local_head, minutes, rerun_flaky, rules.required_checks, rules.ci_no_checks_min)
+
+
+async def move_before_push(ex: "RunExecutor", step: StepRecord, worktree: Any) -> tuple[str | None, bool]:
+    """The move onto the repo's base branch that must happen before a run's branch is pushed or its PR opens (#466, #1489):
+    a stacked run whose blocker merged leaves the stacked base, a run that went on with the base branch drops the commits
+    of a merged blocker. One function for the `ci` step and for the End step of a workflow without one. Call under the git
+    lock. Returns the outcome (`moved`, `fail`: a conflict the Coder resolves, or None: nothing to do) and whether HEAD
+    changed."""
+    r, git = ex.record, ex.env.ports.git
+    if git is None or r.kind not in ("issue", "feedback"):
+        return None, False
+    try:
+        before = await _call(git.rev_parse, "HEAD", worktree)
+    except RunFailure:
+        before = None
+    if r.stack_on is not None:
+        outcome = await _move_off_merged_base(ex, step, worktree)
+    else:
+        outcome = await _drop_carried_commits(ex, step, worktree)
+    if outcome != "moved":
+        return outcome, False
+    return outcome, before is None or before != await _call(git.rev_parse, "HEAD", worktree)
 
 
 async def _move_off_merged_base(ex: "RunExecutor", step: StepRecord, worktree: Any) -> str | None:
@@ -328,9 +347,9 @@ def _conflict_to_coder(ex: "RunExecutor", step: StepRecord, base: str, files: li
     """The branch conflicts with the base: back to the Coder on the step's `fail` edge, with the files. `lead` is the
     task's first paragraph (`{base}` is filled in), `why` the step's summary. No Coder after the step: the run fails."""
     found = ex._fail_coder(step.node_id)
-    if found is None:
+    coder = found[0] if found is not None else ex._coder_before_end(step) if getattr(step, "node_type", None) == "end" else None  # the End step has no fail edge
+    if coder is None:
         raise RunFailure("git_error", f"{why} and no Coder follows {step.node_name}")
-    coder = found[0]
     names = "\n".join(f"- `{f}`" for f in files)
     sig = f"{head}:{','.join(sorted(files))}"  # a Coder round that committed changes the head: only an unchanged one is a loop
     rounds = ex.record.conflict_rounds.get(sig, 0) + 1

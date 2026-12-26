@@ -29,8 +29,9 @@ class MergeWhenCoderStarts:
 
     def __init__(
         self, h: Harness, *, delete_branch: bool, main_edit: tuple[str, str] | None = None, pr_base: str | None = None,
-        resolve_by_merging: bool = False,
+        resolve_by_merging: bool = False, when: str = "coder",
     ) -> None:
+        self.when = when  # the role whose first start of the child's run triggers the merge (#1489: "reviewer")
         self.h, self.inner, self.done = h, h.agents, False
         self.delete_branch, self.main_edit, self.pr_base = delete_branch, main_edit, pr_base
         self.prompts: list[str] = []
@@ -39,6 +40,7 @@ class MergeWhenCoderStarts:
     async def run(self, req: Any, on_trace: Any) -> Any:
         if req.role == "coder" and req.ticket == str(B):
             self.prompts.append(req.prompt)
+        if req.role == self.when and req.ticket == str(B):
             if not self.done:
                 self.done = True
                 clone = Clone(self.h)
