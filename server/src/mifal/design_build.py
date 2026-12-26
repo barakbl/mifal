@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import difflib
-import hashlib
 import json
 import logging
 import os
@@ -37,7 +36,8 @@ from . import design_screens as dsc
 from . import design_selfcheck as sc
 from . import design_shots as dc_shots
 from .config import Project
-from .design_brief import parse_brief_markdown
+from . import design_answers as dans
+from .design_brief import brief_sha, parse_brief_markdown
 from .design_jobtrace import with_progress
 from .design_profile import DEMO_CSS, DesignProfileStore
 from .design_schemas import collect_schemas
@@ -98,7 +98,7 @@ ASSUMPTIONS_SCHEMA: dict[str, Any] = {"type": "array", "items": {
 
 BUILD_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "properties": {"summary": {"type": "string"}, "assumptions": ASSUMPTIONS_SCHEMA},
+    "properties": {"summary": {"type": "string"}, "assumptions": ASSUMPTIONS_SCHEMA, "answers": dans.ANSWERS_SCHEMA},
     "required": ["summary"],
 }
 
@@ -107,6 +107,7 @@ APPLY_SCHEMA: dict[str, Any] = {
     "properties": {
         "summary": {"type": "string"},
         "assumptions": ASSUMPTIONS_SCHEMA,
+        "answers": dans.ANSWERS_SCHEMA,
         "pins": {"type": "array", "items": {
             "type": "object",
             "properties": {
@@ -226,7 +227,7 @@ def _spawn(coro: Coroutine[Any, Any, None]) -> None:
 
 
 def _sha(text: str) -> str:
-    return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()[:16]
+    return brief_sha(text)
 
 
 def _norm(text: str) -> str:
@@ -539,6 +540,7 @@ class DesignBuilder:
             raise NotBuilt("this option has no demo yet")
         plan["picked"] = option
         self._write_plan(design, plan)
+        self.studio.sync_answers(number, option)
         aur.shots_if_none(self, record, option, self._versions(design, option)[-1])  # no model, no cost
         self.studio.bus.run(record.ticket, record.seq)
         return self.plan_state(number)
@@ -642,6 +644,7 @@ class DesignBuilder:
             "## Brief (approved)", "", brief.markdown.strip(), "",
             *context,
             *ddoc.prompt_lines(documents, ds.DOCS_FOLDER),
+            *dans.prompt_lines(brief.markdown),
             "## Rules", "",
             "- Standalone HTML/CSS/JS; scripts in .js files only (no inline scripts); no network.",
             "- Every screen and every state in the brief is reachable, through a small state switcher (mark it "
@@ -656,6 +659,7 @@ class DesignBuilder:
             "- Fake data in `data.js`, shaped as above. Use the design kit from `/api/design-kit/kit.js` and `/api/design-kit/icons.js`.",
             "", "## Answer", "",
             "Reply with the structured result: a short `summary` of what you built and `assumptions`.", *das.ANSWER_LINES,
+            *dans.answer_lines(brief.markdown),
         ]
         prompt = "\n".join(lines)
         turns, timeout, _ = BUILD_LIMITS
@@ -665,13 +669,14 @@ class DesignBuilder:
         )
         stage = ds.staging_dir(design, option, job.id)
         text = brief.markdown
+        asked = dans.to_ask(text)
 
         def finish(done: StudioJob, result: Any) -> None:
             structured = result.structured if result is not None and isinstance(result.structured, dict) else {}
             summary = str(structured.get("summary") or "").strip() or _first_line(result.text if result else "")
             self._finalize(
                 number, option, version, stage, done, kind="build", from_version=None, brief_text=text, summary=summary,
-                profile=fingerprint, assumptions=structured.get("assumptions"),
+                profile=fingerprint, assumptions=structured.get("assumptions"), designer_answers=structured.get("answers"), asked=asked,
             )
 
         async def check(done: StudioJob, result: Any) -> Any:
@@ -897,14 +902,17 @@ class DesignBuilder:
             *context,
             *ddoc.prompt_lines(documents, ds.DOCS_FOLDER),
             *das.prompt_lines(das.items(design, option)),
+            *dans.prompt_lines(self._brief_text(design)),
             f"Your folder has the current `{DEMO_CSS}` of the repo's design profile: keep using its tokens, and use the "
             "fake-data rules above for any data you add or change.", "",
             "## Answer", "",
             "Reply with the structured result: a short `summary` of what you changed and, for every change id above, "
             "`outcome` applied (you did it) or skipped (you did not, with the `reason`).",
             *das.ANSWER_LINES,
+            *dans.answer_lines(self._brief_text(design)),
         ]
         prompt = "\n".join(lines)
+        asked = dans.to_ask(self._brief_text(design))
         file, body, _, tools = self._designer()
         model, effort = self._job_model_effort(record, "apply", None)
         turns, timeout, cap = APPLY_LIMITS
@@ -938,6 +946,7 @@ class DesignBuilder:
             self._finalize(
                 number, option, version, stage, done, kind="apply", from_version=latest, brief_text=text, summary=summary,
                 outcomes=outcomes, pin_ids=pin_ids, profile=fingerprint, assumptions=structured.get("assumptions"),
+                designer_answers=structured.get("answers"), asked=asked,
             )
 
         async def check(done: StudioJob, result: Any) -> Any:
@@ -997,6 +1006,7 @@ class DesignBuilder:
         self, number: int, option: str, version: str, stage: Path, job: StudioJob, *, kind: str, from_version: str | None,
         brief_text: str, summary: str, outcomes: dict[str, tuple[str, str, bool]] | None = None,
         pin_ids: list[str] | None = None, profile: str = "", assumptions: Any = None,
+        designer_answers: Any = None, asked: list[tuple[str, str]] | None = None,
     ) -> None:
         record = self._record(number)
         _parked_step(record)  # a closed design keeps no new version
@@ -1017,6 +1027,12 @@ class DesignBuilder:
             das.add(design, option, version, assumptions, brief_text, project_redactor(self.project))
         except Exception:  # noqa: BLE001
             log.exception("design: the assumptions of %s/%s could not be stored", option, version)
+        try:  # the designer's answers to the skipped questions (#1501): a build replaces an option's, an Apply adds to them
+            if asked:
+                found = dans.parse(designer_answers, asked, project_redactor(self.project))
+                dans.store(design, option, found, replace=kind == "build")
+        except Exception:  # noqa: BLE001
+            log.exception("design: the designer's answers of %s/%s could not be stored", option, version)
         if kind == "build":
             plan = self._plan(design)
             cur = _current(plan)
@@ -1024,6 +1040,11 @@ class DesignBuilder:
                 plan["picked"] = option  # a round of one option needs no pick
                 self._write_plan(design, plan)
             picked = plan.get("picked") == option
+        try:
+            if kind == "apply" and self._plan(design).get("picked") in (None, option) or picked:
+                self.studio.sync_answers(number, option)
+        except Exception:  # noqa: BLE001 - the answers catch up on the next pick
+            log.exception("design: the designer's answers of %s/%s could not be written to the brief", option, version)
         if from_version is not None:
             self._settle_changes(design, option, version, target, outcomes or {}, set(pin_ids or []))
         if da.approved(design, option):  # #612: retake the approved screens' shots and compare (an Apply, or a rebuild)

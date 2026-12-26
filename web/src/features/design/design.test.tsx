@@ -246,7 +246,7 @@ describe('BriefPanel', () => {
     await waitFor(() => expect(m.saveBrief).toHaveBeenCalled())
     expect(m.grillFinish.mock.calls[0][1].answers).toEqual([])
     const saved = m.saveBrief.mock.calls[0][2].markdown as string
-    expect(saved).toContain('## Answers\n- Who may edit? → Coder decides\n- How long? → Coder decides\n')
+    expect(saved).toContain('## Answers\n- Who may edit? → Designer decides\n- How long? → Designer decides\n')
     expect(window.sessionStorage.getItem('mifal.design.count.9')).toBe('3')
   })
 

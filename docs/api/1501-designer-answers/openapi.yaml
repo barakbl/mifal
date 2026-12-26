@@ -1,0 +1,85 @@
+openapi: 3.1.0
+info:
+  title: Designer answers and typed finish-gate blockers
+  version: '1501'
+paths:
+  /api/repos/{repo}/issues/{number}/design/answers:
+    put:
+      summary: Answer open questions of the brief
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answers]
+              properties:
+                answers:
+                  type: array
+                  items: {$ref: '#/components/schemas/AnswerItem'}
+            example:
+              answers:
+                - {question: 'Delete: undo or a confirm dialog?', answer: '', coder_decides: false, designer_decides: true, constraint: ''}
+      responses:
+        '200':
+          description: The brief
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BriefStateAdditions'}
+              example:
+                surface_questions: ['Delete: undo or a confirm dialog?']
+        '422':
+          description: Both flags set, an empty answer, or Coder decides on a dialog or window question
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: 'choose one of coder_decides and designer_decides'}
+  /api/repos/{repo}/issues/{number}/design/options/{option}/finish-gate:
+    get:
+      summary: What blocks Finish
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+        - {name: option, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The gate (existing fields unchanged, items added)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FinishGateAdditions'}
+              example:
+                items:
+                  - {kind: questions, message: '1 open question is unanswered.'}
+components:
+  schemas:
+    AnswerItem:
+      type: object
+      required: [question]
+      properties:
+        question: {type: string}
+        answer: {type: string}
+        coder_decides: {type: boolean, default: false}
+        designer_decides: {type: boolean, default: false}
+        constraint: {type: string}
+    BriefStateAdditions:
+      type: object
+      properties:
+        surface_questions:
+          type: array
+          items: {type: string}
+    FinishGateAdditions:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [kind, message]
+            properties:
+              kind:
+                type: string
+                enum: [not_built, unapproved, apply, review_running, missing_shots, docs_too_big, too_many_states, requirement_shots, shots_gone, shots_running, job_running, surface, questions]
+              message: {type: string}

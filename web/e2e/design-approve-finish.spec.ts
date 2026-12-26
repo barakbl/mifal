@@ -61,7 +61,7 @@ const RESULT = {
 }
 
 interface Scenario {
-  brief?: string; screens?: unknown[]; gate?: Record<string, unknown>; jobs?: unknown[]; approvals?: string[]; finishBodies?: Record<string, unknown>[]
+  brief?: string; surface?: string[]; designerAnswers?: Record<string, string>; screens?: unknown[]; gate?: Record<string, unknown>; jobs?: unknown[]; approvals?: string[]; finishBodies?: Record<string, unknown>[]
   /** the screenshot and review fields of the screens list (#1410), as the server sends them */
   fields?: Record<string, unknown>
   /** every approval is refused with this message (422), like the server does */
@@ -117,7 +117,7 @@ async function stub(page: Page, s: Scenario = {}) {
       return route.fulfill({ status: 405, json: { detail: 'stubbed' } })
     }
     if (p === '') return json(studio({ jobs: s.jobs ?? [] }))
-    if (p === '/brief') return json({ markdown: s.brief ?? CLEAR, has_ui: true, approved: true, comment_url: null, demos_exist: true })
+    if (p === '/brief') return json({ markdown: s.brief ?? CLEAR, has_ui: true, approved: true, comment_url: null, demos_exist: true, surface_questions: s.surface ?? [], designer_answers: s.designerAnswers ?? {} })
     if (p === '/options') return json(plan)
     if (p.endsWith('/screens')) return json({ screens: live.screens ?? screens, version: 'v2', ...live.fields })
     if (p.endsWith('/finish-gate')) return json(gate())
@@ -218,6 +218,29 @@ test.describe('approve, finish and tour', () => {
     await expect(page.getByTestId('fix-shot-override')).toBeEnabled()
     expect(page.url()).toBe(url)
     await shoot(page, 'R45', 'finish-popup', 'missing-items-with-inline-fixes', async () => { await expect(page.getByTestId('finish-popup')).toBeVisible() }, false)
+  })
+
+  test('#1501 finish popup: an old Coder decides on a dialog question shows its field, at 360 and on a computer, light and dark', async ({ page }) => {
+    const q = 'Delete: undo or a confirm dialog, and for which kinds of item?'
+    const md = `# Saved searches\n<!-- has-ui: true -->\n\n## Screens\n- **Board**: the list\n  - Empty\n\n## Open questions\n- ${q}\n\n## Answers\n- ${q} → Coder decides\n`
+    await stub(page, {
+      brief: md, surface: [q], designerAnswers: { [q]: 'Undo for a card, a dialog for a whole list.' },
+      gate: { open_questions: 0, can_finish: false, blockers: ['The surface is a design decision.'], items: [{ kind: 'surface', message: 'The surface is a design decision.' }] },
+    })
+    await page.goto(rp(APPROVE))
+    await page.getByTestId('finish-design').click()
+    await expect(page.getByTestId('fix-questions')).toBeVisible()
+    for (const v of VIEWPORTS) {
+      for (const theme of THEMES) {
+        await page.setViewportSize({ width: v.width, height: v.height })
+        await page.emulateMedia({ colorScheme: theme })
+        await page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark') }, theme)
+        await expect(page.getByTestId('question-answer-0')).toHaveValue('Undo for a card, a dialog for a whole list.')
+        await expect(page.getByTestId('question-coder-0')).toBeDisabled()
+        await expect(page.getByTestId('question-save-0')).toBeVisible()
+        expect(await noHorizontalScroll(page), `no sideways scroll at ${v.name} ${theme}`).toBe(true)
+      }
+    }
   })
 
   test('R46 R68 finish popup: use the recommended choices', async ({ page }) => {

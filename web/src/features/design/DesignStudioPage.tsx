@@ -21,7 +21,7 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import { ChatPanel } from './ChatPanel'
 import { contextBadges, promptsFor } from './chatContext'
 import { OpenQuestions } from './OpenQuestions'
-import { unansweredCount } from './questions'
+import { needsOwner } from './questions'
 import { OverflowMenu } from './OverflowMenu'
 import { Canvas } from './Canvas'
 import { RefineStep } from './RefineStep'
@@ -216,9 +216,11 @@ export default function DesignStudioPage() {
   const gateQ = useFinishGate(number, gateOption ?? '', shell)
   const pinsQ = usePins(number, gateOption ?? '', latest, shell && latest !== '')
   const screens = screensQ.data?.screens ?? []
+  // questions that wait for the owner: open ones, a dialog or window left to the coder, and the designer's gaps once built (#1501)
+  const ownerQuestions = needsOwner(brief.data?.markdown ?? '', brief.data?.surface_questions ?? [], builtIds.length > 0, !noUi)
   const input: StudioInput = {
     briefApproved: brief.data?.approved === true,
-    openQuestions: unansweredCount(brief.data?.markdown ?? ''),
+    openQuestions: ownerQuestions,
     planned: (plan.data?.rounds.length ?? 0) > 0 || builtIds.length > 0,
     built: builtIds.length,
     failed: roundOptions.filter((o) => optionJobState(s?.jobs ?? [], o.id) === 'failed').length,
@@ -335,7 +337,7 @@ export default function DesignStudioPage() {
             </div>
           )}
           {(parked || finishing) && noUi && (
-            <SplitIntoTickets number={number} approved={brief.data?.approved === true} unanswered={unansweredCount(brief.data?.markdown ?? '')} open={finishing} setOpen={setFinishing} onDone={() => navigate(repoPath(repo))} />
+            <SplitIntoTickets number={number} approved={brief.data?.approved === true} unanswered={ownerQuestions} open={finishing} setOpen={setFinishing} onDone={() => navigate(repoPath(repo))} />
           )}
         </div>
 

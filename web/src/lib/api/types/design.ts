@@ -86,6 +86,10 @@ export interface BriefState {
   comment_url: string | null
   /** demos exist: an edit is a change request for the editing stage */
   demos_exist: boolean
+  /** #1501: the open questions that ask for a modal or a full window: the coder may not decide them */
+  surface_questions?: string[]
+  /** #1501: what the designer answered for each question (the picked option's demo), offered as a suggestion */
+  designer_answers?: Record<string, string>
 }
 export interface SaveBriefRequest { markdown: string; has_ui: boolean }
 
@@ -266,8 +270,15 @@ export interface ReviewInfo extends ReviewRules {
   skipped_nice?: number
   no_shot?: number
 }
+/** #1501: every kind of thing that can block Finish; the page maps each one to a fix or a button (`gateFixes.ts`). */
+export type GateBlockerKind =
+  | 'not_built' | 'unapproved' | 'apply' | 'review_running' | 'missing_shots' | 'docs_too_big' | 'too_many_states'
+  | 'requirement_shots' | 'shots_gone' | 'shots_running' | 'job_running' | 'surface' | 'questions'
+export interface GateItem { kind: GateBlockerKind; message: string }
 export interface FinishGate extends FinishGateDocs {
   can_finish: boolean; review_version: string | null; blockers: string[]
+  /** the same blockers, each with its kind (same order) */
+  items?: GateItem[]
   /** findings that need no decision and that Finish carries into the tickets */
   carried?: number
   /** states with no screenshot and no override: each blocks Finish */
@@ -280,7 +291,7 @@ export interface FinishGate extends FinishGateDocs {
 }
 
 /** The answer to one open question of the brief: text, or "Coder decides" with an optional constraint. */
-export interface AnswerItem { question: string; answer: string; coder_decides: boolean; constraint: string }
+export interface AnswerItem { question: string; answer: string; coder_decides: boolean; designer_decides?: boolean; constraint: string }
 export interface SaveAnswersRequest { answers: AnswerItem[] }
 export interface ShotOverrideRequest { screen: string; state: string; reason?: string }
 /** `GET .../versions/{v}/review`: the newest review of the version, its findings (pins) and the gate */
