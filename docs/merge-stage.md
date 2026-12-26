@@ -163,6 +163,36 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
    A failing test **fails the stage** (category `tests`) and blocks the merge; the output tail is on the board. Tests
    in quarantine (`docs/flaky-tests.md`) are deselected and the step says "Quarantined, not blocking: <ids>".
 
+   **Exit code 5: no test ran (#1498).** pytest ends with exit code 5 when it collected nothing to run: the file skipped
+   itself (`pytest.importorskip` of a module that is not installed), the repo's marker filter (`addopts = -m "not e2e"`)
+   left every test out, or every test is quarantined. That is **no failure and no pass**. `test_outcome.ran_nothing`
+   decides it, for the merge stage, for the tests after a stacked restack and for every other place that runs targeted
+   tests (the Run tests step, the baseline, the explorer's verify); only exit code 5 of a command that runs pytest counts.
+   1 (a test failed), 2 (a broken test file or an interrupted run) and the rest still fail the stage.
+   - The step says so in plain words and never "Tests passed": "No test ran: `tests/test_ui.py` skipped itself." (or "the
+     repo's marker filter leaves out every test in …", "every test in … is quarantined").
+   - Something else then has to check the code: mifal runs **the repo's own test command** (the profile's, without file
+     names) for the parts that hold a changed file, minus the parts whose targeted tests did run, in the same check slot
+     and with the same ports and temp folder. Quarantined and `perf` tests stay out, as in the targeted run. It can take as
+     long as the full suite, once per rebase where nothing ran. If it passes, the step is `succeeded` ("… The repo's own
+     test command ran instead and passed: `…`"); if it fails, the stage fails like any failing test. If it runs no test
+     either, or the repo has no test command for the changed files, the step is `skipped` ("… The repo's own test command
+     ran no test either; the board's merge rules decide.") and the merge goes on by the board's rules.
+   - **Opt-in tests are not picked.** A Python test file is opt-in when it sits in an `e2e` folder, or when it has tests and
+     every one carries a marker that the `-m` of the repo's pytest `addopts` leaves out (read from `pytest.ini`,
+     `pyproject.toml`, `tox.ini` or `setup.cfg`; a filter or a file mifal cannot read means "not opt-in"). They are left out of
+     the selection before the cap of 20, like the JavaScript `e2e` specs always were. A PR that changes only opt-in tests gets
+     the repo's own test command the same way. The repo's own `addopts` filter is joined with the `perf` filter
+     (`-m "(not e2e) and not perf"`), so mifal's filter no longer switches the repo's off.
+   - A failure that runs again and then runs **no test** stays a failure (a run without tests proves nothing).
+   - A flaky failure in one command of a joined test command (`(cd server && …) && (cd web && …)`) reruns the failed tests; when
+     they pass, the commands **after** the failed one run too, with the same failure and rerun handling, and the step counts as
+     run only what really ran.
+   - After a restack the same holds: an `info` event says "No test ran: …", and the failure text ends "on both tries".
+   - The failing output for the Coder (the brief of a fix round, the stage detail, the Fix run) **starts with the command
+     and its exit code**, then the failing tests (`FAILED …`), then "End of the output:" and the tail. Only the tail is ever
+     shortened.
+
    **Fix after rebase (Coder).** When the tests fail after a rebase that **brought new commits from the base** (the
    branch's old merge-base differs from `origin/<base>`), the stage does not fail at once: it runs at most
    `MAX_TEST_FIX_ROUNDS` (2) Coder rounds, each followed by the same selection. Typical case: a PR merged on the

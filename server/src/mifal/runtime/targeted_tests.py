@@ -16,13 +16,16 @@ The mapping is by path and import graph, with no dependencies:
 from __future__ import annotations
 
 import ast
+import configparser
 import json
 import os
 import re
 import shlex
+import tomllib
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 _SKIP_DIRS = frozenset({
     ".git", "node_modules", ".venv", "venv", "__pycache__", ".mifal", "dist", "build", ".tox", ".mypy_cache",
@@ -216,6 +219,153 @@ class Selection:
     source: str = ""
     #: repo-wide scan tests (a test that walks a source tree) added because a file they scan changed; they always run
     scan: list[str] = field(default_factory=list)
+    #: opt-in Python tests (an `e2e` folder, or tests the repo's `addopts` marker filter leaves out) that the rules picked
+    #: and the run leaves out: pytest would run nothing for them (#1498)
+    opt_in: list[str] = field(default_factory=list)
+
+
+# ---- opt-in tests --------------------------------------------------------------------------------------------------
+
+_CONFIGS = ("pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
+
+
+def _addopts_of(path: Path) -> list[str] | None:
+    """The `addopts` of the pytest section of one config file; None when the file has no pytest section."""
+    try:
+        if path.name == "pyproject.toml":
+            section = tomllib.loads(path.read_text(encoding="utf-8")).get("tool", {}).get("pytest", {}).get("ini_options")
+            raw = section.get("addopts", "") if isinstance(section, dict) else None
+        else:
+            cp = configparser.ConfigParser(interpolation=None)
+            cp.read_string(path.read_text(encoding="utf-8"))
+            name = "tool:pytest" if path.name == "setup.cfg" else "pytest"
+            raw = cp.get(name, "addopts", fallback="") if cp.has_section(name) else None
+    except (OSError, ValueError, configparser.Error):
+        return None
+    if raw is None:
+        return None
+    if isinstance(raw, list):
+        return [str(x) for x in raw]
+    try:
+        return shlex.split(str(raw))
+    except ValueError:
+        return []
+
+
+def addopts_marker(root: Path, rel_dir: str) -> str | None:
+    """The marker expression (`-m EXPR`) of the `addopts` in the nearest pytest config at or above `rel_dir` (from the
+    folder up to `root`); None when there is none."""
+    parts = [p for p in rel_dir.split("/") if p]
+    for depth in range(len(parts), -1, -1):
+        folder = root.joinpath(*parts[:depth])
+        for name in _CONFIGS:
+            opts = _addopts_of(folder / name) if (folder / name).is_file() else None
+            if opts is None:
+                continue
+            expr: str | None = None
+            for i, tok in enumerate(opts):
+                if tok in ("-m", "--markexpr") and i + 1 < len(opts):
+                    expr = opts[i + 1]
+                elif tok.startswith("--markexpr="):
+                    expr = tok.split("=", 1)[1]
+                elif tok.startswith("-m") and len(tok) > 2 and not tok.startswith("--"):
+                    expr = tok[2:]
+            return expr  # the nearest config with a pytest section decides
+    return None
+
+
+class _Unreadable(Exception):
+    pass
+
+
+def _eval_marker(node: ast.AST, marks: set[str]) -> bool:
+    """A marker expression (`not e2e and not slow`) for a set of marks. Walks the tree; never evaluates code."""
+    if isinstance(node, ast.Expression):
+        return _eval_marker(node.body, marks)
+    if isinstance(node, ast.BoolOp):
+        results = [_eval_marker(v, marks) for v in node.values]
+        return all(results) if isinstance(node.op, ast.And) else any(results)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return not _eval_marker(node.operand, marks)
+    if isinstance(node, ast.Name):
+        return node.id in marks
+    raise _Unreadable
+
+
+def _mark_name(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Call):
+        node = node.func
+    if isinstance(node, ast.Attribute):
+        inner = node.value
+        if (isinstance(inner, ast.Attribute) and inner.attr == "mark") or (isinstance(inner, ast.Name) and inner.id == "mark"):
+            return node.attr
+        return None
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id)
+    return None
+
+
+def _marks_of(value: ast.AST, aliases: dict[str, str]) -> set[str]:
+    items = value.elts if isinstance(value, (ast.List, ast.Tuple)) else [value]
+    return {n for n in (_mark_name(i, aliases) for i in items) if n}
+
+
+def _test_marks(tree: ast.Module) -> list[set[str]]:
+    """The marks of each test function of a module (module, class and own marks together)."""
+    aliases: dict[str, str] = {}
+    module: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            target = node.targets[0].id
+            if target == "pytestmark":
+                module |= _marks_of(node.value, aliases)
+            elif (name := _mark_name(node.value, aliases)) and not isinstance(node.value, ast.Call):
+                aliases[target] = name
+    out: list[set[str]] = []
+
+    def own(fn: ast.AST, inherited: set[str]) -> set[str]:
+        return inherited | {n for n in (_mark_name(d, aliases) for d in getattr(fn, "decorator_list", [])) if n}
+
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+            out.append(own(node, module))
+        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            cls = own(node, module)
+            for sub in node.body:
+                if isinstance(sub, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in sub.targets):
+                    cls |= _marks_of(sub.value, aliases)
+            out += [own(m, cls) for m in node.body
+                    if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name.startswith("test")]
+    return out
+
+
+def is_opt_in(root: Path, rel: str) -> bool:
+    """A Python test file that a plain run leaves out on purpose: it sits in an `e2e` folder, or it has tests and every
+    one of them carries a marker the repo's `addopts` (`-m "not e2e"`) leaves out. False for anything unreadable."""
+    if not rel.endswith(".py"):
+        return False
+    folder, _, _ = rel.rpartition("/")
+    if "e2e" in folder.split("/"):
+        return True
+    expr = addopts_marker(root, folder)
+    if not expr:
+        return False
+    try:
+        tree = ast.parse(_read(root, rel))
+        want = ast.parse(expr, mode="eval")
+        tests = _test_marks(tree)
+        return bool(tests) and not any(_eval_marker(want, marks) for marks in tests)
+    except (SyntaxError, ValueError, _Unreadable, RecursionError):
+        return False
+
+
+def split_opt_in(root: Path, tests: list[str]) -> tuple[list[str], list[str]]:
+    """`tests` as (the ones to run, the opt-in Python ones left out); the order stays."""
+    kept: list[str] = []
+    left: list[str] = []
+    for t in tests:
+        (left if is_opt_in(root, t) else kept).append(t)
+    return kept, left
 
 
 _JS_SCAN = re.compile(r"\b(?:readdirSync|readdir|globSync|glob|opendirSync)\s*\(|import\.meta\.glob|fast-glob|\bwalk\s*\(")
@@ -285,16 +435,20 @@ def select_after_rebase(root: Path, own_changed: list[str], base_changed: list[s
     with the matching name. At most MAX_AFTER_REBASE files: rules 1 and 2 first, then rule 3 in name order."""
     files = _walk(root)
     existing = set(files)
-    own = sorted({f for f in own_changed if f in existing and is_test_file(f)})
-    base = sorted({f for f in base_changed if f in existing and is_test_file(f)} - set(own))
+    own_all = sorted({f for f in own_changed if f in existing and is_test_file(f)})
+    base_all = sorted({f for f in base_changed if f in existing and is_test_file(f)} - set(own_all))
     sources = {f for f in (*conflicted, *(set(own_changed) & set(base_changed))) if f in existing and not is_test_file(f)}
     mapped = _map_sources(root, files, sources)
-    mapped_sorted = sorted(mapped - set(own) - set(base))
+    mapped_all = sorted(mapped - set(own_all) - set(base_all))
+    own, opt_own = split_opt_in(root, own_all)  # before the cap: an opt-in file takes no place of a test that runs
+    base, opt_base = split_opt_in(root, base_all)
+    mapped_sorted, opt_mapped = split_opt_in(root, mapped_all)
     room = max(MAX_AFTER_REBASE - len(own) - len(base), 0)
     kept = mapped_sorted[:room]
     scan = sorted(set(scan_selected(root, files, [*own_changed, *conflicted])) - {*own, *base})
     return Selection(own=own, base=base, mapped=mapped_sorted, total_mapped=len(mapped_sorted) + len(own) + len(base),
-                     tests=sorted({*own, *base, *kept, *scan}), limited=len(kept) < len(mapped_sorted), scan=scan)
+                     tests=sorted({*own, *base, *kept, *scan}), limited=len(kept) < len(mapped_sorted), scan=scan,
+                     opt_in=sorted({*opt_own, *opt_base, *opt_mapped}))
 
 
 def select_near_change(root: Path, changed: list[str], previous_failed: list[str]) -> Selection:
@@ -304,17 +458,21 @@ def select_near_change(root: Path, changed: list[str], previous_failed: list[str
     files: `own` and `base` always run, `mapped` fills the rest in name order."""
     files = _walk(root)
     existing = set(files)
-    own = sorted({f for f in changed if f in existing and is_test_file(f)})
+    own_all = sorted({f for f in changed if f in existing and is_test_file(f)})
     # a runner prints the path relative to where it ran (`tests/test_x.py` for `server/tests/test_x.py`)
     failed = {p.removeprefix("./") for p in previous_failed if p}
-    base = sorted({f for f in files if is_test_file(f) and any(f == p or f.endswith("/" + p) for p in failed)} - set(own))
+    base_all = sorted({f for f in files if is_test_file(f) and any(f == p or f.endswith("/" + p) for p in failed)} - set(own_all))
     sources = {f for f in changed if f in existing and not is_test_file(f)}
-    mapped_sorted = sorted(_map_sources(root, files, sources) - set(own) - set(base))
+    mapped_all = sorted(_map_sources(root, files, sources) - set(own_all) - set(base_all))
+    own, opt_own = split_opt_in(root, own_all)
+    base, opt_base = split_opt_in(root, base_all)
+    mapped_sorted, opt_mapped = split_opt_in(root, mapped_all)
     room = max(MAX_AFTER_REBASE - len(own) - len(base), 0)
     kept = mapped_sorted[:room]
     scan = sorted(set(scan_selected(root, files, changed)) - {*own, *base})
     return Selection(own=own, base=base, mapped=mapped_sorted, total_mapped=len(mapped_sorted) + len(own) + len(base),
-                     tests=sorted({*own, *base, *kept, *scan}), limited=len(kept) < len(mapped_sorted), scan=scan)
+                     tests=sorted({*own, *base, *kept, *scan}), limited=len(kept) < len(mapped_sorted), scan=scan,
+                     opt_in=sorted({*opt_own, *opt_base, *opt_mapped}))
 
 
 # ---- the command -------------------------------------------------------------------------------
@@ -326,6 +484,10 @@ class ShellCommand:
 
     cwd: str
     command: str
+    #: the part of the repo's command this one was narrowed from (before the file names), and the repo-relative test files
+    #: it runs; they only tell the fallback what already ran (#1498), so they never take part in a comparison
+    base: str = field(default="", compare=False)
+    tests: tuple[str, ...] = field(default=(), compare=False)
 
 
 _GROUP = re.compile(r"^\(\s*cd\s+(\S+)\s*&&\s*(.+?)\s*\)$")
@@ -446,6 +608,24 @@ def _with_reporter(cmd: str, root: Path | None = None, cwd: str = "") -> str:
     return cmd
 
 
+def _perf_filter(cmd: str, root: Path | None, cwd: str) -> tuple[str, str]:
+    """A pytest command without perf tests: (the command, the arguments to add after the file names). Speed is measured in
+    the non-blocking `perf` step (docs/ci.md): an own `-m EXPR` gets `and not perf` only after the `pytest` token (`python
+    -m pytest` has an `-m` that is python's own). Without an own `-m`, the repo's `addopts` filter is joined with `not
+    perf` (#1498): pytest takes the last `-m`, so a plain `-m "not perf"` would switch `-m "not e2e"` off."""
+    pos = re.search(r"\bpytest\b", cmd).end()  # type: ignore[union-attr]  # _runner matched it
+    m = re.search(r"""(\s-m\s+)("[^"]*"|'[^']*'|\S+)""", cmd[pos:])
+    if m is None:
+        expr = addopts_marker(root, cwd) if root is not None else None
+        if expr and "perf" not in expr:
+            return cmd, f" -m {shlex.quote(f'({expr}) and not perf')}"
+        return cmd, "" if expr else ' -m "not perf"'
+    if "perf" not in m.group(2):
+        expr = shlex.split(m.group(2))[0]
+        cmd = cmd[:pos + m.start()] + m.group(1) + shlex.quote(f"({expr}) and not perf") + cmd[pos + m.end():]
+    return cmd, ""
+
+
 def build_commands(
     base_command: str, tests: list[str], quarantined: list[str] | None = None, *, progress: bool = False,
     root: Path | None = None,
@@ -458,6 +638,7 @@ def build_commands(
         kind = _runner(cmd)
         if kind is None:
             continue
+        original = cmd
         prefix = f"{cwd}/" if cwd else ""
         local = [t[len(prefix):] for t in tests if t.startswith(prefix)]
         local = [t for t in local if not t.startswith("-")]  # a file name must never read as an option
@@ -468,24 +649,79 @@ def build_commands(
         quoted = " ".join(shlex.quote(t) for t in local)
         if kind == "pytest":
             quoted += "".join(f" --deselect {shlex.quote(q)}" for q in quarantined_in(quarantined or [], local))
-            # speed is measured in the non-blocking `perf` step (docs/ci.md): an own `-m EXPR` gets `and not perf`
-            # only after the `pytest` token: `python -m pytest` has an `-m` that is python's own
-            pos = re.search(r"\bpytest\b", cmd).end()  # type: ignore[union-attr]  # _runner matched it
-            m = re.search(r"""(\s-m\s+)("[^"]*"|'[^']*'|\S+)""", cmd[pos:])
-            if m is None:
-                quoted += ' -m "not perf"'
-            elif "perf" not in m.group(2):
-                expr = shlex.split(m.group(2))[0]
-                cmd = (cmd[:pos + m.start()] + m.group(1) + shlex.quote(f"({expr}) and not perf")
-                       + cmd[pos + m.end():])
+            cmd, extra = _perf_filter(cmd, root, cwd)
+            quoted += extra
         if kind == "js" and re.search(r"\b(npm|pnpm|yarn|bun)\b", cmd) and "vitest" not in cmd and "jest" not in cmd:
             cmd = f"{cmd} -- {quoted}"
         else:
             cmd = f"{cmd} {quoted}"
         if progress and kind == "js":
             cmd = _with_reporter(cmd, root, cwd)
-        out.append(ShellCommand(cwd=cwd, command=cmd))
+        out.append(ShellCommand(cwd=cwd, command=cmd, base=original, tests=tuple(f"{prefix}{t}" for t in local)))
     return out
+
+
+def fallback_commands(
+    base_command: str, changed: list[str], ran: list[ShellCommand], quarantined: list[str] | None = None, *,
+    root: Path | None = None, parts: list[Any] | None = None, progress: bool = False,
+) -> list[ShellCommand]:
+    """What checks the code when no targeted test ran (#1498): the repo's own test command, without file names, for the
+    parts that hold a changed file (a part at the root always does). A part whose narrowed command `ran` tests is left
+    out. Every segment is its own command, in its folder. Quarantined and `perf` tests stay out, as in
+    the targeted run. Then the proven test rows of `parts` (`extra`) that the command does not reach, each in its folder."""
+    done = {(c.cwd, c.base) for c in ran}
+    out: list[ShellCommand] = []
+    for cwd, cmd in _segments(base_command):
+        if (cwd, cmd) in done:
+            continue
+        if cwd and not any(f.startswith(f"{cwd}/") for f in changed):
+            continue
+        kind = _runner(cmd)
+        if kind == "pytest":  # one command per segment: pytest's exit code 5 of one must not stop the next
+            cmd, extra = _perf_filter(cmd, root, cwd)
+            cmd += extra + "".join(f" --deselect {shlex.quote(q)}" for q in (quarantined or []) if "::" in q
+                                   and not q.startswith("-"))
+        elif progress and kind == "js":
+            cmd = _with_reporter(cmd, root, cwd)
+        out.append(ShellCommand(cwd=cwd, command=cmd, base=cmd))
+    if parts:
+        from .. import part_checks
+        from .. import parts as parts_mod
+
+        for row in part_checks.uncovered(parts, "test", base_command, changed):
+            if row.extra and row.source == "repo" and row.command.strip():
+                run_dir = parts_mod.run_dir(row)
+                out.append(ShellCommand(cwd="" if run_dir == "." else run_dir, command=row.command))
+    return out
+
+
+def whole_command(base_command: str, quarantined: list[str] | None = None, *, root: Path | None = None,
+                  progress: bool = False) -> str:
+    """The repo's whole test command as the fallback runs it (#1498): every segment of it, quarantined and `perf` tests
+    left out, as one `MIFAL_TEST_CMD` line. "" when it has no segment."""
+    every = [f"{cwd}/" for cwd, _ in _segments(base_command) if cwd]  # a changed file in each folder: none is left out
+    return join_commands(fallback_commands(base_command, every, [], quarantined, root=root, progress=progress))
+
+
+NO_TEST_FILE_ENV = "MIFAL_NO_TEST_FILE"
+
+
+def tolerate_no_tests(command: str) -> str:
+    """`command` with pytest's exit code 5 of each pytest segment turned into 0, so a segment that ran no test does not
+    stop the `&&` segments after it (#1498). The folder of such a segment is appended to the file in `$MIFAL_NO_TEST_FILE`
+    (`.` for the root), so the caller still knows which part ran nothing. A command with one segment comes back as it is."""
+    segs = _segments(command)
+    if len(segs) < 2:
+        return command
+    out: list[str] = []
+    for cwd, cmd in segs:
+        if _runner(cmd) == "pytest":
+            cmd = (f"{cmd}; c=$?; if [ $c -eq 5 ]; then echo {shlex.quote(cwd or '.')} >> \"${NO_TEST_FILE_ENV}\"; c=0; fi; "
+                   "exit $c")  # any other exit code stays as it is
+            out.append(f"(cd {shlex.quote(cwd)} && {cmd})" if cwd else f"({cmd})")
+        else:
+            out.append(f"(cd {shlex.quote(cwd)} && {cmd})" if cwd else cmd)
+    return " && ".join(out)
 
 
 def build_node_commands(base_command: str, ids: list[str], quarantined: list[str] | None = None) -> list[ShellCommand]:

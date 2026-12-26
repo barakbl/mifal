@@ -242,3 +242,161 @@ def test_select_after_rebase_includes_scan_tests_for_a_conflicted_source(tmp_pat
     root = scan_repo(tmp_path)
     sel = select_after_rebase(root, ["web/src/features/x.tsx"], [], ["web/src/features/x.tsx"])
     assert "web/src/lib/scan.test.ts" in sel.tests
+
+
+# ---- opt-in tests (#1498) ------------------------------------------------------------------------------------------
+
+from mifal.runtime.targeted_tests import (  # noqa: E402
+    addopts_marker, fallback_commands, is_opt_in, split_opt_in,
+)
+
+E2E_CONFIG = '[pytest]\nmarkers =\n    e2e: opt in\naddopts = -m "not e2e"\n'
+
+
+def test_a_test_in_an_e2e_folder_is_opt_in(tmp_path):
+    write(tmp_path, {"tests/e2e/test_ui.py": "def test_x(): pass\n", "tests/test_a.py": "def test_x(): pass\n"})
+    assert is_opt_in(tmp_path, "tests/e2e/test_ui.py")
+    assert not is_opt_in(tmp_path, "tests/test_a.py")
+
+
+def test_a_file_whose_every_test_has_a_left_out_marker_is_opt_in(tmp_path):
+    write(tmp_path, {
+        "pytest.ini": E2E_CONFIG,
+        "tests/test_module_mark.py": "import pytest\npytestmark = pytest.mark.e2e\n\n\ndef test_x(): pass\n",
+        "tests/test_list_mark.py": "import pytest\npytestmark = [pytest.mark.slow, pytest.mark.e2e]\n\n\ndef test_x(): pass\n",
+        "tests/test_decorated.py": "import pytest\n\n\n@pytest.mark.e2e\ndef test_x(): pass\n\n\n@pytest.mark.e2e()\ndef test_y(): pass\n",
+        "tests/test_class.py": "import pytest\n\n\n@pytest.mark.e2e\nclass TestA:\n    def test_x(self): pass\n",
+        "tests/test_alias.py": "import pytest\nbrowser = pytest.mark.e2e\n\n\n@browser\ndef test_x(): pass\n",
+        "tests/test_mixed.py": "import pytest\n\n\n@pytest.mark.e2e\ndef test_x(): pass\n\n\ndef test_y(): pass\n",
+        "tests/test_plain.py": "def test_x(): pass\n",
+        "tests/test_none.py": "x = 1\n",
+        "tests/test_broken.py": "def test_x(:\n",
+    })
+    got = {n: is_opt_in(tmp_path, f"tests/{n}.py") for n in (
+        "test_module_mark", "test_list_mark", "test_decorated", "test_class", "test_alias", "test_mixed", "test_plain",
+        "test_none", "test_broken")}
+    assert got == {"test_module_mark": True, "test_list_mark": True, "test_decorated": True, "test_class": True,
+                   "test_alias": True, "test_mixed": False, "test_plain": False, "test_none": False,
+                   "test_broken": False}
+
+
+def test_each_config_file_can_hold_the_marker_filter(tmp_path):
+    test = "import pytest\npytestmark = pytest.mark.e2e\n\n\ndef test_x(): pass\n"
+    configs = {
+        "a": ("pyproject.toml", '[tool.pytest.ini_options]\naddopts = "-m \\"not e2e\\""\n'),
+        "b": ("pyproject.toml", '[tool.pytest.ini_options]\naddopts = ["-m", "not e2e", "-q"]\n'),
+        "c": ("tox.ini", '[pytest]\naddopts = -m "not e2e"\n'),
+        "d": ("setup.cfg", '[tool:pytest]\naddopts = -m "not e2e"\n'),
+    }
+    for name, (cfg, text) in configs.items():
+        write(tmp_path / name, {cfg: text, "tests/test_ui.py": test})
+        assert addopts_marker(tmp_path / name, "tests") == "not e2e", name
+        assert is_opt_in(tmp_path / name, "tests/test_ui.py"), name
+
+
+def test_the_nearest_config_decides_and_a_part_folder_is_read(tmp_path):
+    write(tmp_path, {
+        "pytest.ini": E2E_CONFIG,
+        "server/pyproject.toml": '[tool.pytest.ini_options]\naddopts = "-q"\n',
+        "server/tests/test_ui.py": "import pytest\npytestmark = pytest.mark.e2e\n\n\ndef test_x(): pass\n",
+    })
+    assert addopts_marker(tmp_path, "server/tests") is None  # the server's own config has no `-m`
+    assert not is_opt_in(tmp_path, "server/tests/test_ui.py")
+
+
+def test_an_unreadable_filter_means_not_opt_in(tmp_path):
+    write(tmp_path, {
+        "pytest.ini": '[pytest]\naddopts = -m "e2e and (not"\n',
+        "tests/test_ui.py": "import pytest\npytestmark = pytest.mark.e2e\n\n\ndef test_x(): pass\n",
+    })
+    assert not is_opt_in(tmp_path, "tests/test_ui.py")
+    write(tmp_path, {"pytest.ini": '[pytest]\naddopts = -m "__import__(1)"\n'})
+    assert not is_opt_in(tmp_path, "tests/test_ui.py")
+
+
+def test_split_opt_in_keeps_the_order(tmp_path):
+    write(tmp_path, {"tests/e2e/test_a.py": "def test_x(): pass\n", "tests/test_b.py": "def test_x(): pass\n"})
+    assert split_opt_in(tmp_path, ["tests/test_b.py", "tests/e2e/test_a.py"]) == (["tests/test_b.py"], ["tests/e2e/test_a.py"])
+
+
+def test_the_selection_leaves_opt_in_files_out_before_the_cap(tmp_path):
+    files = {f"tests/test_{i:02d}.py": "def test_x(): pass\n" for i in range(25)}
+    files["tests/e2e/test_ui.py"] = "def test_x(): pass\n"
+    write(tmp_path, files)
+    sel = select_after_rebase(tmp_path, ["tests/e2e/test_ui.py", "tests/test_00.py"], [], [])
+    assert sel.tests == ["tests/test_00.py"] and sel.own == ["tests/test_00.py"] and sel.opt_in == ["tests/e2e/test_ui.py"]
+    near = select_near_change(tmp_path, ["tests/e2e/test_ui.py"], [])
+    assert near.tests == [] and near.opt_in == ["tests/e2e/test_ui.py"]
+
+
+def test_select_tests_still_returns_an_e2e_file_it_decides_which_failing_ci_test_belongs_to_a_pr(tmp_path):
+    write(tmp_path, {"tests/e2e/test_ui.py": "def test_x(): pass\n"})
+    assert select_tests(tmp_path, ["tests/e2e/test_ui.py"]) == ["tests/e2e/test_ui.py"]
+
+
+def test_the_repos_marker_filter_is_joined_with_not_perf(tmp_path):
+    write(tmp_path, {"pytest.ini": E2E_CONFIG})
+    [cmd] = build_commands("pytest -q", ["tests/test_a.py"], root=tmp_path)
+    assert cmd.command == "pytest -q tests/test_a.py -m '(not e2e) and not perf'"
+    [plain] = build_commands("pytest -q", ["tests/test_a.py"], root=tmp_path / "other")
+    assert plain.command == 'pytest -q tests/test_a.py -m "not perf"'
+    [no_root] = build_commands("pytest -q", ["tests/test_a.py"])
+    assert no_root.command == 'pytest -q tests/test_a.py -m "not perf"'
+    assert cmd == ShellCommand(cwd="", command=cmd.command)  # `base` and `tests` never take part in a comparison
+    assert cmd.base == "pytest -q" and cmd.tests == ("tests/test_a.py",)
+
+
+def test_the_fallback_is_the_test_command_for_the_parts_that_hold_a_changed_file(tmp_path):
+    base = "(cd server && uv run pytest -q) && (cd web && npm test) && make check"
+    got = fallback_commands(base, ["server/tests/e2e/test_ui.py"], [], ["tests/test_a.py::test_x"], root=tmp_path)
+    assert [(c.cwd, c.command) for c in got] == [
+        ("server", 'uv run pytest -q -m "not perf" --deselect tests/test_a.py::test_x'),
+        ("", "make check"),  # a segment at the root always counts; an unknown runner is included
+    ]
+
+
+def test_the_fallback_leaves_out_the_parts_whose_narrowed_command_ran_tests(tmp_path):
+    base = "(cd server && uv run pytest -q) && (cd web && npm test)"
+    ran = build_commands(base, ["web/src/a.test.ts"])
+    got = fallback_commands(base, ["web/src/a.test.ts", "server/tests/e2e/test_ui.py"], ran, [], root=tmp_path)
+    assert [c.cwd for c in got] == ["server"]
+    assert fallback_commands("pytest -q", ["x.py"], build_commands("pytest -q", ["tests/test_a.py"]), [], root=tmp_path) == []
+
+
+# ---- the whole command for the Run tests step, and pytest's exit code 5 in a joined command (#1498) -------------------
+
+
+def sh_run(command: str, cwd: Path, marks: Path) -> int:
+    import os
+    import subprocess
+
+    return subprocess.run(["bash", "-c", command], cwd=cwd, env={**os.environ, "MIFAL_NO_TEST_FILE": str(marks)},
+                          capture_output=True).returncode
+
+
+def test_the_whole_command_has_every_part_and_leaves_perf_and_quarantined_tests_out():
+    from mifal.runtime.targeted_tests import whole_command
+
+    got = whole_command("(cd server && uv run pytest -q) && (cd web && npm test)", ["server/tests/test_a.py::test_x"])
+    assert got == ('(cd server && uv run pytest -q -m "not perf" --deselect server/tests/test_a.py::test_x) '
+                   "&& (cd web && npm test)")
+    assert whole_command("make check") == "make check"
+
+
+def test_a_joined_command_goes_on_after_a_pytest_part_that_ran_no_test(tmp_path):
+    from mifal.runtime.targeted_tests import tolerate_no_tests
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    marks = tmp_path / "marks.txt"
+    empty = "(cd a && python3 -c 'import sys; sys.exit(5)' pytest) && (cd b && echo ran > ../b.txt)"
+    assert sh_run(empty, tmp_path, marks) == 5 and not (tmp_path / "b.txt").exists()  # as it is: the second part never runs
+    assert sh_run(tolerate_no_tests(empty), tmp_path, marks) == 0
+    assert (tmp_path / "b.txt").exists() and marks.read_text().split() == ["a"]
+    # exit codes 1 and 2 are still failures, and the parts after them do not run
+    (tmp_path / "b.txt").unlink()
+    for code in (1, 2):
+        bad = f"(cd a && python3 -c 'import sys; sys.exit({code})' pytest) && (cd b && echo ran > ../b.txt)"
+        assert sh_run(tolerate_no_tests(bad), tmp_path, marks) == code and not (tmp_path / "b.txt").exists()
+    # a command with one part comes back as it is
+    assert tolerate_no_tests("uv run pytest -q") == "uv run pytest -q"

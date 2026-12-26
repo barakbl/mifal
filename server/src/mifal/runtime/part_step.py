@@ -296,12 +296,16 @@ def _not_checked(ctx: PartsCtx, extra: Extra | None) -> tuple[str, list[dict[str
     return text, [{"part": g.label, "files": g.files} for g in groups]
 
 
-def finish(ctx: PartsCtx | None, result: CheckRunResult | None, extra: Extra | None, base_summary: str = "") -> CheckRunResult | None:
+def finish(ctx: PartsCtx | None, result: CheckRunResult | None, extra: Extra | None, base_summary: str = "",
+           ran_nothing: bool | None = None) -> CheckRunResult | None:
     """`result` (the resolved check; None when none ran) joined with `extra`: the worse status, one summary that names the parts
-    a passing test step tested and what was not checked, `details.parts` of both. None when there is nothing to add."""
+    a passing test step tested and what was not checked, `details.parts` of both. None when there is nothing to add.
+    `ran_nothing` (#1498): the caller knows whether the main run ran no test (its summary then says "No test ran: why", which
+    stays, with the parts that ran besides); None: read it from the summary."""
     if ctx is None:
         return result
-    main_skipped = result is None or bool(result.details.get("skipped")) or result.summary.startswith(("skipped", "No "))
+    main_skipped = (result is None or bool(result.details.get("skipped")) or result.summary.startswith(("skipped", "No "))
+                    if ran_nothing is None else ran_nothing)
     text, groups = _not_checked(ctx, extra)
     if result is None and extra is None and not text:
         return None
@@ -312,11 +316,17 @@ def finish(ctx: PartsCtx | None, result: CheckRunResult | None, extra: Extra | N
     if extra is not None and (extra.ran or extra.summary):
         if extra.status == "fail":
             summary = extra.summary if main_skipped or result.status == "pass" else f"{summary} · {extra.summary}"
+        elif ctx.kind == "test" and result.status == "pass" and ran_nothing:
+            if extra.ran:  # the reason the main run ran no test stays, and the parts that did run are named
+                summary = f"{summary} · also ran the tests of {', '.join(extra.ran)}"
         elif ctx.kind == "test" and result.status == "pass":
             main = [] if main_skipped else _main_labels(ctx)
             labels = main + [x for x in extra.ran]
             if main or main_skipped:
-                summary = f"{TESTS_PASSED} ({', '.join(labels)})" if len(labels) > 1 or main_skipped else summary
+                if labels:
+                    summary = f"{TESTS_PASSED} ({', '.join(labels)})" if len(labels) > 1 or main_skipped else summary
+                elif main_skipped:  # no part ran a test: never "Tests passed ()"
+                    summary = extra.summary or summary
             elif extra.ran:  # a narrowed run: its own parts are not named, the extra ones are
                 summary = f"{summary} · also ran the tests of {', '.join(extra.ran)}"
         elif main_skipped:

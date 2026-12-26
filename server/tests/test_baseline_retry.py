@@ -130,3 +130,14 @@ def test_a_setup_at_another_sha_waits_for_a_running_lint_baseline(brepo):
         return svc._ready_sha
 
     assert asyncio.run(go()) == bad
+
+
+def test_a_base_run_that_ran_no_test_is_unavailable_and_not_cached(brepo):
+    """#1498: pytest's exit code 5 on the base commit says nothing about the base: not "fail", not "pass", not kept."""
+    project, git, bad, good = brepo
+    nothing = CheckRunResult(status="fail", summary="Tests failed (exit code 5)", exit_code=5,
+                             details={"command": "pytest -q", "output_tail": "1 skipped in 0.01s"})
+    svc, flakes, reds = service(project, git, Scripted(nothing))
+    result, h = get(svc, project, good)
+    assert result is None and svc.cached(good, "bad.sh", h) is None
+    assert flakes == [] and reds == []

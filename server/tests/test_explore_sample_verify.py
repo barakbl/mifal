@@ -119,6 +119,43 @@ def test_verify_narrows_the_test_command_and_takes_slots(tmp_path):
     assert by["lint"].note == ""
 
 
+def test_the_sample_leaves_out_opt_in_tests(tmp_path):
+    write(tmp_path, {
+        "server/tests/e2e/test_a.py": "a\n", "server/tests/test_b.py": "bbb\n", "server/tests/test_c.py": "cccccc\n",
+    })
+    assert explorer.sample_tests(tmp_path, "cd server && pytest -q") == ["server/tests/test_b.py", "server/tests/test_c.py"]
+
+
+def test_the_sample_keeps_the_marker_filter_of_the_repo(tmp_path):
+    """#1498: the repo's `addopts = -m "not e2e"` joins mifal's `not perf`; a plain `-m "not perf"` would switch it off."""
+    write(tmp_path, {"pytest.ini": '[pytest]\naddopts = -m "not e2e"\n', "tests/test_a.py": "a\n"})
+    h = harness(tmp_path)
+    spy = Spy()
+    explorer_run = run(explorer.verify(h.project, detected(test="pytest -q"), tmp_path, _Ports(spy), {}, tmp_path / "step",
+                                       60, mode="verify", test_sample=["tests/test_a.py"]))
+    assert "-m '(not e2e) and not perf'" in spy.calls[0].env["MIFAL_TEST_CMD"], spy.calls[0].env["MIFAL_TEST_CMD"]
+    assert explorer_run[-1].status == "pass"
+
+
+def test_a_sample_that_runs_no_test_leads_to_the_full_command_once(tmp_path):
+    """#1498: pytest's exit code 5 on the sample is no failure; the full command runs, and the note drops "verified on"."""
+    h = harness(tmp_path)
+    seen: list[dict[str, str]] = []
+
+    class Skipping:
+        async def run(self, req):
+            seen.append(dict(req.env))
+            if "MIFAL_TEST_CMD" in req.env:
+                return CheckRunResult(status="fail", summary="Tests failed (exit code 5)", exit_code=5, duration_ms=1,
+                                      details={"command": req.env["MIFAL_TEST_CMD"], "output_tail": "1 skipped in 0.01s"})
+            return CheckRunResult(status="pass", summary="ok", exit_code=0, duration_ms=1)
+
+    res = run(explorer.verify(h.project, detected(test="pytest -q"), tmp_path, _Ports(Skipping()), {}, tmp_path / "step",
+                              60, mode="verify", test_sample=["tests/test_a.py"]))
+    assert ["MIFAL_TEST_CMD" in e for e in seen] == [True, False]
+    assert res[-1].status == "pass" and "verified on" not in res[-1].note
+
+
 def test_verify_without_a_sample_runs_the_full_command(tmp_path):
     h = harness(tmp_path)
     spy = Spy()
