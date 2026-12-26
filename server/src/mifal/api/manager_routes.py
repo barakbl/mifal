@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import Engine
 
 from .. import blind_pick, challenge_effects, challenges, manager_chat, premortem_score
 from ..db import ManagerEventRow
