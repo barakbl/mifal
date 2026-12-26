@@ -67,8 +67,9 @@ export const RunBar = memo(function RunBar({ lane, run, x, w, now, selected, act
           style={{ left: `${s.left * 100}%`, width: `${s.width * 100}%` }}
         />
       ))}
-      {w >= 30 && !active && (
-        <span className="relative flex min-w-0 items-center gap-1 px-1.5">
+      {w >= 30 && (
+        // stays in the DOM while hovered (only hidden): a span that unmounts between pointer down and up swallows the click
+        <span className={cn('pointer-events-none relative flex min-w-0 items-center gap-1 px-1.5', active && 'invisible')}>
           <StatusIcon status={run.status} className="size-3 text-current" />
           {w >= 64 && <KindIcon run={run} className="size-3" />}
           {w >= 96 && <span className="truncate tabular-nums">{kindInfo(run).label} #{run.seq}</span>}
