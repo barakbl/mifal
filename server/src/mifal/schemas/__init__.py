@@ -141,6 +141,7 @@ from .manager import ManagerCatalogEntry as ManagerCatalogEntry
 from .manager import ManagerApplyRequest as ManagerApplyRequest
 from .manager import ManagerCause as ManagerCause
 from .manager import ManagerDecision as ManagerDecision
+from .manager import ManagerOrigin as ManagerOrigin
 from .manager import ManagerEvent as ManagerEvent
 from .manager import ManagerEventKind as ManagerEventKind
 from .manager import ManagerExpect as ManagerExpect

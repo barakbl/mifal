@@ -149,6 +149,7 @@ from ..schemas.run_origin import RerunReason, RunActor, StepRerun
 from .coder_tip import real_model
 from . import web_access as web_access_mod
 from . import web_requests as web_req
+from . import part_step
 from . import stubs as stubs_mod
 from .where_to_look import build_where_to_look, parse_handoff, patch_files, render_markdown, round_notes
 from .deliver import DeliverEnv, RunFailure, deliver, open_items_count, post_rerun_comment
@@ -458,6 +459,8 @@ class ExecEnv:
     #: phase 6: the runtime's `BaselineService` (None: no baselines) and `Runtime.maybe_reverify(git_fetched)`
     baseline: Any = None
     reverify: Callable[[bool], Awaitable[Any]] | None = None
+    #: #1488: `Runtime.request_parts_sync(branch, sha)`: a delivered branch may bring a new part of the repo
+    parts_sync: Callable[[str, str], None] | None = None
     #: work that outlives the run (the retro): owned by the runtime, which cancels it on stop
     background: set[asyncio.Task[Any]] | None = None
     #: the runtime's `DeployGroup` (Deploy all merged): an automatic verify run asks it for a newer commit to defer to
@@ -1578,7 +1581,7 @@ class RunExecutor(StepTimeMixin):
             return None
         return parent
 
-    def _no_change_findings(self, coder: StepRecord) -> list[finding_merge.MergedFinding]:
+    def _confirmed_groups(self, coder: StepRecord) -> list[finding_merge.MergedFinding]:
         """The blocking findings of the round's join that the Check step confirmed, that are about the code, and that
         no open stub of this run declared for their requirement."""
         join = self._round_join(coder)
@@ -1595,9 +1598,78 @@ class RunExecutor(StepTimeMixin):
             out.append(g)
         return out
 
+    def _earlier_no_change_round(self, coder: StepRecord) -> StepRecord | None:
+        """#1485: the latest earlier round of this Coder node that committed nothing, when no step has committed since:
+        the code is still the one that round's findings were raised on."""
+        earlier = [
+            s for s in self.record.steps
+            if s.index < coder.index and s.node_id == coder.node_id and s.role == "coder" and s.node_type == "agent"
+            and s.status == "succeeded" and not s.commit
+        ]
+        if not earlier:
+            return None
+        prior = max(earlier, key=lambda s: s.index)
+        if any(s.commit and prior.index < s.index < coder.index for s in self.record.steps):
+            return None
+        return prior
+
+    def _repeated_groups(self, coder: StepRecord) -> list[finding_merge.MergedFinding]:
+        """#1485: the findings of this round's join (blocking or should-fix, not about the plan) that an earlier join also
+        had, when the Coder committed nothing in that round and nothing was committed by any step since: the same
+        finding on an unchanged commit. Confirmed or not, a second answer of "nothing to change" goes to the owner."""
+        join = self._round_join(coder)
+        if join is None:
+            return []
+        prior = self._earlier_no_change_round(coder)
+        if prior is None:
+            return []
+        before = self._round_join(prior)
+        if before is None:
+            return []
+        old = [g.finding for g in self._join_groups(before) if finding_merge.is_active(g)]
+        out = []
+        for g in self._join_groups(join):
+            f = g.finding
+            if f.severity not in ("blocking", "should_fix") or spec_review.is_plan_finding(f) or not finding_merge.is_active(g):
+                continue
+            if any(finding_merge.same_problem(f, o) for o in old):
+                out.append(g)
+        return out
+
+    def _only_picture_findings(self, groups: list[finding_merge.MergedFinding]) -> bool:
+        """Every one of these findings comes from UI or UX reviewers only: they judge pictures, which may be the wrong ones."""
+        by_id = {s.id: s for s in self.record.steps}
+        return bool(groups) and all(
+            g.members and all((src := by_id.get(sid)) is not None and phone_audit_mod.is_ui_reviewer(src.agent) for sid, _ in g.members)
+            for g in groups
+        )
+
+    def _no_change_findings(self, coder: StepRecord) -> list[finding_merge.MergedFinding]:
+        """What a Coder round without a commit is asked about (#1243, #1485). The same finding on an unchanged commit, raised
+        again after the Coder's earlier "nothing to change", always asks, and so does any open finding on a second round
+        without a commit, however it is worded. A first answer to findings that only picture reviewers raised asks
+        nothing: the reviews run again with the answer in the brief and check it. Otherwise the blocking findings the
+        Check step confirmed."""
+        repeated = self._repeated_groups(coder)
+        confirmed = self._confirmed_groups(coder)
+        if repeated:
+            return repeated + [g for g in confirmed if not any(g is r for r in repeated)]
+        prior = self._earlier_no_change_round(coder)
+        if prior is None or self._round_join(prior) is None:  # no earlier round, or it answered a failed check, not a review
+            return [] if self._only_picture_findings(confirmed) else confirmed  # a first answer to pictures: re-review
+        if confirmed:
+            return confirmed  # the second round on the same commit: ask, whatever the words of the finding
+        join = self._round_join(coder)
+        declared = set(self._declared_stubs())
+        return [
+            g for g in (self._join_groups(join) if join is not None else [])
+            if g.finding.severity in ("blocking", "should_fix") and not spec_review.is_plan_finding(g.finding)
+            and finding_merge.is_active(g) and not any(spec_review._id_in(g.finding.summary.lower(), rid) for rid in declared)
+        ]
+
     async def _held_for_no_change(self, acts: list[Activation]) -> list[Activation]:
-        """A Coder round that changed nothing after blocking findings the Check step confirmed, and declared no stub for
-        them: the code is the same, so the reviews would say the same. Hold what follows the Coder and ask (User review).
+        """A Coder round that changed nothing after findings it is asked about (`_no_change_findings`: blocking ones the
+        Check step confirmed, or findings raised again on the same code), and declared no stub for them: the code is the same, so the reviews would say the same. Hold what follows the Coder and ask (User review).
         Unconfirmed or unclear findings, a commit, or a round whose only change is a stub: the reviews run as usual."""
         r = self.record
         if r.kind not in ("issue", "feedback") or self.graph is None or not acts:
@@ -1628,7 +1700,7 @@ class RunExecutor(StepTimeMixin):
             kind="no_change", reasons=[redact(x) for x in reasons], coder_says=redact(said)[:1000], source_step=coder.id,
             held=[a.model_copy() for a in held],
         )
-        self._event("info", f"{coder.node_name} changed nothing for {len(reasons)} confirmed blocking finding(s): asking", step=step.id)
+        self._event("info", f"{coder.node_name} changed nothing for {len(reasons)} finding(s) (confirmed, or raised again on the same code): asking", step=step.id)
         await self._wait_for_answer(step, review, render_review_md(review, None))
         return held
 
@@ -1644,7 +1716,7 @@ class RunExecutor(StepTimeMixin):
             # `retries_exhausted`: the run ends failed with its findings left, which is what "Send back" reads
             raise RunFailure(
                 "retries_exhausted",
-                "Stopped by the person: the Coder changed nothing for the confirmed findings" + (f" ({note})" if note else ""), step.id,
+                "Stopped by the person: the Coder changed nothing for the findings" + (f" ({note})" if note else ""), step.id,
             )
         if answer == "accept" and not note and review.answer_source != "github":
             answer = "again"  # a reason is required; the engine refuses the answer, this is the safety net
@@ -1674,7 +1746,7 @@ class RunExecutor(StepTimeMixin):
             else:
                 lines = "\n".join(f"- {x}" for x in review.reasons)
                 self._node_change[coder.node_id] = (
-                    "Your last round changed nothing for these blocking findings, and the check confirmed them. A person "
+                    "Your last round changed nothing for these findings (confirmed, or raised again on the same code). A person "
                     "asks you to try again" + (f" and says:\n\n{note}\n\n" if note else ":\n\n")
                     + "The findings:\n" + lines
                 )
@@ -2478,6 +2550,32 @@ class RunExecutor(StepTimeMixin):
             return []
         v = self._load_verdict(max(earlier, key=lambda s: s.index))
         return list(v.findings) if v else []
+
+    def _unchanged_coder(self, step: StepRecord) -> StepRecord | None:
+        """#1485: the Coder round between this reviewer's previous round and now, when it committed nothing (it answered the
+        findings with "the picture is wrong, the code is right" or the like); None when there is none."""
+        mine = [s for s in self.record.steps if s.node_id == step.node_id and s.index < step.index and s.status == "succeeded"]
+        if not mine:
+            return None
+        since = max(s.index for s in mine)
+        coders = [
+            s for s in self.record.steps
+            if s.role == "coder" and s.node_type == "agent" and since < s.index < step.index and s.status == "succeeded"
+        ]
+        if not coders:
+            return None
+        latest = max(coders, key=lambda s: s.index)
+        return None if any(c.commit for c in coders) else latest
+
+    def _coder_answer(self, step: StepRecord) -> str:
+        """What the Coder said in a round that committed nothing, for the re-review's brief (redacted, capped)."""
+        coder = self._unchanged_coder(step)
+        if coder is None:
+            return ""
+        said = coder.summary or ""
+        if coder.handoff is not None:
+            said = " ".join(x for x in [said, *coder.handoff.deviations, *coder.handoff.unsure] if x)
+        return project_redactor(self.env.project).text(said)[:1500]
 
     # ---- step: agents ----------------------------------------------------------------------
 
@@ -3459,15 +3557,17 @@ class RunExecutor(StepTimeMixin):
                     log.warning("could not read the diff for the review brief: %s", exc)
             return snap.stat, snap.patch
 
-    async def _ensure_phone_shots(self, review_diff: str) -> None:
+    async def _ensure_phone_shots(self, review_diff: str, step: StepRecord | None = None) -> None:
         """#750: before/after phone shots of the routes the diff touches, for the UI and UX reviewers' brief. Never fails the step."""
         shooter = self.env.ports.phone_shooter
         if shooter is None:
             return
         s = self.env.settings
+        unchanged = self._unchanged_coder(step) if step is not None else None
         await phone_shots.ensure_shots(
             shooter=shooter, lock=self._phone_lock, worktree=self.worktree, run_dir=self.run_dir, base_sha=self.record.base_sha,
             diff=review_diff, max_routes=s.phone_audit_max_routes, timeout_s=s.phone_audit_timeout_s, event=self._event,
+            reshoot_for=unchanged.id if unchanged is not None else None,
         )
 
     async def _review_diff(self) -> str:
@@ -3756,7 +3856,7 @@ class RunExecutor(StepTimeMixin):
         plan_path = self.paths.step_dir(r.ticket, r.seq, step.id) / PLAN_MD if planner else None
         review_diff = await self._review_diff() if role == "reviewer" else ""
         if role == "reviewer" and review_diff and phone_audit_mod.is_ui_reviewer(node.agent):
-            await self._ensure_phone_shots(review_diff)
+            await self._ensure_phone_shots(review_diff, step)
         if stat is None and (role == "reviewer" or (role == "coder" and reason)):
             stat = await self._diff_stat()
         branch_stat = stat if stat is not None else (await self._diff_stat() if role in ("planner", "coder") else None)
@@ -3809,6 +3909,7 @@ class RunExecutor(StepTimeMixin):
             autonomy=self._autonomy() if planner else 3, plan_md=self._latest_plan_md() if role == "reviewer" else "",
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
             ci_failures=await self._ci_failures_text(role),
+            coder_answer=self._coder_answer(step) if role == "reviewer" else "",
             failure_notes=failure_notes, branch_stat=branch_stat, worktree_state=worktree_state, stopped=stopped,
             coder_timeout_s=self._coder_timeout_s() if planner else 0,
             test_after_coder=role == "coder" and self._test_check_after(node.id),
@@ -4680,6 +4781,8 @@ class RunExecutor(StepTimeMixin):
             guard = await self._guard_plan()  # #849: but the fast repo-wide guard tests run here, before the PR
             if guard is None:
                 step.summary = TESTS_IN_CI_SUMMARY
+                if (unchecked := await part_step.ci_note(self, self.paths.step_dir(r.ticket, r.seq, step.id))):
+                    step.summary = f"{step.summary} · {unchecked}"  # #1488: code that CI may not test either is still named
                 self._skipped.add(step.id)
                 self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
                 return "pass"
@@ -4702,6 +4805,8 @@ class RunExecutor(StepTimeMixin):
                 script = candidate if candidate.is_file() else None
         if row is None and kind is not None:
             step.summary = f"No {kind} command for this repo"
+            if (parts_outcome := await self._parts_without_script(step, kind, step_dir, step.summary)) is not None:
+                return parts_outcome
             self._skipped.add(step.id)
             self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
             return "pass"
@@ -4714,13 +4819,18 @@ class RunExecutor(StepTimeMixin):
             check_env["MIFAL_TEST_CMD"] = guard[0]
             self._local_plans.pop(step.id, None)
         plan = self._local_plans.get(step.id)
+        # #1488: the parts of this ticket's own tree (not for the guard run: its tests are CI's, only the text is added)
+        pctx = await part_step.context(self, kind, step_dir, check_env) if guard is None else None
         if plan is not None and plan.mode == "none":
             step.summary = plan.note
+            if (parts_outcome := await self._parts_without_script(step, kind, step_dir, plan.note, check_env, pctx)) is not None:
+                return parts_outcome
             self._skipped.add(step.id)
             self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
             return "pass"
         request = CheckRequest(
-            script=script.resolve(), cwd=self.worktree, step_dir=step_dir, timeout_s=r.limits.check_timeout_s,
+            script=(part_step.render_script(pctx, script) if pctx is not None else script).resolve(), cwd=self.worktree,
+            step_dir=step_dir, timeout_s=r.limits.check_timeout_s,
             env=check_env, slots_dir=slots_dir(env.project.home),
             max_parallel=env.settings.max_concurrent_checks, use_slot=kind not in UNSLOTTED_KINDS,
             on_wait=lambda: self._event("info", f"{step.node_name}: waiting for another check to finish", step=step.id),
@@ -4754,6 +4864,9 @@ class RunExecutor(StepTimeMixin):
                     await asyncio.to_thread(spec_review.copy_fallback_shots, self.worktree, self.run_dir)
                 except OSError as e:
                     self._event("warning", f"{step.node_name}: could not collect the spec screenshots: {e}", step=step.id)
+        if pctx is not None:  # #1488: the parts the check does not reach, and the code no check looked at
+            extra = await part_step.run_extras(self, pctx, check_env, kind not in UNSLOTTED_KINDS) if result.status == "pass" else None
+            result = part_step.finish(pctx, result, extra) or result
         step.load_end, step.cpus = load_snapshot()
         result.workers = _worker_count(request.env)
         if kind == "test" and result.status == "fail" and result.failed_tests is None:
@@ -4781,6 +4894,8 @@ class RunExecutor(StepTimeMixin):
         if guard is not None:
             took = (datetime.now(timezone.utc) - started).total_seconds()
             note = guard_tests.summary(guard[1], took)
+            if (unchecked := await part_step.ci_note(self, step_dir)):
+                note = f"{note} · {unchecked}"
             step.summary = note if result.status == "pass" else f"{step.summary} · {note}"
             if result.status == "fail":
                 step.failure_category = "code"  # a rule the change breaks: no baseline, no flake rerun, the Coder fixes it
@@ -4790,6 +4905,31 @@ class RunExecutor(StepTimeMixin):
         if not timed_out and result.status == "fail":
             if await self._analyse_failure(step, result, row.path, script):
                 return "pass"
+        return result.status
+
+    async def _parts_without_script(
+        self, step: StepRecord, kind: str, step_dir: Path, base: str, check_env: dict[str, str] | None = None,
+        ctx: part_step.PartsCtx | None = None,
+    ) -> Outcome | None:
+        """#1488: a step with no check of its own still runs the checks of the parts of the tree and names the code no check
+        looked at. None: nothing to add, the step ends as it did."""
+        try:
+            got = await part_step.without_script(self, step, kind, step_dir, base, kind not in UNSLOTTED_KINDS, check_env, ctx)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.warning("parts of %s without a script: %s", self.record.ticket, exc)
+            return None
+        if got is None:
+            return None
+        result, ran = got
+        step.summary = result.summary
+        if ran:
+            self.redactor.write_text(step_dir / RESULT_JSON, result.model_dump_json(indent=1))
+            step.files.result = RESULT_JSON
+        else:
+            self._skipped.add(step.id)
+        self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
         return result.status
 
     async def _guard_plan(self) -> tuple[str, list[str]] | None:
@@ -5819,10 +5959,11 @@ class RunExecutor(StepTimeMixin):
         return "fail"
 
     def _mark_accepted(self, groups: list[finding_merge.MergedFinding]) -> bool:
-        """#1243: a blocking finding a person accepted in a "Nothing changed?" review no longer blocks: its check says so."""
+        """#1243, #1485: a blocking or should-fix finding a person accepted in a "Nothing changed?" review no longer
+        counts: its check says so."""
         changed = False
         for g in groups:
-            if g.finding.severity != "blocking":
+            if g.finding.severity not in ("blocking", "should_fix"):
                 continue
             for a in self.record.accepted_findings:
                 if finding_merge.same_accepted(g.finding, a):
@@ -5908,10 +6049,23 @@ class RunExecutor(StepTimeMixin):
             await self._apply_labels(lambda held: on_risk(held, effective(r.risk, r.risk_diff).level))
         r.pr = result.pr or r.pr
         r.verified_sha = result.sha or r.verified_sha
+        await self._sync_parts(result.sha)
         step.summary = result.summary
         if (open_items := open_items_count(denv, r)) and r.kind != "review":
             step.summary += f" · {open_items} should-fix item{'s' if open_items != 1 else ''} open"
         self._finished = True
+
+    async def _sync_parts(self, sha: str | None) -> None:
+        """#1488: the delivered tree may bring a part the profile does not know: its rows are added at once (files only), its
+        tests are tried in the background. Never fails the run."""
+        r = self.record
+        try:
+            if r.branch and sha:
+                await asyncio.to_thread(repo_profile.sync_parts, self.env.project, self.worktree, branch=r.branch)
+                if self.env.parts_sync is not None:
+                    self.env.parts_sync(r.branch, sha)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("parts of %s after the delivery: %s", r.ticket, exc)
 
     def _ci_pushed_head(self) -> str | None:
         """The commit the latest `ci` step of the run pushed and saw pass (#393); Done does not push it again."""

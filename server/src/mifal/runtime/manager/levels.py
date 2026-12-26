@@ -19,7 +19,7 @@ DEFAULT_AUTO = frozenset({"resume", "send_back", "answer_environment_retry", "re
 #: auto only when the owner sets it explicitly (the settings page warns about it)
 NEVER_AUTO_UNLESS_EXPLICIT = frozenset({"close_issue", "cancel_run", "change_setting"})
 #: approving a merge is the owner's: these are a button only, whatever the settings say (never `auto`; `off` still hides them)
-OWNER_ONLY = frozenset({"mark_reviewed"})
+OWNER_ONLY = frozenset({"mark_reviewed", "open_cause_ticket"})
 #: automatic actions on one problem cause; the next decision is a suggestion
 MAX_AUTO_PER_CAUSE = 2
 

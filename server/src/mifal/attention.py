@@ -440,16 +440,27 @@ def _prod_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     return out
 
 
+def _part_without_checks(rows: list[Any]) -> bool:
+    """A part (not loose scripts) has no tests, or no lint, typecheck or test command at all."""
+    by_part: dict[tuple[str, str], list[Any]] = {}
+    for r in rows:
+        by_part.setdefault((r.part, r.language), []).append(r)
+    return any(
+        not mine[0].loose and (all(r.source == "none" for r in mine) or any(r.kind == "test" and r.source == "none" for r in mine))
+        for mine in by_part.values()
+    )
+
+
 def _setup_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     from . import profile as profile_mod
 
     out: list[AttentionItem] = []
     link = repo_link(ctx.id, "/settings")
 
-    def add(reason: str, summary: str, to: str | None = None) -> None:
+    def add(reason: str, summary: str, to: str | None = None, action: str = "fix_setup") -> None:
         out.append(AttentionItem(
             id=_id("setup", ctx.id, reason), kind="setup", repo=ctx.id, repo_name=name, summary=summary,
-            action="fix_setup", link=to or link,
+            action=action, link=to or link,  # type: ignore[arg-type]
         ))
 
     status = ctx.runtime.status() if ctx.runtime is not None else None
@@ -464,7 +475,9 @@ def _setup_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     if profile is not None:
         notice = profile.coverage_notice
         if notice is not None and not notice.dismissed and notice.notes:
-            add(notice.id, "Check coverage: " + "; ".join(notice.notes), repo_link(ctx.id, "/knowledge"))
+            # #1488: a part with code but no tests or no check gets a button that looks at the repo again (explore `verify`)
+            again = "verify_repo" if _part_without_checks(profile.parts) else "fix_setup"
+            add(notice.id, "Check coverage: " + "; ".join(notice.notes), repo_link(ctx.id, "/knowledge"), again)
         for update in profile.pending_check_updates:
             add(f"check_update:{update.id}", f"You edited the {update.kind} check ({update.path}): "
                 "the new version covers every part of the repo. Review the diff and accept it, or keep yours",
@@ -821,11 +834,11 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
         event = store.get_event(ctx.engine, row.last_decision_id)
         data = store.data_of(event) if event is not None else {}
         options = data.get("options")
-        if row.kind == store.DIGEST_KIND:  # the daily digest: only text, the owner dismisses it
+        if row.kind in store.TEXT_KINDS:  # the daily digest, a finished watch: only text, the owner dismisses it
             keys.add(row.key)
             out.append(AttentionItem(
                 id=_id("manager", row.key, row.last_decision_id), kind="manager", repo=ctx.id, repo_name=name,
-                title="Manager digest", since=row.first_seen, summary=row.summary, action="manager_apply",
+                title="Manager digest" if row.kind == store.DIGEST_KIND else "Cause watch", since=row.first_seen, summary=row.summary, action="manager_apply",
                 link=repo_link(ctx.id, "/manager"), problem_key=row.key,
             ))
             continue

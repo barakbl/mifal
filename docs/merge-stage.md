@@ -104,6 +104,13 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
    merging are not duplicates). A red check goes **back to the Coder** with its output (up to 2 fix rounds, each
    committed); still red, the stage fails with category `conflict` ("The conflict fix leaves a local check red")
    and nothing is pushed: the worktree goes back to the PR head.
+   **Checks of the parts the profile does not run (#1488).** The profile's commands run only the parts they name, and a part
+   delivery added to `profile.parts` has no command in them (a Go folder `go/` with its own `go.mod`). So after **every**
+   rebase onto a base that moved, also a clean one, the stage compares the rebased tree with the profile (files only) and runs
+   the generated lint and typecheck of the parts those commands do not reach and whose files the branch changes (Go:
+   `go vet`, and a compile of the tests; Rust: `cargo check`). Two branches that are fine alone but declare the same name
+   fail here, not on `main`. A failure goes back to the Coder like any local check (2 rounds, then the stage fails with
+   category `conflict` and pushes nothing). A part that is red on `origin/<base>` too is logged and does not block.
 2. **Targeted tests**, only after a rebase, and only with the repo setting `merge_tests: local`. The default follows
    the repo: `ci` when the repo has GitHub CI the merge waits for (the merge rules have saved required checks, or a
    workflow in `.github/workflows` is triggered by `pull_request`), otherwise `local`, so a repo without CI still tests

@@ -10,6 +10,7 @@ from typing import Any
 
 from .. import autonomy_plan, claude_memory, question_shape, ticket_questions
 from ..config import Project
+from ..part_checks import says_not_checked
 from ..schemas.context import PromptSection
 from ..schemas import (
     MAX_PLANNER_QUESTIONS,
@@ -116,6 +117,8 @@ class BriefContext:
     ci_failures: str = ""
     #: reviewers, second and later rounds: this reviewer's findings from its previous round
     previous_findings: list[Finding] = field(default_factory=list)
+    #: reviewers, re-review after a Coder round that committed nothing: what the Coder said (#1485)
+    coder_answer: str = ""
     #: issue #120 (planner steps): the ticket form's "Behind a toggle" value (auto, yes, no)
     toggle_mode: str = "auto"
     #: issue #180 (planner steps): why this repo's tickets get no toggle yet (its toggle service is not connected)
@@ -1051,6 +1054,20 @@ def _phone_result_section(ctx: BriefContext) -> str:
     )
 
 
+def _coder_answer_section(ctx: BriefContext) -> str:
+    """#1485: the Coder answered the findings and changed nothing ("the picture is wrong, the code is right"): the next review
+    reads that answer and checks it, with the new pictures or the code, before it raises the finding again."""
+    if ctx.role != "reviewer" or not ctx.previous_findings or not ctx.coder_answer.strip():
+        return ""
+    return (
+        "## The Coder's answer\n\nThe Coder worked on your findings and committed nothing. It said:\n\n"
+        + ctx.coder_answer.strip()
+        + "\n\nCheck this answer before you raise a finding again: look at the new pictures (if any) or read the code, and say "
+        "in your summary what you checked. If the answer is right, do not report the finding. If it is wrong, say why "
+        "(file and line) in the finding."
+    )
+
+
 def _phone_section(ctx: BriefContext) -> str:
     """The UI and UX reviewers' phone contact sheet of the pages the diff touches (#735); see `phone_audit`."""
     from .. import phone_audit
@@ -1464,7 +1481,7 @@ def _reviewer_entry(ctx: BriefContext, step: StepRecord, head: str, short: str) 
         if planned is not None:
             lines += [overlap_line(o) for o in planned.overlaps]
     elif step.node_type == "check":
-        lines = [f"Status: **{step.outcome or step.status}** — {step.summary or ''}".rstrip(" —")]
+        lines = [f"Status: **{'skipped' if step.status == 'skipped' else step.outcome or step.status}** — {step.summary or ''}".rstrip(" —")]
     link = next((p for p in (VERDICT_JSON, RESULT_JSON, OUTPUT_MD) if (step_dir / p).is_file()), None)
     if link is not None:
         lines.append(f"Full output: `{step_dir / link}`")
@@ -1684,6 +1701,8 @@ def _progress(ctx: BriefContext) -> list[tuple[str, str]]:
     latest: dict[str, StepRecord] = {}
     for s in sorted(ctx.run.steps, key=lambda s: s.index):
         finished = s.status == "succeeded" or (s.status == "failed" and s.outcome is not None and s.error is None)
+        if s.node_type == "check" and s.status == "skipped" and says_not_checked(s.summary):
+            finished = True  # #1488: a skipped check that left code unchecked is still told to the next step
         if s.node_type == "review" and s.review is not None and s.review.answered_at:
             finished = True  # answered; the executor may not have closed the step yet
         kinds = ("agent", "check", "review") if ctx.role == "planner" else ("agent", "check", "research", "review")
@@ -2060,6 +2079,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("phone_result", "Phone audit result", "runtime", _phone_result_section(ctx)),
             ("design", "Design", "runtime", _design_section(ctx)),
             ("phone", "Phone audit", "runtime", _phone_section(ctx)),
+            ("coder_answer", "The Coder's answer", "runtime", _coder_answer_section(ctx)),
             ("missing_rows", "Missing rows", "runtime", _missing_rows_section(ctx)),
             ("missing_pictures", "Missing pictures", "runtime", _missing_pictures_section(ctx)),
             ("step", "Your step", "runtime", _step_section(ctx)),

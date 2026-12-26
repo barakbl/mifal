@@ -461,7 +461,7 @@ class GhCliGitHub:
         for d in (runs or {}).get("check_runs") or []:
             state = _check_run_state(d)
             out.append(GhCheck(name=d.get("name") or "check", state=state, url=d.get("html_url") or "",
-                               completed_at=d.get("completed_at") or ""))  # type: ignore[arg-type]
+                               completed_at=d.get("completed_at") or "", started_at=d.get("started_at") or ""))  # type: ignore[arg-type]
         status = self._get(self._repo_path(f"commits/{sha}/status"))
         for d in (status or {}).get("statuses") or []:
             raw = d.get("state")

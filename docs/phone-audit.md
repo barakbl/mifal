@@ -144,8 +144,21 @@ the Read calls on the two folders in the step's trace and writes `phone-opened.j
 - It runs `mifal phone-audit`'s audit (the e2e server with fake GitHub and agents, the seed) once per side, with all the routes in one
   Playwright run, so the web app is built once per side: `--route <pattern>` per touched route, `--sizes 360,390,iphone-open`, `--themes light,dark`,
   `--out <folder>`. With `--out` the audit uses its own free port and a scratch e2e home (so runs and the e2e suite do not collide), skips
-  the toggles server, and runs `uv` in the python environment that runs mifal (`UV_NO_SYNC`). Env of the audit: `PHONE_AUDIT_OUT`,
-  `PHONE_AUDIT_SIZES`, `PHONE_AUDIT_THEMES`, `PHONE_AUDIT_PORT`, `PHONE_AUDIT_ROOT`.
+  the toggles server. Env of the audit: `PHONE_AUDIT_OUT`,
+  `PHONE_AUDIT_SIZES`, `PHONE_AUDIT_THEMES`, `PHONE_AUDIT_PORT`, `PHONE_AUDIT_ROOT`, `PHONE_AUDIT_EXPECT_CODE` / `_COMMIT`.
+- **Which code is shown (#1485).** The pictures show the pages **and the server code** of one tree: **after** is the ticket's worktree, **before**
+  is the base commit. `uv run mifal serve` therefore never uses the environment of the running service (where `mifal` is an editable install of
+  the main checkout). `tree_env.py` makes a throwaway environment in the scratch folder: the tree's `server/src` first, then the packages. The
+  packages are the service's own when the tree's `server/uv.lock` has the same bytes as the running one; otherwise `uv sync --frozen
+  --no-install-project` makes them in the scratch folder (time limit 180 s). The environment of the service is never changed: no sync into it, ever.
+  **It is checked, not assumed:** a probe asks the environment where `import mifal` comes from, and the started app answers on `/api/health`
+  with `code_dir` and `code_commit`; the spec compares them with the tree before the first picture. A wrong path, a failed or too slow sync (no
+  network) gives **no pictures**, and the reason is in the warn event, in the skipped routes and in the reviewer's brief. The brief says which
+  commit the pages and the server of each side come from. A change under `server/src/` or to `server/uv.lock` makes the after pictures stale, like `web/`.
+  The base side keeps its own seed and config: only the ticket's `e2e/phone-*` files (without `phone-seed.ts`) are laid over it.
+- **The Coder's answer.** When the Coder answers a finding with "the picture is wrong, the code is right" and commits nothing, the next review
+  gets the answer in `## The Coder's answer`, with fresh after pictures (once per such round), and has to check it. The same finding on an
+  unchanged commit is not raised a third time: it goes to the owner as "Nothing changed?" (docs/workflows.md).
 - **Limits** (repo settings `runtime.phone_audit_max_routes`, default 6, 0 = off; `runtime.phone_audit_timeout_s`, default 240; both in
   the repo's Settings page, "Engine"): at most that many routes per run, the rest named as `over the route limit`; the time limit is
   **per side** (the before and the after audit each get their own), and the process group is killed at it. A route that misses any of its

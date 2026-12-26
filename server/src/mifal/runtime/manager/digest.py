@@ -57,7 +57,7 @@ def summarize(engine: Engine, now: datetime, days: int = DEFAULT_DAYS) -> list[M
         elif data.get("auto") is True and not data.get("undone"):
             of(day).handled_alone += 1
     for row in store.list_problems(engine, "waiting_owner"):
-        if row.kind == store.DIGEST_KIND:
+        if row.kind in store.TEXT_KINDS:
             continue
         event = store.get_event(engine, row.last_decision_id)
         day = _day(event.at if event is not None else row.first_seen)
@@ -73,7 +73,7 @@ def build(engine: Engine, day: str, now: datetime, challenger_line: str = "") ->
     """The digest of `day`: what was handled, what waits now and the cost, then the Challenger's line (the same line as
     the daily's recap; "" when it has nothing to say or its toggle is off). Empty when there is nothing to say."""
     mine = next((d for d in summarize(engine, now, MAX_DAYS) if d.day == day), ManagerDaySummary(day=day))
-    waiting = len([r for r in store.list_problems(engine, "waiting_owner") if r.kind != store.DIGEST_KIND])
+    waiting = len([r for r in store.list_problems(engine, "waiting_owner") if r.kind not in store.TEXT_KINDS])
     parts = []
     if mine.handled_alone or waiting or mine.cost_usd:
         parts.append(f"Manager, {day}: handled alone {mine.handled_alone} · waiting for you {waiting} · cost ${mine.cost_usd:.2f}")

@@ -24,6 +24,10 @@ class PartCommand(BaseModel):
     #: loose files part (`scripts/*.py`): the extensions its files have, so the diff decides when to run it
     exts: list[str] = Field(default_factory=list)
     loose: bool = False
+    #: #1488: a test command mifal tried once on its own and runs itself, next to the repo's test script
+    extra: bool = False
+    #: #1488: the part came with this branch's delivery; the base branch has not confirmed it yet
+    pending_branch: str = ""
 
 
 class PartResult(BaseModel):

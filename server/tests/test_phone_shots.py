@@ -58,7 +58,7 @@ class FakeShooter:
                     f = out_dir / f"{phone_audit.shot_stem(self.areas[p], size, theme)}.png"
                     f.parent.mkdir(parents=True, exist_ok=True)
                     f.write_bytes(b"png")
-        return AuditOutcome(timed_out=missed, violations=[f"{p} | 360 | light | touch-target: 30x30 button" for p in patterns] if side == "after" else [])
+        return AuditOutcome(timed_out=missed, server_sha=f"srv-{side}", violations=[f"{p} | 360 | light | touch-target: 30x30 button" for p in patterns] if side == "after" else [])
 
     def base_tree(self, repo: Path, sha: str, dest: Path) -> Path:
         self.trees.append(sha)
@@ -123,6 +123,68 @@ def test_a_web_change_redoes_the_after_shots_only(tmp_path):
     commit(run.repo, "web/src/features/board/Card.tsx", "c")
     run.make()
     assert run.shooter.sides() == ["after"]
+
+
+def test_a_change_of_the_server_code_or_its_lock_redoes_the_after_shots_only(tmp_path):
+    """#1485: the pictures show the server too, so a server change makes them stale."""
+    run = Run(tmp_path)
+    run.make()
+    for rel in ("server/src/mifal/x.py", "server/uv.lock"):
+        run.shooter.calls.clear()
+        commit(run.repo, rel, "x")
+        run.make()
+        assert run.shooter.sides() == ["after"], rel
+
+
+def test_an_unchanged_coder_round_gets_fresh_after_shots_once_per_round(tmp_path):
+    run = Run(tmp_path)
+    run.make()
+    run.shooter.calls.clear()
+    kw = dict(shooter=run.shooter, worktree=run.repo, run_dir=run.run_dir, base_sha=run.base, diff=BOARD_DIFF, max_routes=6, timeout_s=240)
+    phone_shots.make_shots(**kw, reshoot_for="step-7")
+    phone_shots.make_shots(**kw, reshoot_for="step-7")  # the UX reviewer asks for the same round
+    assert run.shooter.sides() == ["after"]
+    phone_shots.make_shots(**kw, reshoot_for="step-9")
+    assert run.shooter.sides() == ["after", "after"]
+
+
+def test_the_shots_record_the_server_commit_of_each_side_and_the_brief_names_both_commits(tmp_path):
+    run = Run(tmp_path)
+    run.make()
+    state = phone_audit.read_state(run.run_dir)
+    assert (state.before_server_sha, state.after_server_sha) == ("srv-before", "srv-after")
+    head = git(run.repo, "rev-parse", "HEAD")
+    line = phone_audit.code_line(state)
+    assert f"Before: pages of `{run.base[:10]}`, server code of `srv-before`" in line
+    assert f"After: pages of `{head[:10]}`, server code of `srv-after`" in line
+    state.after_server_sha = None
+    assert "After: pages of `%s` (server commit not recorded)" % head[:10] in phone_audit.code_line(state)
+    state.after = []  # a side that made no pictures is not named
+    assert "After" not in phone_audit.code_line(state)
+    state.before = []
+    assert phone_audit.code_line(state) == ""
+    state = phone_audit.read_state(run.run_dir)
+    section = phone_audit.reviewer_section(run.repo, run.run_dir, BOARD_DIFF, "agents/agent-ui.md", "reviewer")
+    assert "server code of `srv-before`" in section
+
+
+def test_a_side_that_could_not_run_says_why_in_a_warning(tmp_path):
+    run = Run(tmp_path)
+    shooter = run.shooter
+    inner = shooter.audit
+
+    def audit(web, out, patterns, timeout_s):
+        inner(web, out, [], timeout_s)
+        return AuditOutcome(code=1, error="the app's server code is not the tree's: no network")
+
+    shooter.audit = audit  # type: ignore[method-assign]
+    events: list[tuple[str, str]] = []
+    asyncio.run(phone_shots.ensure_shots(
+        shooter=shooter, lock=asyncio.Lock(), worktree=run.repo, run_dir=run.run_dir, base_sha=run.base, diff=BOARD_DIFF,
+        max_routes=6, timeout_s=240, event=lambda level, msg: events.append((level, msg)),
+    ))
+    assert any(level == "warn" and "no network" in msg for level, msg in events)
+    assert any("no network" in s.reason for s in phone_audit.read_state(run.run_dir).skipped)
 
 
 def test_a_change_outside_web_keeps_the_shots(tmp_path):
@@ -236,6 +298,30 @@ def test_the_real_shooter_makes_the_base_checkout_with_the_current_harness_and_r
     assert (base_web / "node_modules").is_symlink()
     shooter.drop_tree(run.repo, dest)
     assert not dest.exists() and str(dest) not in git(run.repo, "worktree", "list")
+
+
+def test_the_base_tree_keeps_its_own_seed_and_config_and_takes_the_tickets_audit_files(tmp_path):
+    """#1485: the ticket's seed code must not run against the old server."""
+    run = Run(tmp_path)
+    web = run.repo / "web"
+    (web / "e2e" / "phone-seed.ts").write_text("// base seed")
+    (web / "e2e" / "prepare.ts").write_text("// base prepare")
+    (web / "playwright.config.ts").write_text("// base config with phone-audit")
+    base = git(run.repo, "add", "-A") or commit(run.repo, "web/e2e/phone-rules.ts", "// base rules")
+    (web / "e2e" / "phone-seed.ts").write_text("// head seed")
+    (web / "e2e" / "phone-rules.ts").write_text("// head rules")
+    (web / "e2e" / "prepare.ts").write_text("// head prepare")
+    (web / "e2e" / "phone-new.ts").write_text("// head new file")
+    (web / "e2e" / "helper-new.ts").write_text("// head helper the base lacks")
+    (web / "playwright.config.ts").write_text("// head config with phone-audit")
+    shooter = phone_shots.GitPhoneShooter()
+    base_web = shooter.base_tree(run.repo, base, tmp_path / "base-wt")
+    text = lambda name: (base_web / "e2e" / name).read_text()  # noqa: E731
+    assert text("phone-seed.ts") == "// base seed" and text("prepare.ts") == "// base prepare"
+    assert text("phone-rules.ts") == "// head rules" and text("phone-new.ts") == "// head new file"
+    assert text("helper-new.ts") == "// head helper the base lacks"
+    assert (base_web / "playwright.config.ts").read_text() == "// base config with phone-audit"
+    shooter.drop_tree(run.repo, tmp_path / "base-wt")
 
 
 def test_the_real_shooter_without_installed_dependencies_names_why(tmp_path):
