@@ -88,7 +88,10 @@ def _later(a: str, b: str) -> bool:
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
     pa, pb = parse(a), parse(b)
-    return pa is not None and (pb is None or pa > pb)
+    if pa is None:
+        return False
+    # a mark is stamped to the second, a log entry to the microsecond: in the same second the mark counts as later
+    return pb is None or pa.replace(microsecond=0) >= pb.replace(microsecond=0)
 
 
 def compare(git: GitCli, live_sha: str | None, target: str) -> Relation:
