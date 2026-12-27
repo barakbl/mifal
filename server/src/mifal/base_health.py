@@ -55,9 +55,9 @@ def _save(engine: Engine, data: dict[str, Any]) -> None:
     mm.set_setting(engine, STATE_KEY, data)
 
 
-def read(hub: GitHub) -> BaseHealth:
-    """The checks of the base branch's head. Raises GitHubError. `paused` is not decided here."""
-    return _read(hub)[0]
+def read(hub: GitHub, branch: str | None = None) -> BaseHealth:
+    """The checks of the base branch's head (`branch`, else GitHub's default). Raises GitHubError. `paused` is not decided here."""
+    return _read(hub, branch)[0]
 
 
 #: run id -> event; a run's event never changes, so one GitHub call per run for the life of the process
@@ -90,12 +90,12 @@ def _base_checks(hub: GitHub, checks: list[GhCheck]) -> list[GhCheck]:
     return kept
 
 
-def _read(hub: GitHub) -> tuple[BaseHealth, int | None, bool, list[GhCheck]]:
+def _read(hub: GitHub, branch: str | None = None) -> tuple[BaseHealth, int | None, bool, list[GhCheck]]:
     """`read`, the workflow run of the head's checks whatever their state (the test times come from it), whether a
     counted check is still pending, and the counted checks (the job times come from them)."""
     from . import merge_ci
 
-    branch = hub.default_branch()
+    branch = branch or hub.default_branch()
     sha = hub.get_ref_sha(branch)
     checks = _base_checks(hub, mm.counted(hub.list_checks(sha)))
     failed = [c for c in checks if c.state == "failure"]

@@ -285,6 +285,88 @@ def test_tickets_that_cannot_join_are_refused_with_a_reason_each(tmp_path):
     asyncio.run(main())
 
 
+def test_a_refused_new_issue_is_a_502_start_unfinished_and_the_repeat_goes_on(tmp_path):
+    async def main():
+        h, _ = await ready(tmp_path)
+        h.gh.fail_next("create_issue", GitHubError("GitHub said no"))
+        with pytest.raises(autonomous.StartError) as exc:
+            await autonomous.start(ctx_of(h), req())
+        assert (exc.value.status, exc.value.reason) == (502, "start_unfinished") and "next:" in exc.value.detail
+        out = await autonomous.start(ctx_of(h), req())
+        assert out.created and len(numbers(h)) == 2
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_ticket_with_an_open_pr_cannot_join(tmp_path):
+    async def main():
+        h, (a,) = await ready(tmp_path, 1)
+        h.gh.create_pr(f"mifal/issue-{a}", "main", "Work", "body")
+        with pytest.raises(autonomous.StartError) as exc:
+            await autonomous.start(ctx_of(h), req([a]))
+        (item,) = exc.value.extra["tickets"]
+        assert exc.value.reason == "tickets_cannot_join" and item["number"] == a and "open PR" in item["reason"]
+        assert numbers(h) == [a]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_start_whose_umbrella_was_closed_starts_fresh(tmp_path, monkeypatch):
+    async def main():
+        h, _ = await ready(tmp_path)
+
+        async def crash(*args: Any) -> Any:
+            raise GitHubError("boom")
+
+        monkeypatch.setattr(autonomous, "_step_contract", crash)
+        with pytest.raises(autonomous.StartError):
+            await autonomous.start(ctx_of(h), req())
+        monkeypatch.undo()
+        half = autonomous._row(h.engine, autonomous.start_key(GOAL, []))["umbrella"]
+        h.gh.close_issue(half, None, "completed")
+        out = await autonomous.start(ctx_of(h), req())
+        assert out.created and out.umbrella != half
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_base_check_reads_the_configured_base_branch(tmp_path, monkeypatch):
+    seen: list[Any] = []
+    real = autonomous.base_health.read
+
+    def spy(gh: Any, branch: Any = None) -> Any:
+        seen.append(branch)
+        return real(gh, branch)
+
+    async def main():
+        h, _ = await ready(tmp_path)
+        monkeypatch.setattr(autonomous, "load_settings", lambda project: SimpleNamespace(base_branch="main"))
+        monkeypatch.setattr(autonomous.base_health, "read", spy)
+        autonomous.run_checks(h.rt, h.project, [], {})
+        assert seen == ["main"]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_board_that_is_not_a_dev_board_is_refused_before_anything_is_created(tmp_path):
+    async def main():
+        h, _ = await ready(tmp_path)
+        ctx = ctx_of(h)
+        meta = h.rt.active_workflows()[0]
+        h.rt.active_workflows = lambda: [meta.model_copy(update={"type": "net"})]  # type: ignore[method-assign]
+        with pytest.raises(autonomous.StartError) as exc:
+            await autonomous.start(ctx, req(workflow=meta.id))
+        assert exc.value.status == 409 and exc.value.reason == "workflow_not_dev" and "next:" in exc.value.detail
+        assert numbers(h) == []
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 # -- stop and continue, the flag ---------------------------------------------------------------------
 
 

@@ -16,6 +16,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+from fastapi import HTTPException
 from sqlmodel import Session
 
 from . import base_health, ticket_ok
@@ -27,6 +28,7 @@ from .runtime.runindex import append_event
 from .runtime.states import is_active
 from .runtime.status_comment import UMBRELLA_MARKER
 from .runtime.sync import pick_default_workflow, seed_issue
+from .settings import load_settings
 from .schemas import (
     MAX_NEW_ISSUE_TITLE, AutonomousStart, AutonomousStartRequest, MoveIssueRequest, StartCheck, TicketText, UmbrellaLog,
     UmbrellaLogEntry,
@@ -122,13 +124,19 @@ def _cannot_join(rt: Any, gh: Any, number: int, workflow: str) -> str | None:
         return f"#{number} is running"
     if latest is not None and latest.status == "succeeded":
         return f"#{number} is done"
+    try:
+        pr = gh.find_pr(f"mifal/issue-{number}")
+    except GitHubError as exc:
+        return f"#{number} could not be checked for a pull request ({str(exc)[:120]})"
+    if pr is not None and pr.state == "open":
+        return f"#{number} has an open PR: merge or close it first"
     return None
 
 
 def run_checks(rt: Any, project: Any, tickets: list[int], ok_texts: dict[str, str]) -> list[StartCheck]:
     """The three checks, all of them every time. A check that can't read its facts is not ok, with the error as its reason."""
     gh = rt.ports.github
-    return [_check_test_command(project), _check_base(gh), _check_authors(rt, gh, tickets, ok_texts)]
+    return [_check_test_command(project), _check_base(gh, load_settings(project).base_branch or None), _check_authors(rt, gh, tickets, ok_texts)]
 
 
 def _check_test_command(project: Any) -> StartCheck:
@@ -147,9 +155,9 @@ def _check_test_command(project: Any) -> StartCheck:
     return StartCheck(id="test_command", ok=True, reason=f"The test command is known: `{cmd.command}`")
 
 
-def _check_base(gh: Any) -> StartCheck:
+def _check_base(gh: Any, branch: str | None = None) -> StartCheck:
     try:
-        health = base_health.read(gh)
+        health = base_health.read(gh, branch)
     except GitHubError as exc:
         return StartCheck(id="base_green", ok=False, reason=f"The base branch could not be read: {str(exc)[:160]}", next="start again in a minute")
     if health.state == "green":
@@ -273,7 +281,12 @@ async def _issue(st: _Start, title: str, body: str, marker: str) -> int:
     found = await asyncio.to_thread(_find_marker, st.gh, marker, st.viewer)
     if found is not None:
         return found
-    issue, _wf = await _open_issue(st.ctx, title, body, st.workflow, False, "auto")
+    try:
+        issue, _wf = await _open_issue(st.ctx, title, body, st.workflow, False, "auto")
+    except HTTPException as exc:
+        if exc.status_code == 502:  # a repeat finds the issue by its marker
+            raise unfinished(str(exc.detail)[:200]) from exc
+        raise
     return int(issue.number)
 
 
@@ -370,6 +383,10 @@ def _workflow(ctx: Any, req: AutonomousStartRequest) -> str:
         raise StartError(404, f"error: workflow {wanted!r} not found. next: choose another board", "workflow_not_found")
     if wanted not in {m.id for m in active}:
         raise StartError(409, f"error: workflow {wanted!r} is not active. next: activate it, then start again", "workflow_inactive")
+    if next(m for m in active if m.id == wanted).type != "dev":
+        raise StartError(
+            409, f"error: workflow {wanted!r} is not a dev board. next: choose a dev board, then start again", "workflow_not_dev",
+        )
     return wanted
 
 
@@ -397,12 +414,13 @@ async def _start_locked(ctx: Any, req: AutonomousStartRequest) -> AutonomousStar
                  "changes it in mifal", "start_differs",
         )
     workflow = _workflow(ctx, req)
-    if row is not None and row.get("done") and row.get("umbrella"):
-        done = await asyncio.to_thread(gh.get_issue, int(row["umbrella"]))
-        if done.state == "open":
+    if row is not None and row.get("umbrella"):
+        prior = await asyncio.to_thread(gh.get_issue, int(row["umbrella"]))
+        if prior.state != "open":
+            row = None  # the umbrella is closed: this is a new start (a contract ticket of the dropped try stays on the board)
+        elif row.get("done"):
             st = _Start(ctx, req, key, workflow, row, created=False)
             return _answer(st, int(row["umbrella"]), int(row["contract"]))
-        row = None  # the umbrella is closed: this is a new start
     st = _Start(ctx, req, key, workflow, row or {}, viewer=await asyncio.to_thread(ticket_ok.cached_viewer, rt))
     if row is None:
         await _before(st)

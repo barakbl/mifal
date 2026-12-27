@@ -51,7 +51,7 @@ paths:
               example: {detail: 'error: autonomous umbrellas are off. next: turn on mifal-1522-autonomous-umbrella on the Toggles page', reason: feature_off}
         '409':
           description: >-
-            Refused, with a reason: checks_failed, tickets_cannot_join, start_differs, umbrellas_off, workflow_inactive, or a
+            Refused, with a reason: checks_failed, tickets_cannot_join, start_differs, umbrellas_off, workflow_inactive, workflow_not_dev, or a
             reason of the move to Ready
           content:
             application/json:

@@ -11,7 +11,7 @@ from ..settings import load_settings
 from ..tailscale import LOGIN_HEADER
 from .deps import ApiError, ctx_of, resolve_ctx
 from .gates import AGENT_REFUSED, from_agent
-from .runtime_routes import _runtime, issue_error_response
+from .runtime_routes import issue_error_response
 
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
 
@@ -30,7 +30,8 @@ async def start_autonomous(body: AutonomousStartRequest, request: Request) -> Au
         )
     if not load_settings(ctx.project).umbrellas:
         raise ApiError(409, "error: umbrellas are off. next: turn on mifal-167-umbrellas on the Toggles page", "umbrellas_off")
-    _runtime(request)  # 503 without a runtime
+    if ctx.runtime is None:
+        raise ApiError(503, "error: the runtime is disabled. next: start mifal serve with the runtime on", "runtime_off")
     try:
         with origin.acting("owner", request.headers.get(LOGIN_HEADER, "").strip().lower() or "owner"):
             return await autonomous.start(ctx, body)
