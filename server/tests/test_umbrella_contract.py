@@ -188,6 +188,14 @@ def test_every_segment_runs_even_when_the_first_is_red(tmp_path):
     assert not ok and ids == []  # a red segment that names no test is the ticket's
 
 
+def test_a_cd_segment_carries_on_to_the_later_ones(tmp_path):
+    (tmp_path / "sub").mkdir()
+    ok, ids = asyncio.run(uc.run_segments("cd sub && (pwd > where.txt; printf 'FAILED tests/test_other.py::test_x\n'; exit 1)",
+                                          tmp_path, dict(os.environ), 30))
+    assert ok and ids == ["tests/test_other.py::test_x"]
+    assert (tmp_path / "sub" / "where.txt").is_file() and not (tmp_path / "where.txt").exists()
+
+
 def test_replacing_a_text_keeps_comments_and_everything_else():
     text = GOOD.replace("text: A note can be moved\n", "text: A note can be moved   # keep this\n")
     out = uc.replace_text(text, "C1", "A note moves to a folder")

@@ -785,8 +785,15 @@ async def _only_other_contract_tests(
     ids = list(read.failed_now)
     if read.unreadable or read.unreadable_jobs or not ids or umbrella_contract.drop_left_out(ids, left):
         return False
-    if any(umbrella_contract.collection_error_of(i, left) for i in ids):  # pytest stopped at the import error: no other test ran
-        return False
+    if any(umbrella_contract.collection_error_of(i, left) for i in ids):
+        # pytest stopped at the import error, so no other test ran and green cannot be said. It is not the Coder's to fix:
+        # stop without a Coder round until that ticket lands.
+        why = ("CI cannot run: a contract test of another ticket fails at collection (" + ", ".join(sorted(ids)[:5])
+               + "). It stops pytest, so nothing else was tested. Re-run CI after that ticket is in the branch.")
+        step.summary = why
+        ex._event("error", why, step=step.id)
+        ex._save(step)
+        raise RunFailure("step_error", why, step.id)
     run_id = read.scan.run_id  # only the one Actions run was read: a failing check of another run or a status is unexplained
     if run_id is None or any(merge_ci.run_id_in(c.url) != run_id for c in sel if c.state == "failure"):
         return False

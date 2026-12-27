@@ -914,8 +914,12 @@ async def run_segments(command: str, cwd: Path, env: dict[str, str], timeout_s: 
     if not segs:
         return False, []
     ids: list[str] = []
+    prefix: list[str] = []  # `cd web`, `export X=1`: each later segment runs after them, as in the one shell of the real command
     for seg in segs:
-        res = await run_shell(seg, cwd=cwd, env=env, timeout_s=timeout_s)
+        if seg.split(None, 1)[0] in ("cd", "export", "source", "."):
+            prefix.append(seg)
+            continue
+        res = await run_shell(" && ".join([*prefix, seg]), cwd=cwd, env=env, timeout_s=timeout_s)
         if res.exit_code == 0:
             continue
         found = junit.parse_log(res.output)

@@ -1632,6 +1632,8 @@ class MergeStage:
                         triage = str(self.ci.get("triage") or "")
                         if triage.startswith("CI failed in "):  # #849: failing tests wait for every test job
                             self._step("Checks", "running", triage + ".")
+                        elif triage.startswith("Waiting for the other CI jobs:"):  # #1527: no rerun involved
+                            self._step("Checks", "running", triage + ".")
                         else:
                             self._step("Checks", "running", "Waiting for the other CI jobs before a rerun"
                                        f": {', '.join(wait.pending)}." if wait.pending else

@@ -170,3 +170,37 @@ def test_an_unstable_sub_pr_red_only_on_excused_checks_gets_past_the_state_check
         assert decide().outcome == "checks"  # another job is red too: the excuse does not cover it
     finally:
         merge_manager.CONTRACT_EXCUSED.pop((901, sha), None)
+
+
+def test_a_red_shard_waits_for_the_report_while_other_jobs_run_and_is_then_judged(monkeypatch):
+    """#1527: the JUnit report comes from the last job. A red shard with other jobs still running is a wait, not checks_unmapped."""
+    import asyncio
+    from types import SimpleNamespace
+
+    import pytest
+
+    from mifal import merge_ci
+    from mifal.merge_ci import CiRecovery, CiScan
+
+    state = {"checks": [GhCheck(name="server (1)", state="failure"), GhCheck(name="web (1)", state="pending")]}
+    hub = SimpleNamespace(list_checks=lambda head: state["checks"])
+    stage = SimpleNamespace(engine=None, hub=hub, req=SimpleNamespace(number=5, base="mifal/umbrella-5"), ci=None, worktree=None)
+    rec = CiRecovery(stage)  # type: ignore[arg-type]
+    scan = CiScan(run_id=1, failed=["tests/test_other.py::test_x"], source="log")
+
+    async def scan_of(head):
+        return scan
+
+    monkeypatch.setattr(rec, "scan", scan_of)
+    monkeypatch.setattr(merge_ci, "_state", lambda *a: {"rerun": 0, "feedback": 0, "failed": {}})
+    monkeypatch.setattr(merge_ci, "_left_out_promises",
+                        lambda *a: [SimpleNamespace(check="tests/test_other.py::test_x", id="C2")])
+    monkeypatch.setattr("mifal.runtime.umbrella_contract.drop_left_out", lambda failed, left: [])
+    monkeypatch.setattr("mifal.runtime.umbrella_contract.collection_error_of", lambda *a: False)
+    monkeypatch.setattr("mifal.runtime.integration.is_branch", lambda b: True)
+    assert asyncio.run(rec.on_failed(None, "h" * 40, "x", True)) == "wait"  # type: ignore[arg-type]
+    assert rec.pending_names == ["web (1)"]
+    state["checks"] = [GhCheck(name="server (1)", state="failure"), GhCheck(name="web (1)", state="success")]
+    with pytest.raises(merge_ci.CiFailure) as err:  # nothing runs any more and still no report: judged now
+        asyncio.run(rec.on_failed(None, "h" * 40, "x", True))  # type: ignore[arg-type]
+    assert err.value.category == "checks_unmapped"

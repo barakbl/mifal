@@ -461,6 +461,22 @@ class CiRecovery:
             return None
         return frozenset(c.name for c in failed)
 
+    async def _report_pending(self, head: str) -> bool:
+        """#1527: in a sub-PR into an umbrella branch, a counted check still runs: the JUnit report is uploaded by the last job,
+        so a failed shard cannot be judged yet (sets `pending_names`). Never for the final PR."""
+        from .runtime import integration  # late: it imports this package
+
+        if not integration.is_branch(getattr(self.s.req, "base", None)):
+            return False
+        try:
+            checks = await asyncio.to_thread(self.hub.list_checks, head)
+        except GitHubError:
+            return False
+        pending = [c.name for c in mm.counted(checks) if c.state == "pending"]
+        if pending:
+            self.pending_names = pending
+        return bool(pending)
+
     async def on_failed(self, pr: GhPr, head: str, detail: str, auto: bool) -> str:
         """The required checks failed on `head`. "excused" (#1527): only other tickets' contract tests failed in a sub-PR of an umbrella, which may merge. "rerun": failed jobs were rerun, keep waiting. "wait": other jobs of the
         run still run (or GitHub says the run is already running), nothing is rerun yet. Raises `CiFailure`."""
@@ -484,6 +500,9 @@ class CiRecovery:
                     mm.CONTRACT_EXCUSED[(self.number, head)] = names  # the next look at the PR lets these checks through the CI gate
                     return "excused"
                 mm.CONTRACT_EXCUSED.pop((self.number, head), None)
+                if await self._report_pending(head):  # the JUnit report comes from the aggregate job, after the shards end
+                    self.s.ci["triage"] = "Waiting for the other CI jobs: the test report that tells whose tests failed comes last"
+                    return "wait"
                 raise CiFailure("checks_unmapped", "CI failed only on contract tests of other tickets, which are red until those "
                                 f"tickets are done: {', '.join(scan.failed[:10])}")
             scan.failed = kept
