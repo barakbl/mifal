@@ -120,7 +120,7 @@ def cases_in(report: Path) -> tuple[set[str], list[str]]:
         idx = next((i for i, p in enumerate(parts) if p[:1].isupper()), len(parts))
         nodeid = "::".join([p for p in ["/".join(parts[:idx]) + ".py" if idx else "", *parts[idx:], case.get("name") or ""] if p])
         if MARK.search(nodeid):
-            ran.add(MARK.sub("]", nodeid).replace("[]", ""))
+            ran.add(MARK.sub("]", nodeid).replace("[]", "").split("[", 1)[0])
         elif case.find("error") is not None or case.find("failure") is not None:
             errors.append(nodeid)
     return ran, errors

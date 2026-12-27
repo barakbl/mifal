@@ -148,3 +148,4 @@ components:
         reason: {type: string}
         seconds: {type: number}
         tree: {type: string}
+        round_step: {type: string, description: "The Run tests step that caused the proof round; kept so a resume knows it."}

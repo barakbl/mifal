@@ -77,6 +77,7 @@ class FakeRun:
 
     def __init__(self, clock, cost: float, fails: dict[str, set[int]] | None = None) -> None:
         self.clock, self.cost, self.fails, self.batches = clock, cost, fails or {}, []
+        self.param = ""  # e.g. "p1-": the case names carry a parameter id before the seed mark
 
     def __call__(self, runner, files, extra, report, env, timeout_s=None):
         lo, hi = (int(x) for x in extra[1].split("-"))
@@ -90,7 +91,7 @@ class FakeRun:
             path, name = tid.split("::", 1)
             for seed in range(lo, hi + 1):
                 bad = '<failure message="assert False">E assert False</failure>' if seed in self.fails.get(tid, set()) else ""
-                cases += (f'<testcase classname="{path[:-3].replace("/", ".")}" name="{name.split("::")[-1]}[mifalseed{seed}]">'
+                cases += (f'<testcase classname="{path[:-3].replace("/", ".")}" name="{name.split("::")[-1]}[{self.param}mifalseed{seed}]">'
                           f"{bad}</testcase>")
         report.write_text(f"<testsuite>{cases}</testsuite>")
         return True
@@ -121,6 +122,15 @@ def test_when_the_time_does_not_suffice_only_finished_batches_count_and_the_repo
     out = hunt.hunt(["tests/test_a.py::test_x"], ["pytest"], 300, 100.0, clock)
     assert out["complete"] is False and 0 < out["runs"] < 300 and out["planned"] == 300
     assert out["runs"] == sum(hi - lo + 1 for lo, hi in fake.batches)
+
+
+def test_a_parametrized_new_test_counts_as_run(hunt, monkeypatch):
+    clock = Clock()
+    fake = FakeRun(clock, 0.1)
+    fake.param = "p1-"
+    monkeypatch.setattr(hunt.stability, "run_pytest", fake)
+    out = hunt.hunt(["tests/test_a.py::test_x"], ["pytest"], 5, 1500.0, clock)
+    assert out["not_run"] == [] and out["complete"] is True and out["runs"] == 5
 
 
 def test_no_new_test_is_an_empty_complete_report(hunt):

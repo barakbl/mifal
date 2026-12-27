@@ -210,4 +210,5 @@ export interface FixProof {
   reason?: string
   seconds?: number
   tree?: string
+  round_step?: string
 }

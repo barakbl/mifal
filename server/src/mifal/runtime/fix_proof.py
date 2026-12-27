@@ -49,7 +49,7 @@ PLUGIN_DIR = Path(__file__).with_name("seed_plugin")
 TEST_FILE = re.compile(r"(^|/)(tests?/.*\.py|test_[^/]*\.py|[^/]*_test\.py)$")
 #: a failure that only shows that the test uses a name the old code lacks (decision d4)
 NEW_NAME = re.compile(r"ImportError|ModuleNotFoundError|cannot import name|collection failure|"
-                      r"module '[^']*' has no attribute|NameError|fixture '[^']*' not found")
+                      r"module '[^']*'(?: from '[^']*'>)? has no attribute|<module [^>]*> does not have the attribute|NameError|fixture '[^']*' not found")
 
 class NothingRan(Exception):
     """The pytest run on the merge base executed none of the flaky tests."""

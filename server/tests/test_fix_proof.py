@@ -143,6 +143,8 @@ class Stub:
                "nonetype": '<failure message="AttributeError: \'NoneType\' object has no attribute \'x\'">E   AttributeError: '
                            "'NoneType' object has no attribute 'x'</failure>",
                "newname": '<failure message="ImportError: cannot import name \'fresh\'">E   ImportError</failure>',
+               "patchnew": '<failure message="AttributeError: &lt;module \'calc\' from \'/x/calc.py\'&gt; has no attribute \'fresh\'">'
+                           "E   AttributeError: &lt;module 'calc' from '/x/calc.py'&gt; has no attribute 'fresh'</failure>",
                "longnew": '<failure message="module \'calc\' has no attribute \'fresh\'">' + "x = 1\n" * 900
                           + "E   AttributeError: module 'calc' has no attribute 'fresh'</failure>",
                "longsrc": '<failure message="assert 0 != 0">' + "# ImportError in a comment\n" * 300
@@ -204,7 +206,7 @@ def test_the_seeds_the_registry_knows_are_tried_first(repo, tmp_path):
 def test_a_nonetype_attribute_error_is_a_failure_that_counts_and_a_missing_module_name_is_not(repo, tmp_path):
     cases = lambda *st: [(f"test_pick[mifalseed{i}]", x) for i, x in enumerate(st)]  # noqa: E731
     stub, p = stubbed(repo, tmp_path, lambda c, w: [])
-    for status, bad in [("nonetype", True), ("newname", False), ("longnew", False), ("longsrc", True)]:
+    for status, bad in [("nonetype", True), ("newname", False), ("longnew", False), ("patchnew", False), ("longsrc", True)]:
         stub.answer = lambda c, w, s=status: cases(s)
         report = tmp_path / f"{status}.xml"
         run(stub.runner(f"x --junitxml={report}", repo, {}, 1.0))
