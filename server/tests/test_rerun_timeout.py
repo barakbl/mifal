@@ -49,6 +49,8 @@ def test_a_retry_that_hangs_is_timed_out_too(tmp_path):
     for helper in here.glob("*.py"):
         if helper.name != "conftest.py" and not helper.name.startswith("test_"):
             shutil.copy(helper, tmp_path / helper.name)
+    # the copied conftest looks for the seeding plugin next to the package, which is not there
+    shutil.copy(here.parent / "src" / "mifal" / "runtime" / "seed_plugin" / "mifal_seed.py", tmp_path / "mifal_seed.py")
     (tmp_path / "test_flip.py").write_text(
         "import threading\ndef test_flip():\n    threading.Event().wait(5)\n")
     out = subprocess.run(

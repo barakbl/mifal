@@ -10,7 +10,7 @@ time does not count, so the report says how many runs each test really got. Up t
 `--budget-minutes`. The result is written to `--out` as
 
     {"base": "<sha>", "tests": ["tests/test_x.py::test_y", ...], "runs": 300, "planned": 300, "complete": true,
-     "failures": [{"nodeid", "seed", "failed_runs", "text"}]}
+     "failures": [{"nodeid", "seed", "failed_runs", "text"}], "not_run": [ids that never ran], "errors": [collection errors]}
 
 with one entry per failing test: its first failing seed (replay it with `MIFAL_TEST_SEED=<seed> pytest <nodeid>`). The exit
 code is always 0: mifal reads the report (`flake_hunt.py`). Standard library only; run it from `server/`."""
@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -105,13 +106,34 @@ def failures_in(report: Path) -> dict[str, dict]:
     return found
 
 
+def cases_in(report: Path) -> tuple[set[str], list[str]]:
+    """`(ids that ran, errors that name no seed)` of one batch: a case with a seed mark ran (pass, fail or skip); an
+    error without one is a collection error (or a file that does not import), and it ran nothing."""
+    try:
+        root = ET.parse(report).getroot()
+    except (ET.ParseError, OSError):
+        return set(), []
+    ran: set[str] = set()
+    errors: list[str] = []
+    for case in root.iter("testcase"):
+        parts = [p for p in (case.get("classname") or "").split(".") if p]
+        idx = next((i for i, p in enumerate(parts) if p[:1].isupper()), len(parts))
+        nodeid = "::".join([p for p in ["/".join(parts[:idx]) + ".py" if idx else "", *parts[idx:], case.get("name") or ""] if p])
+        if MARK.search(nodeid):
+            ran.add(MARK.sub("]", nodeid).replace("[]", ""))
+        elif case.find("error") is not None or case.find("failure") is not None:
+            errors.append(nodeid)
+    return ran, errors
+
+
 def hunt(ids: list[str], runner: list[str], runs: int, budget_s: float | None, clock=time.monotonic) -> dict:
     """All `ids` together in batches of seeds. Returns the report without `base`."""
-    result: dict = {"tests": ids, "runs": 0, "planned": runs, "complete": True, "failures": []}
+    result: dict = {"tests": ids, "runs": 0, "planned": runs, "complete": True, "failures": [], "not_run": [], "errors": []}
     if not ids:
         return result
     end = None if budget_s is None else clock() + budget_s
     failures: dict[str, dict] = {}
+    ran: set[str] = set()
     per_seed: float | None = None
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, ["tests", os.environ.get("PYTHONPATH", "")]))}
     with tempfile.TemporaryDirectory() as tmp:
@@ -125,17 +147,23 @@ def hunt(ids: list[str], runner: list[str], runs: int, budget_s: float | None, c
             report = Path(tmp) / f"batch-{batch}.xml"
             batch += 1
             started = clock()
-            ok = stability.run_pytest(runner, ids, ["--mifal-seeds", f"{lo}-{lo + size - 1}"], report, env,
+            ok = stability.run_pytest(runner, ids, ["--mifal-seeds", f"{lo}-{lo + size - 1}", "--continue-on-collection-errors"], report, env,
                                       None if end is None else max(end - started, 0.0))
             if not ok:  # the budget stopped it: this batch does not count
                 break
+            ran_now, errors = cases_in(report)
+            result["errors"] = sorted({*result["errors"], *errors})
+            if not ran_now:  # a collection error stopped everything, or the ids are not there: nothing ran
+                break
+            ran |= ran_now
             per_seed = (clock() - started) / size
             result["runs"] += size
             for tid, entry in failures_in(report).items():
                 mine = failures.setdefault(tid, entry)
                 if mine is not entry:
                     mine["failed_runs"] += entry["failed_runs"]
-    result["complete"] = result["runs"] >= runs
+    result["not_run"] = sorted(set(ids) - ran)
+    result["complete"] = result["runs"] >= runs and not result["not_run"]
     result["failures"] = sorted(failures.values(), key=lambda f: f["nodeid"])
     for f in result["failures"]:
         f["text"] = f["text"][-TEXT_CAP:]
@@ -157,6 +185,8 @@ def main(argv: list[str]) -> int:
     Path(args.out).write_text(json.dumps(result, indent=1), encoding="utf-8")
     line = (f"new tests hunt: {len(ids)} new test(s) since {base[:8] or 'the start'}, {result['runs']} of {args.runs} runs each"
             f"{'' if result['complete'] else ' (the time was not enough)'}, {len(result['failures'])} failing")
+    if result["not_run"]:
+        line += f"; {len(result['not_run'])} did not run at all (collection errors: {len(result['errors'])})"
     print(line)
     for f in result["failures"]:
         print(f"  {f['nodeid']} failed in {f['failed_runs']} run(s), first with MIFAL_TEST_SEED={f['seed']}")

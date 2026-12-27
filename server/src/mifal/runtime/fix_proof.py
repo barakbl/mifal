@@ -30,6 +30,8 @@ from typing import TYPE_CHECKING, Awaitable, Callable
 from .. import flaky, stability
 from ..schemas.fix_proof import FixProof
 from . import junit, targeted_tests
+from .check_slots import check_env, check_slot, slots_dir
+from .childenv import child_environ
 
 if TYPE_CHECKING:
     from ..schemas.workflow import Outcome
@@ -47,7 +49,11 @@ PLUGIN_DIR = Path(__file__).with_name("seed_plugin")
 TEST_FILE = re.compile(r"(^|/)(tests?/.*\.py|test_[^/]*\.py|[^/]*_test\.py)$")
 #: a failure that only shows that the test uses a name the old code lacks (decision d4)
 NEW_NAME = re.compile(r"ImportError|ModuleNotFoundError|cannot import name|collection failure|"
-                      r"has no attribute|NameError|fixture '[^']*' not found")
+                      r"module '[^']*' has no attribute|NameError|fixture '[^']*' not found")
+
+class NothingRan(Exception):
+    """The pytest run on the merge base executed none of the flaky tests."""
+
 
 Runner = Callable[[str, Path, dict[str, str], float], Awaitable[int | None]]
 
@@ -57,11 +63,18 @@ class Case:
     nodeid: str
     status: str  # pass | fail | error | skip
     text: str = ""
+    message: str = ""  # the `message` attribute of the report: the exception line
+
+    @property
+    def why(self) -> str:
+        """Where the error is said: the message and the trailing `E ` lines (the source comes first in a traceback)."""
+        tail = [ln for ln in self.text.splitlines() if ln.startswith("E ")][-8:]
+        return "\n".join([self.message, *tail])
 
     @property
     def bad(self) -> bool:
         """It failed for a reason that says something about the code, not about a name the old code lacks (d4)."""
-        return self.status in ("fail", "error") and not NEW_NAME.search(self.text[:3000])
+        return self.status in ("fail", "error") and not NEW_NAME.search(self.why)
 
 
 def read_report(path: Path) -> list[Case]:
@@ -75,9 +88,9 @@ def read_report(path: Path) -> list[Case]:
         tid = junit.nodeid(case.get("classname") or "", case.get("name") or "", case.get("file") or "")
         bad, err, skip = case.find("failure"), case.find("error"), case.find("skipped")
         if bad is not None:
-            out.append(Case(tid, "fail", (bad.text or bad.get("message") or "").strip()))
+            out.append(Case(tid, "fail", (bad.text or "").strip(), bad.get("message") or ""))
         elif err is not None:
-            out.append(Case(tid, "error", (err.text or err.get("message") or "").strip()))
+            out.append(Case(tid, "error", (err.text or "").strip(), err.get("message") or ""))
         elif skip is not None:
             out.append(Case(tid, "skip"))
         else:
@@ -182,7 +195,7 @@ class Prover:
         return round(self.clock() - self._start, 1)
 
     def _environ(self, cwd: Path) -> dict[str, str]:
-        env = {**os.environ, **self.env}
+        env = child_environ(self.env)
         extra = [str(PLUGIN_DIR)]
         chaos = next(iter(cwd.glob("**/tests/chaos.py")), None)
         if chaos is not None:
@@ -228,7 +241,7 @@ class Prover:
             await asyncio.to_thread(self._remove)
         await asyncio.to_thread(git, self.repo, "worktree", "add", "--detach", str(self.work), self.base_sha)
         if self.install:
-            if await self.runner(self.install, self.work, {**os.environ, **self.env}, min(self.left(), 300.0)) != 0:
+            if await self.runner(self.install, self.work, child_environ(self.env), min(self.left(), 300.0)) != 0:
                 raise RuntimeError("the install of the merge base failed")
 
     def _remove(self) -> None:
@@ -302,7 +315,9 @@ class Prover:
     # -- way 2: the flaky test itself on the merge base ----------------------------------------------------------------
 
     async def _hit(self, mode: str, lo: int, hi: int) -> tuple[str, int] | None:
-        """A flaky test that fails on the merge base: `seed` runs the seeds lo..hi, `chaos` the chaos seed lo."""
+        """A flaky test that fails on the merge base: `seed` runs the seeds lo..hi, `chaos` the chaos seed lo.
+        Raises `NothingRan` when the report holds no case for the tests (not there on the merge base, a usage or collection
+        error): that is no "no failure"."""
         if mode == "seed":
             cases = await self._pytest(self.work, self.tests, f"--mifal-seeds {lo}-{hi} --maxfail=1")
         else:
@@ -313,6 +328,8 @@ class Prover:
             if c.bad:
                 found = seed_of(c.nodeid)
                 return base_id(c.nodeid), (found if mode == "seed" and found is not None else lo)
+        if not any(c.status in ("pass", "fail") for c in cases):  # nothing ran, or only errors that name something new
+            raise NothingRan
         return None
 
     async def _confirm(self, mode: str, tid: str, seed: int) -> bool:
@@ -354,6 +371,9 @@ class Prover:
                     chaos += 1
                 if hit is not None and await self._confirm(mode, *hit):
                     return self._proof(mode, *hit)
+        except NothingRan:
+            self.tried.append("the flaky test could not be run on the merge base (not there, or it does not collect)")
+            return None
         except TimeoutError:
             pass
         text = f"{seeds} seed{'s' if seeds != 1 else ''} on the merge base: no failure"
@@ -454,9 +474,14 @@ async def _run(ex: "RunExecutor", step, issue) -> "Outcome":
                     for o in flaky.occurrences(row) if o.get("seed") is not None})
     install = profile.commands.get("install") if profile is not None else None
     prover = Prover(
+        env={**ex._allowed, **check_env(ex._allowed, check_slots=env.settings.max_concurrent_checks)},
         repo=ex.worktree, base_sha=base, tests=ids, command=command.command, changed=changed, known_seeds=known,
         work=ex.paths.ticket_dir(r.ticket) / "proof-worktree", install=install.command if install else None)
-    proof = (await prover.prove()).model_copy(update={"tree": tree})
+    try:  # one of the machine's check slots, as a check takes it; the limit of the proof starts inside `prove`
+        async with check_slot(slots_dir(env.project.home), env.settings.max_concurrent_checks):
+            proof = (await prover.prove()).model_copy(update={"tree": tree})
+    except OSError as exc:
+        return await cannot(f"no check slot: {exc}"[:300])
     await _store(ex, step, proof)
     if proof.state == "proven" or proof.reason:
         return "pass"
@@ -464,6 +489,7 @@ async def _run(ex: "RunExecutor", step, issue) -> "Outcome":
     if r.fix_proof_rounds == 0 and found is not None:
         coder, _edge = found
         r.fix_proof_rounds = 1
+        proof.round_step = step.id
         ex._uncounted_fail = step.id  # a round of its own: it does not count against the retries
         ex._skipped.discard(step.id)
         ex._node_change[coder.id] = coder_text(proof)

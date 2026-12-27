@@ -383,6 +383,16 @@ def test_mark_fixed_stores_the_cause_once_and_a_second_call_keeps_it(engine):
     assert flaky.get(engine, TID).cause == "Two runs raced." and asked == [1]
 
 
+def test_mark_fixed_corrects_a_wrong_merge_sha_on_a_later_call(engine):
+    rec(engine)
+    flaky.set_fix_ticket(engine, TID, 9)
+    assert flaky.mark_fixed(engine, 9, "", now=T0) == [TID]
+    assert flaky.get(engine, TID).fixed_sha in ("", None)
+    assert flaky.mark_fixed(engine, 9, "abc") == []  # not newly fixed: duplicates are not closed twice
+    row = flaky.get(engine, TID)
+    assert row.fixed_sha == "abc" and row.state == "unproven" and row.fixed_at is not None
+
+
 def test_mark_fixed_redacts_and_caps_the_cause(engine):
     rec(engine)
     flaky.set_fix_ticket(engine, TID, 9)
@@ -440,12 +450,13 @@ def _merged_without_proof(engine, ticket=9, sha="f" * 40, at=T0):
     assert flaky.mark_fixed(engine, ticket, sha, now=at + timedelta(days=1)) == [TID]
 
 
-def test_a_merge_without_a_proof_is_unproven_and_a_repeated_merge_changes_nothing(engine):
+def test_a_merge_without_a_proof_is_unproven_and_a_repeated_merge_only_corrects_the_sha(engine):
     _merged_without_proof(engine)
     row = flaky.get(engine, TID)
     assert row.state == "unproven" and row.fixed_sha == "f" * 40 and row.fixed_at is not None
     assert flaky.mark_fixed(engine, 9, "e" * 40) == []  # the sync calls it again for every merged PR
-    assert flaky.get(engine, TID).fixed_sha == "f" * 40
+    again = flaky.get(engine, TID)  # only the sha is corrected: the state and the date stay
+    assert again.fixed_sha == "e" * 40 and again.state == "unproven" and again.fixed_at == row.fixed_at
 
 
 def test_a_proof_makes_the_merge_fixed(engine):

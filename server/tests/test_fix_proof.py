@@ -139,7 +139,14 @@ class Stub:
             return 0
         cases = "".join(
             f'<testcase classname="tests.test_calc" name="{name}">'
-            + {"fail": '<failure message="assert 0 != 0">AssertionError</failure>', "skip": "<skipped/>", "pass": ""}[status]
+            + {"fail": '<failure message="assert 0 != 0">AssertionError</failure>', "skip": "<skipped/>", "pass": "",
+               "nonetype": '<failure message="AttributeError: \'NoneType\' object has no attribute \'x\'">E   AttributeError: '
+                           "'NoneType' object has no attribute 'x'</failure>",
+               "newname": '<failure message="ImportError: cannot import name \'fresh\'">E   ImportError</failure>',
+               "longnew": '<failure message="module \'calc\' has no attribute \'fresh\'">' + "x = 1\n" * 900
+                          + "E   AttributeError: module 'calc' has no attribute 'fresh'</failure>",
+               "longsrc": '<failure message="assert 0 != 0">' + "# ImportError in a comment\n" * 300
+                          + "E   assert 0 != 0</failure>"}[status]
             + "</testcase>" for name, status in self.answer(command, cwd))
         Path(m.group(1)).write_text(f"<testsuite>{cases}</testsuite>")
         self.now += 1.0
@@ -188,10 +195,45 @@ def test_a_failure_that_comes_back_and_passes_three_times_on_the_branch_is_a_pro
 
 
 def test_the_seeds_the_registry_knows_are_tried_first(repo, tmp_path):
-    stub, p = stubbed(repo, tmp_path, lambda c, w: [], limit_s=5.0, known_seeds=[41])
+    stub, p = stubbed(repo, tmp_path, lambda c, w: [("test_pick[mifalseed41]", "pass")], limit_s=5.0, known_seeds=[41])
     run(p.prove())
     seeds = [c for c, _ in stub.lines if "--mifal-seeds" in c]
     assert "--mifal-seeds 41-41" in seeds[0]
+
+
+def test_a_nonetype_attribute_error_is_a_failure_that_counts_and_a_missing_module_name_is_not(repo, tmp_path):
+    cases = lambda *st: [(f"test_pick[mifalseed{i}]", x) for i, x in enumerate(st)]  # noqa: E731
+    stub, p = stubbed(repo, tmp_path, lambda c, w: [])
+    for status, bad in [("nonetype", True), ("newname", False), ("longnew", False), ("longsrc", True)]:
+        stub.answer = lambda c, w, s=status: cases(s)
+        report = tmp_path / f"{status}.xml"
+        run(stub.runner(f"x --junitxml={report}", repo, {}, 1.0))
+        [case] = fix_proof.read_report(report)
+        assert case.bad is bad, status
+
+
+def test_a_run_that_executes_nothing_is_not_read_as_no_failure(repo, tmp_path):
+    stub, p = stubbed(repo, tmp_path, lambda c, w: [], limit_s=500.0)
+    proof = run(p.prove())
+    assert proof.state == "not_proven"
+    assert any("could not be run on the merge base" in t for t in proof.tried)
+    assert not any("no failure" in t for t in proof.tried)
+    assert len([1 for c, _ in stub.lines if "--mifal-seeds" in c]) == 1  # it stopped at once, not at the limit
+
+
+def test_the_proof_and_its_install_run_without_the_process_markers_of_mifal_serve(repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("MIFAL_BIND_HOST", "0.0.0.0")
+    seen = []
+
+    class Spy(Stub):
+        async def runner(self, command, cwd, env, timeout_s):
+            seen.append(env)
+            return await super().runner(command, cwd, env, timeout_s)
+
+    spy = Spy(lambda c, w: [("test_pick[mifalseed0]", "pass")])
+    p = prover(repo, tmp_path, clock=spy, runner=spy.runner, limit_s=3.0, install="true", env={"FOO": "1"})
+    run(p.prove())
+    assert seen and all("MIFAL_BIND_HOST" not in e and e.get("FOO") == "1" for e in seen)
 
 
 # ---- the executor's side ----------------------------------------------------------------------------------------------
@@ -220,7 +262,9 @@ def executor(tmp_path, *, title="Fix flaky test `tests/test_calc.py::test_pick`"
     ex = SimpleNamespace(
         record=SimpleNamespace(kind="issue", ticket="7", fix_proof=None, fix_proof_rounds=0, base_branch="main"),
         _issue=SimpleNamespace(title=title, body=flaky.marker_of(test_id)),
-        env=SimpleNamespace(engine=engine, ports=SimpleNamespace(git=FakeGit())), worktree=wt,
+        env=SimpleNamespace(engine=engine, ports=SimpleNamespace(git=FakeGit()), project=SimpleNamespace(home=tmp_path / "home"),
+                            settings=SimpleNamespace(max_concurrent_checks=0)),
+        _allowed={}, worktree=wt,
         paths=SimpleNamespace(ticket_dir=lambda t: tmp_path / "t"),
         _profile=lambda: SimpleNamespace(commands={"test": SimpleNamespace(command="pytest -q")}),
         _fail_coder=lambda node: (SimpleNamespace(id="coder"), None) if coder else None,
@@ -247,6 +291,7 @@ def test_no_proof_gives_the_coder_one_round_then_the_run_goes_on(tmp_path, monke
     ex, step, engine, _ = executor(tmp_path)
     canned(monkeypatch, NOT)
     assert run(fix_proof.run(ex, step, "pass")) == "fail"
+    assert ex.record.fix_proof.round_step == "s1"  # executor._no_progress reads it: no change in this round is fine
     assert ex.record.fix_proof_rounds == 1 and ex._uncounted_fail == "s1" and "s1" not in ex._skipped
     assert "200 seeds" in ex._node_change["coder"] and "fails without your fix" in ex._node_change["coder"]
     (ex.worktree / "code.txt").write_text("2")  # the Coder changed something

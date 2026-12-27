@@ -18,4 +18,5 @@ class FixProof(BaseModel):
     tried: list[str] = Field(default_factory=list)  # what was tried, one line each
     reason: str = ""  # why it could not even be checked (not a pytest test, no test command, setup failed)
     seconds: float = 0.0
+    round_step: str = ""  # the Run tests step whose "fail" sent the Coder its one round (a Coder that changes nothing is fine then)
     tree: str = ""  # the tree hash of the branch that was checked: the same code is not checked twice

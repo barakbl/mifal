@@ -453,6 +453,9 @@ def mark_fixed(
         newly = []
         for row in rows:
             if row.state in ("fixed", "unproven"):
+                if sha and row.fixed_sha != sha:  # the sync pass corrects a merge sha that was a fallback or empty
+                    row.fixed_sha = sha
+                    s.add(row)
                 continue
             newly.append(row.test_id)
             row.cause = text

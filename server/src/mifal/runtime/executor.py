@@ -5690,6 +5690,9 @@ class RunExecutor(StepTimeMixin):
         parent = self._parent_step(step)
         if parent is None or parent.node_type != "check" or parent.outcome != "fail" or step.node_id == parent.node_id:
             return None
+        proof = self.record.fix_proof
+        if proof is not None and proof.round_step == parent.id:  # the proof round: no change is an answer, not a broken check
+            return None
         if not isinstance(self.graph.nodes.get(parent.node_id) if self.graph else None, CheckNode):
             return None
         if parent.check_kind == "ci":  # no Repair step for CI (#393): the next round's CI step says why it is still red

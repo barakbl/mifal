@@ -124,7 +124,8 @@ def test_when_the_time_does_not_suffice_only_finished_batches_count_and_the_repo
 
 
 def test_no_new_test_is_an_empty_complete_report(hunt):
-    assert hunt.hunt([], ["pytest"], 300, 60.0) == {"tests": [], "runs": 0, "planned": 300, "complete": True, "failures": []}
+    assert hunt.hunt([], ["pytest"], 300, 60.0) == {"tests": [], "runs": 0, "planned": 300, "complete": True, "failures": [],
+                                                    "not_run": [], "errors": []}
 
 
 def test_the_script_runs_real_pytest_with_seeds_and_writes_the_report(hunt, repo, monkeypatch, tmp_path):
@@ -147,3 +148,25 @@ def test_the_script_runs_real_pytest_with_seeds_and_writes_the_report(hunt, repo
                             env={**os.environ, "MIFAL_TEST_SEED": str(f["seed"])}, capture_output=True, text=True)
     assert replay.returncode == 1, replay.stdout
 
+
+
+def test_a_batch_that_ran_nothing_is_not_a_success(hunt, monkeypatch):
+    """A collection error leaves no case with a seed: the report says so instead of '300 of 300, 0 failing'."""
+    def broken(runner, files, extra, report, env, timeout_s=None):
+        report.write_text('<testsuite><testcase classname="tests.test_a" name=""><error message="collection failure">'
+                          "E SyntaxError</error></testcase></testsuite>")
+        return True
+
+    monkeypatch.setattr(hunt.stability, "run_pytest", broken)
+    out = hunt.hunt(["tests/test_a.py::test_x"], ["pytest"], 300, 60.0)
+    assert out["runs"] == 0 and out["complete"] is False
+    assert out["not_run"] == ["tests/test_a.py::test_x"] and out["errors"]
+
+
+def test_a_new_test_that_does_not_run_is_named_while_the_others_get_their_runs(hunt, monkeypatch):
+    clock = Clock()
+    fake = FakeRun(clock, 0.1)
+    monkeypatch.setattr(hunt.stability, "run_pytest",
+                        lambda runner, files, *rest, **kw: fake(runner, [f for f in files if "gone" not in f], *rest, **kw))
+    out = hunt.hunt(["tests/test_a.py::test_x", "tests/test_gone.py::test_y"], ["pytest"], 5, 60.0, clock)
+    assert out["runs"] == 5 and out["not_run"] == ["tests/test_gone.py::test_y"] and out["complete"] is False
