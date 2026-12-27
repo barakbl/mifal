@@ -704,9 +704,10 @@ async def _open_plan(rt: Any, number: int, plan: dict[str, Any]) -> bool:
         except GitHubError as exc:
             log.info("umbrella %s: could not open a fix ticket: %s", number, exc)
             return False
-        update(rt.engine, number, lambda d, i=str(g["i"]), n=n: d["plan"]["opened"].__setitem__(i, n))
+        # `opened` is saved last: a stop before it repeats the mark (open_plain finds the ticket by its marker)
         umbrella_money.mark_fix_ticket(rt.engine, number, n)
         umbrella_contract.update(rt.engine, number, lambda d, n=n, g=g: d.setdefault("fix_tickets", {}).__setitem__(str(n), g["promises"]))
+        update(rt.engine, number, lambda d, i=str(g["i"]), n=n: d["plan"]["opened"].__setitem__(i, n))
         _log_fix(rt, number, n, g)
     for t, old in list(plan.get("retry", {}).items()):
         if int(t) in read(rt.engine, number)["plan"].get("retried", []):
