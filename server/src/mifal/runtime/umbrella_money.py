@@ -214,10 +214,20 @@ def pass_(rt: Any, umbrella: int) -> None:
     contract_ticket = st.get("contract_ticket")
     cdata = umbrella_contract.read(engine, umbrella)
     contract = umbrella_contract.contract_of(cdata)
+    lvl = level(engine, umbrella)
+    limit = lvl.limit
+    if limit and lvl.ratio >= WARN:
+        note_id = f"p80:{limit:g}"
+        if not any(n.get("id") == note_id for n in read(engine, umbrella).get("notes", [])):
+            text = f"{_usd(lvl.spent)} of {_usd(limit)} spent (80% of the limit). At 85% no new work ticket starts"
+            try:
+                autonomous.log_event(rt, umbrella, "limit", text, usd=lvl.spent)
+            except LookupError:
+                return
+            _add_note(engine, umbrella, note_id, text)
     if contract is None:
         return  # no contract yet: no estimate to read, and no ticket that is not the first
     opened = cdata.get("opened") if isinstance(cdata.get("opened"), dict) else {}
-    lvl = level(engine, umbrella)
     est = estimates_of(engine, umbrella)
     work = [n for n in integration.sub_numbers(engine, umbrella) if n != contract_ticket]
     for n in work:
@@ -233,16 +243,6 @@ def pass_(rt: Any, umbrella: int) -> None:
             spent = lvl.costs.get(n, 0.0)
             if _add_estimate(rt, umbrella, n, round(over, 2), f"cost more than expected: {_usd(spent)} spent against {_usd(estimate_total(est[n]))}"):
                 est[n].append({"usd": round(over, 2)})
-    limit = lvl.limit
-    if limit and lvl.ratio >= WARN:
-        note_id = f"p80:{limit:g}"
-        if not any(n.get("id") == note_id for n in read(engine, umbrella).get("notes", [])):
-            text = f"{_usd(lvl.spent)} of {_usd(limit)} spent (80% of the limit). At 85% no new work ticket starts"
-            try:
-                autonomous.log_event(rt, umbrella, "limit", text, usd=lvl.spent)
-            except LookupError:
-                return
-            _add_note(engine, umbrella, note_id, text)
     if cdata.get("opened_done") and not any(n.get("id") == "start" for n in read(engine, umbrella).get("notes", [])):
         total = lvl.spent + sum(estimate_total(est.get(n, [])) for n in work)
         text = f"{len(work)} ticket{'s' if len(work) != 1 else ''}, about {_usd(total)}, limit {_usd(limit or 0)}, {len(contract.promises)} promise{'s' if len(contract.promises) != 1 else ''}"

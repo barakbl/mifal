@@ -863,6 +863,31 @@ def compare(contract: UmbrellaContract, results: dict[str, PromiseResult]) -> di
     return out
 
 
+def _report_no_lock(rt: Any, git: Any, umbrella: int, branch: str, worktree: Path) -> None:
+    """The contract ticket is merged but there is no lock: when the file is missing or does not parse, that is not going to
+    mend by itself, so say it once (log row and `blocked`, which the Inbox shows). A git error is a silent retry."""
+    st = integration.state(rt.engine, umbrella)
+    ticket = st.get("contract_ticket")
+    if not isinstance(ticket, int) or not integration.merged_into_branch(rt.index, ticket, branch):
+        return
+    try:
+        text = git.show_file(f"origin/{branch}", contract_path(umbrella), worktree)
+    except Exception as exc:  # noqa: BLE001 - a git error is tried again at the next pass
+        log.info("umbrella %s: could not read the contract: %s", umbrella, exc)
+        return
+    if text is None:
+        errors = [f"the shared branch has no {contract_path(umbrella)}"]
+    else:
+        try:
+            parse(text)
+            return
+        except Exception as exc:  # noqa: BLE001 - the parse errors are the reason
+            errors = [f"the contract does not parse: {exc}"]
+    from . import umbrella_tickets  # late: it imports this module
+
+    umbrella_tickets._blocked(rt, umbrella, errors)  # noqa: SLF001
+
+
 async def on_pass(rt: Any, umbrella: int, branch: str) -> None:
     """Called at every pass of the umbrella's flow: take the lock, write accepted changes, and once, compare."""
     from .. import autonomous  # late: it imports the runtime
@@ -872,6 +897,7 @@ async def on_pass(rt: Any, umbrella: int, branch: str) -> None:
     if git is None or not worktree.is_dir():
         return
     if not await asyncio.to_thread(ensure_lock, rt.engine, rt.index, git, umbrella, worktree):
+        await asyncio.to_thread(_report_no_lock, rt, git, umbrella, branch, worktree)
         return
     await write_accepted(rt, umbrella, branch)
     from . import umbrella_tickets  # late: it imports this module

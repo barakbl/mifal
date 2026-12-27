@@ -120,7 +120,7 @@ Code: `runtime/umbrella_tickets.py` (opening), `runtime/umbrella_money.py` (esti
   | 100% | nothing new starts, and the umbrella is an Inbox item for the owner ("reached its limit") |
 
   Only runs that have not started are held. A run in flight and a merge finish, so the spend can pass the limit a little. Each held ticket gets one `limit` row in the log per limit value.
-- **Raising the limit** is `POST /api/repos/{repo}/umbrella/{n}/limit` with `{limit_usd}` (owner only: a mifal agent gets 403; 409 `not_autonomous`, 409 `limit_not_higher`). It works with the toggle off. The raised value is kept apart (`umbrella_money:<n>`); the log gets a `limit` row. There is no page for it before #1535.
+- **Raising the limit** is `POST /api/repos/{repo}/umbrella/{n}/limit` with `{limit_usd}` (owner only: a mifal agent gets 403; 409 `not_autonomous`, 409 `limit_not_higher`, 409 `not_started` when the umbrella has no run to log to yet; 503 `runtime_off`). It works with the toggle off. The raised value is kept apart (`umbrella_money:<n>`); the log gets a `limit` row. There is no page for it before #1535.
 - **One message at the start,** once the tickets are open: `9 tickets, about $62, limit $150, 43 promises` (the work tickets, what was spent plus their estimates, the limit, the promises). The 80% message and this one go to the chat when it is set up (`chat/notify.py`, `on_umbrella_notes`, with the switch of a stuck umbrella).
 - **The log** (`GET .../umbrella/{n}/log`) also answers `spent_usd` and `estimates` (`ticket`, `usd`, `spent_usd`).
 

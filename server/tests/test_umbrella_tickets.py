@@ -386,3 +386,46 @@ def test_a_goal_without_tickets_gives_a_contract_then_linked_tickets_with_estima
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+def test_a_failure_between_saving_a_number_and_linking_it_is_mended_at_the_next_pass(tmp_path, monkeypatch):
+    from mifal.runtime.ports import GitHubError
+
+    async def main():
+        h, _ = await ready(tmp_path)
+        out = await autonomous.start(ctx_of(h), req())
+        text = contract(promise("C1", []), "new_tickets:\n" + row("T1", promises="[C1]"))
+        wt = await put_contract(h, out, text, {"test_move.py": RED}, monkeypatch)
+        assert uc.ensure_lock(h.engine, h.rt.index, h.rt.ports.git, out.umbrella, wt)
+        real = h.gh.add_sub_issue
+        calls: list[int] = []
+
+        def flaky(parent: int, child: int):
+            if not calls:
+                calls.append(child)
+                raise GitHubError("down")
+            return real(parent, child)
+
+        monkeypatch.setattr(h.gh, "add_sub_issue", flaky)
+        assert not await ut.open_missing(h.rt, out.umbrella)
+        assert "opened_done" not in uc.read(h.engine, out.umbrella) and "blocked" not in uc.read(h.engine, out.umbrella)
+        assert await ut.open_missing(h.rt, out.umbrella)
+        [issue] = marker_issues(h, out.umbrella)
+        assert issue.number in {s.number for s in h.gh.list_sub_issues(out.umbrella)}
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_merged_contract_ticket_with_no_contract_file_says_so_once(tmp_path, monkeypatch):
+    async def main():
+        h, _ = await ready(tmp_path)
+        out = await autonomous.start(ctx_of(h), req())
+        monkeypatch.setattr(integration, "merged_into_branch", lambda index, ticket, branch: ticket == out.contract_ticket)
+        await uc.on_pass(h.rt, out.umbrella, out.branch)
+        await uc.on_pass(h.rt, out.umbrella, out.branch)
+        assert "has no" in uc.read(h.engine, out.umbrella)["blocked"]
+        assert len([e for e in autonomous.read_log(h.rt, out.umbrella) if "could not be opened" in e.text]) == 1
+        await h.rt.stop()
+
+    asyncio.run(main())

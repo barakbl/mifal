@@ -110,7 +110,9 @@ async def open_missing(rt: Any, umbrella: int) -> bool:
     except GitHubError as exc:
         log.info("umbrella %s: could not read the sub-issues: %s", umbrella, exc)
         return False
-    errors = umbrella_contract.check_rules(contract, [s.number for s in subs])
+    # numbers saved in `opened` count as tickets even when their sub-issue link is still missing (a crash between the two)
+    saved = [n for n in (data.get("opened") or {}).values() if isinstance(n, int)]
+    errors = umbrella_contract.check_rules(contract, [s.number for s in subs] + saved)
     if errors:
         _blocked(rt, umbrella, errors)
         return False

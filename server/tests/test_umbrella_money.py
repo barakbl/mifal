@@ -236,3 +236,15 @@ def test_the_log_view_shows_the_limit_the_spent_money_and_the_estimates(tmp_path
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+def test_the_80_percent_message_comes_without_a_locked_contract(tmp_path):
+    async def main():
+        h, (a,) = await ready(tmp_path, 1)
+        out = await autonomous.start(ctx_of(h), req([a], limit_usd=100.0))
+        spend(h, out.umbrella, 81)
+        money.pass_(h.rt, out.umbrella)
+        assert [n["id"] for n in money.read(h.engine, out.umbrella)["notes"]] == ["p80:100"]
+        await h.rt.stop()
+
+    asyncio.run(main())

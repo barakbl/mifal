@@ -36,11 +36,17 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
               example: {detail: 'error: a mifal agent may not do this. next: ask the person to do it', reason: agent_refused}
         '409':
-          description: not_autonomous or limit_not_higher
+          description: not_autonomous, limit_not_higher or not_started (the umbrella has no run to log to yet)
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
               example: {detail: 'error: the limit is already $150. next: give a higher number', reason: limit_not_higher}
+        '503':
+          description: The runtime is off
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: the runtime is disabled. next: start mifal serve with the runtime on', reason: runtime_off}
         '422':
           description: The body is invalid
           content:
