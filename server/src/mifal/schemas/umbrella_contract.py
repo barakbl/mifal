@@ -27,9 +27,34 @@ class TestRule(BaseModel):
     run: str
 
 
+class NewTicket(BaseModel):
+    """A ticket the contract says is missing (#1529): mifal opens it once the contract is in the shared branch."""
+
+    key: str
+    title: str
+    text: str
+    #: other new tickets (their keys) or tickets of the umbrella (numbers)
+    blocked_by: list[str | int] = Field(default_factory=list)
+    promises: list[str] = Field(default_factory=list)
+    estimate_usd: float | None = None
+    why: str = ""
+    line: int = 0
+
+
+class TicketEstimate(BaseModel):
+    """The contract's own number for a ticket that is given (or new), with its reason."""
+
+    ticket: int
+    usd: float
+    why: str
+    line: int = 0
+
+
 class UmbrellaContract(BaseModel):
     promises: list[Promise]
     tests: list[TestRule] = Field(default_factory=list)
+    new_tickets: list[NewTicket] = Field(default_factory=list)
+    estimates: list[TicketEstimate] = Field(default_factory=list)
 
 
 class PromiseResult(BaseModel):

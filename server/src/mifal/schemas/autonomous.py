@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-LogKind = Literal["start", "decided", "set_aside", "contract", "estimate", "gate"]
+LogKind = Literal["start", "decided", "set_aside", "contract", "estimate", "gate", "limit"]
 CheckId = Literal["test_command", "base_green", "author_ok"]
 
 
@@ -72,7 +72,23 @@ class UmbrellaLogEntry(BaseModel):
     usd: float | None = None
 
 
+class UmbrellaEstimate(BaseModel):
+    """What a ticket is expected to cost (the sum of its estimate rows) and what it has cost."""
+
+    ticket: int
+    usd: float
+    spent_usd: float
+
+
 class UmbrellaLog(BaseModel):
     autonomous: bool
     limit_usd: float | None = None
+    spent_usd: float | None = None
+    estimates: list[UmbrellaEstimate] = Field(default_factory=list)
     entries: list[UmbrellaLogEntry] = Field(default_factory=list)
+
+
+class RaiseLimitRequest(BaseModel):
+    """`POST /umbrella/{n}/limit`: the new limit in dollars (owner only)."""
+
+    limit_usd: float = Field(gt=0, le=10000)

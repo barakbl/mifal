@@ -34,6 +34,7 @@ log = logging.getLogger("mifal.chat")
 STORE_KEY = "chat_attention"
 #: what was sent about the manager's automatic actions: per repo the newest event seen and the causes already told
 ACTIONS_KEY = "chat_manager_actions"
+NOTES_KEY = "chat_umbrella_notes"
 KEEP_CAUSES = 200
 #: attention kind -> the ChatSettings switch
 SWITCHES = {
@@ -454,6 +455,42 @@ class Notifier:
             if changed:
                 data["repos"] = repos
                 set_setting(engine, ACTIONS_KEY, data)
+
+    async def on_umbrella_notes(
+        self, services: dict[str, ChatService], allowed: Callable[[str], frozenset[str]], switches: dict[str, bool],
+    ) -> None:
+        """#1529: the notes an autonomous umbrella leaves in its money row (the start message, the 80% message), each told
+        once. The ids sent are kept in the home settings, so a restart sends nothing twice. It follows the same switch as a
+        stuck umbrella. Never raises for a chat that fails."""
+        if not services:
+            return
+        from ..runtime import umbrella_money
+
+        async with self._lock:
+            engine = home_engine(self.hub.home)
+            raw = get_setting(engine, NOTES_KEY)
+            sent: list[str] = [str(x) for x in raw] if isinstance(raw, list) else []
+            targets = [(n, c) for n in services for c in sorted(allowed(n))]
+            changed = False
+            for ctx in self.hub.contexts():
+                try:
+                    found = await self.hub._io(  # noqa: SLF001
+                        lambda e=ctx.engine: [(n, umbrella_money.read(e, n).get("notes", [])) for n in umbrella_money.umbrellas_with_notes(e)])
+                except Exception:  # noqa: BLE001 - a repo without the tables is skipped
+                    log.exception("chat: could not read the umbrella notes of repo %s", ctx.id)
+                    continue
+                for number, notes in found:
+                    for note in notes:
+                        key = f"{ctx.id}|{number}|{note.get('id')}"
+                        if key in sent:
+                            continue
+                        if not switches.get("umbrella_stuck") or not targets:
+                            continue
+                        sent.append(key)
+                        changed = True
+                        await self._deliver({"msgs": [], "failed": []}, Reply(f"💵 Umbrella #{number}: {_cut(str(note.get('text') or ''), 300)}"), services, targets)
+            if changed:
+                set_setting(engine, NOTES_KEY, sent[-KEEP_CAUSES * 5:])
 
     async def _resolve(self, data: dict[str, Any], current: dict[str, AttentionItem],
                        services: dict[str, ChatService]) -> None:

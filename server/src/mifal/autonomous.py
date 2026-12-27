@@ -30,15 +30,15 @@ from .runtime.status_comment import UMBRELLA_MARKER
 from .runtime.sync import pick_default_workflow, seed_issue
 from .settings import load_settings
 from .schemas import (
-    MAX_NEW_ISSUE_TITLE, AutonomousStart, AutonomousStartRequest, MoveIssueRequest, StartCheck, TicketText, UmbrellaLog,
-    UmbrellaLogEntry,
+    MAX_NEW_ISSUE_TITLE, AutonomousStart, AutonomousStartRequest, MoveIssueRequest, StartCheck, TicketText, UmbrellaEstimate,
+    UmbrellaLog, UmbrellaLogEntry,
 )
 
 log = logging.getLogger("mifal.runtime")
 
 TOGGLE = "mifal-1522-autonomous-umbrella"
 KEY_PREFIX = "autonomous_start:"
-KINDS = ("start", "decided", "set_aside", "contract", "estimate", "gate")
+KINDS = ("start", "decided", "set_aside", "contract", "estimate", "gate", "limit")
 
 
 class StartError(Exception):
@@ -97,7 +97,16 @@ def log_view(rt: Any, umbrella: int) -> UmbrellaLog:
     st = integration.state(rt.engine, umbrella)
     if st.get("mode") != integration.INTEGRATED or st.get("autonomous") is not True:
         return UmbrellaLog(autonomous=False)
-    return UmbrellaLog(autonomous=True, limit_usd=st.get("limit_usd"), entries=read_log(rt, umbrella))
+    from .runtime import umbrella_money  # late: it imports the runtime
+
+    lvl = umbrella_money.level(rt.engine, umbrella)
+    estimates = [
+        UmbrellaEstimate(ticket=t, usd=umbrella_money.estimate_total(rows), spent_usd=lvl.costs.get(t, 0.0))
+        for t, rows in sorted(umbrella_money.estimates_of(rt.engine, umbrella).items())
+    ]
+    return UmbrellaLog(
+        autonomous=True, limit_usd=lvl.limit, spent_usd=lvl.spent, estimates=estimates, entries=read_log(rt, umbrella),
+    )
 
 
 # ------------------------------------------------------------------ the checks
@@ -256,13 +265,23 @@ class _Start:
 
 
 def _contract_body(goal: str, tickets: list[int], umbrella: int) -> str:
-    listed = "\n".join(f"- #{n}" for n in tickets) or "- (none yet: say which tickets are needed)"
+    listed = "\n".join(f"- #{n}" for n in tickets) or "- (none yet: list what is needed in `new_tickets`)"
     return (
         f"{contract_marker(umbrella)}\n"
         f"The contract ticket of the autonomous umbrella #{umbrella}. It runs first.\n\n## Goal\n\n{goal}\n\n"
-        f"## Tickets that wait for this one\n\n{listed}\n\n## What to write\n\n"
-        "What must be true at the end, as `docs/contract/<umbrella>/contract.yaml` in the shared branch, with the tests it "
-        "points to, and which tickets are needed (see docs/autonomous-umbrella.md).\n"
+        f"## Tickets that wait for this one\n\n{listed}\n\n## What to do\n\n"
+        "1. Read the goal, the tickets above and a design if one is linked in the goal.\n"
+        f"2. Write the contract as `docs/contract/{umbrella}/contract.yaml` in the shared branch, and the tests its promises "
+        "point to (see docs/autonomous-umbrella.md). A `new` promise's test must fail today; a `stays` promise's must pass. "
+        "Import the code under test inside the test function, not at the top of the file.\n"
+        "3. List the tickets that are missing in the same file, under `new_tickets:` (at most 20). Every promise needs a ticket "
+        "in `tickets:` or in the `promises:` of a row of `new_tickets:`. A row has `key`, `title`, `text`, and optionally "
+        "`blocked_by` (keys or issue numbers), `promises` and `estimate_usd` with `why`. mifal opens them when this ticket is "
+        "in the shared branch; the tickets above are never changed.\n"
+        "4. Estimates: give `estimate_usd` and `why` only when you expect a ticket to cost clearly more or less than the typical "
+        "cost of a ticket in this repo (for a given ticket, an `estimates:` row with `ticket`, `usd`, `why`).\n\n"
+        "```yaml\nnew_tickets:\n  - key: T1\n    title: Move a note to another folder\n    text: What it must do, in a few lines\n"
+        "    blocked_by: []\n    promises: [C1]\n    estimate_usd: 8\n    why: touches the store and the UI\n```\n"
     )
 
 

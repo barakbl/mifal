@@ -259,24 +259,38 @@ def _ticket_items(ctx: RepoContext, name: str, grouped: set[tuple[str, str, int]
 
 
 def _umbrella_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
-    """An integrated umbrella whose final stage is stuck waits for the owner (reset the fix rounds, or take over)."""
-    stuck = [n for n in integration.integrated_umbrellas(ctx.engine) if integration.phase_of(ctx.engine, n) == "stuck"]
-    if not stuck:
+    """An integrated umbrella whose final stage is stuck waits for the owner (reset the fix rounds, or take over). So does an
+    autonomous umbrella that reached its limit (#1529: nothing new starts) or whose contract can't open its tickets."""
+    from .runtime import umbrella_contract, umbrella_money
+
+    why: dict[int, tuple[str, str]] = {}  # umbrella -> (what changes the id, the text)
+    for n in integration.integrated_umbrellas(ctx.engine):
+        st = integration.state(ctx.engine, n)
+        if st.get("phase") == "stuck":
+            failure = str(st.get("failure") or "").strip()
+            why[n] = (failure, f"Umbrella #{n} is stuck" + (f": {failure}" if failure else ""))
+        elif st.get("autonomous") is True and st.get("phase") != "done":
+            lvl = umbrella_money.level(ctx.engine, n)
+            blocked = str(umbrella_contract.read(ctx.engine, n).get("blocked") or "").strip()
+            if lvl.name == "all" and lvl.limit:
+                text = f"Umbrella #{n} reached its limit: ${lvl.spent:.2f} of ${lvl.limit:g}. Nothing new starts"
+                why[n] = (f"limit{lvl.limit:g}", text)
+            elif blocked:
+                why[n] = (blocked, f"Umbrella #{n}: {blocked}")
+    if not why:
         return []
     with Session(ctx.engine) as s:
-        issues = {n: s.get(IssueRow, n) for n in stuck}
+        issues = {n: s.get(IssueRow, n) for n in why}
     out: list[AttentionItem] = []
-    for number in stuck:
+    for number, (cause, text) in why.items():
         issue = issues[number]
-        failure = str(integration.state(ctx.engine, number).get("failure") or "").strip()
         run = ctx.runtime.index.latest_for_issue(number) if ctx.runtime is not None else None
         wf = issue.workflow_id if issue is not None else None
         link = repo_link(ctx.id, f"/runs/{run.ticket}/{run.seq}") if run is not None else repo_link(ctx.id, f"/w/{wf}" if wf else "")
         out.append(AttentionItem(
-            id=_id("umbrella_stuck", ctx.id, number, hashlib.sha1(failure.encode()).hexdigest()[:8]), kind="umbrella_stuck",
+            id=_id("umbrella_stuck", ctx.id, number, hashlib.sha1(cause.encode()).hexdigest()[:8]), kind="umbrella_stuck",
             repo=ctx.id, repo_name=name, workflow=wf, issue_number=number, title=issue.title if issue is not None else "",
-            run_seq=run.seq if run is not None else None, summary=f"Umbrella #{number} is stuck" + (f": {failure}" if failure else ""),
-            action="open_board", link=link,
+            run_seq=run.seq if run is not None else None, summary=text, action="open_board", link=link,
         ))
     return out
 

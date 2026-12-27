@@ -1,0 +1,90 @@
+openapi: 3.1.0
+info:
+  title: Raise the limit of an autonomous umbrella
+  version: '1'
+  description: Only additions. The log answer gets spent_usd and estimates, and the log gets the kind limit.
+paths:
+  /api/repos/{repo}/umbrella/{number}/limit:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: app}
+      - {name: number, in: path, required: true, schema: {type: integer, minimum: 1}, example: 80}
+    post:
+      summary: Raise the dollar limit (owner only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LimitRequest'}
+            example: {limit_usd: 200}
+      responses:
+        '200':
+          description: The log view with the new limit
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Log'}
+              example: {autonomous: true, limit_usd: 200, spent_usd: 128.4, estimates: [{ticket: 82, usd: 9, spent_usd: 4.1}], entries: [{id: e1, at: '2026-12-27T10:00:00+00:00', kind: limit, text: 'Limit raised from $150 to $200', ticket: null, usd: 200}]}
+        '401':
+          description: The owner key is needed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: only the owner can do this. next: reload this page and connect this browser, or run mifal open', reason: owner_key_needed}
+        '403':
+          description: Called by a mifal agent
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: a mifal agent may not do this. next: ask the person to do it', reason: agent_refused}
+        '409':
+          description: not_autonomous or limit_not_higher
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: the limit is already $150. next: give a higher number', reason: limit_not_higher}
+        '422':
+          description: The body is invalid
+          content:
+            application/json:
+              schema: {type: object}
+              example: {detail: [{loc: [body, limit_usd], msg: Input should be greater than 0, type: greater_than}]}
+components:
+  schemas:
+    LimitRequest:
+      type: object
+      required: [limit_usd]
+      properties:
+        limit_usd: {type: number, exclusiveMinimum: 0, maximum: 10000}
+    Error:
+      type: object
+      required: [detail, reason]
+      properties:
+        detail: {type: string}
+        reason: {type: string}
+    Log:
+      type: object
+      required: [autonomous, entries, estimates]
+      properties:
+        autonomous: {type: boolean}
+        limit_usd: {type: [number, 'null']}
+        spent_usd: {type: [number, 'null']}
+        estimates:
+          type: array
+          items:
+            type: object
+            required: [ticket, usd, spent_usd]
+            properties:
+              ticket: {type: integer}
+              usd: {type: number}
+              spent_usd: {type: number}
+        entries:
+          type: array
+          items:
+            type: object
+            required: [at, kind, text]
+            properties:
+              id: {type: [string, 'null']}
+              at: {type: string}
+              kind: {type: string, enum: [start, decided, set_aside, contract, estimate, gate, limit]}
+              text: {type: string}
+              ticket: {type: [integer, 'null']}
+              usd: {type: [number, 'null']}
