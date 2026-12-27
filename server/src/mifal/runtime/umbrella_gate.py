@@ -216,7 +216,7 @@ async def _measure(rt: Any, number: int, branch: str, head: str, row: dict[str, 
                         if _is_promise_test(tid, covered):
                             continue  # a promise's own test: the promise is the problem
                         problems.append(_problem(f"test:{tid}", "test", f"Red test: {tid}", _excerpt(tail, tid), files=[tid.split("::")[0]]))
-                    if len(problems) == before and "&&" in command:
+                    if len(problems) == before and _chained(command):
                         # nothing new is red, so the command counts as passed: but a chained command stopped at the red part
                         problems.append(_problem(f"rest:{command}", "not_checked", f"The rest of `{command[:80]}` did not run: its first part is red", tail, state="not_checked"))
                 elif base["known"] and not base["ok"]:
@@ -238,6 +238,19 @@ async def _measure(rt: Any, number: int, branch: str, head: str, row: dict[str, 
         except Exception:  # noqa: BLE001
             log.warning("could not remove %s", root, exc_info=True)
     return problems, base_red
+
+
+_SETUP_WORDS = frozenset({"cd", "export", "source", "."})
+
+
+def _chained(command: str) -> bool:
+    """True when more than one real command is chained with `&&` (a `cd x &&` or `source env &&` setup part does not count)."""
+    real = 0
+    for part in command.split("&&"):
+        words = part.strip().strip("()").strip().split(None, 1)
+        if words and words[0] not in _SETUP_WORDS:
+            real += 1
+    return real > 1
 
 
 def _excerpt(output: str, test_id: str) -> str:

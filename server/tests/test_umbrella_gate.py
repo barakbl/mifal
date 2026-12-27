@@ -327,6 +327,35 @@ def test_a_chained_command_that_stopped_at_its_red_first_part_is_not_green(tmp_p
     asyncio.run(main())
 
 
+@pytest.mark.parametrize("command,chained", [
+    ("cd server && uv run pytest -q", False),
+    ("source .venv/bin/activate && pytest", False),
+    ("export A=1 && cd x && pytest", False),
+    ("pytest", False),
+    ("(cd server && pytest) && (cd web && npm test)", True),
+    ("pytest && npm test", True),
+])
+def test_only_a_command_that_chains_real_commands_is_flagged(command, chained):
+    assert gate._chained(command) is chained  # noqa: SLF001
+
+
+def test_a_cd_before_the_one_command_with_an_old_red_test_can_end_green(tmp_path, monkeypatch):
+    async def main():
+        cmd = 'cd . && echo "FAILED tests/test_old.py::test_x - boom"; exit 1'
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch, command=cmd, test=GREEN)
+
+        async def on_base(rt: Any, number: int, command: str, cache: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
+            return {"known": True, "ok": False, "ids": ["tests/test_old.py::test_x"]}
+
+        monkeypatch.setattr(gate, "_on_base", on_base)
+        assert await integration.advance(h.rt, out.umbrella) == "your_turn"
+        end = end_of(h, out.umbrella)
+        assert end["reason"] == "green" and end["base_red"] == ["tests/test_old.py::test_x"] and end["problems"] == []
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def kept(monkeypatch: Any, nodes: list[Any], why: str | None = None) -> None:
     monkeypatch.setattr(gate, "_kept_nodes", lambda rt, number: (nodes, why))
 
