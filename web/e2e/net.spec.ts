@@ -78,6 +78,10 @@ async function shoot(page: Page, requirement: string, screen: string, state: str
 
 test.describe('safety net', () => {
   test.describe.configure({ mode: 'serial' }) // the tests merge into one shots index.json
+  // stubBoard's route.fetch() may still be in flight (the board polls) when a test ends
+  test.afterEach(async ({ page }) => {
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
   test.skip(({ isMobile }) => isMobile, 'it resizes to 360 px itself')
 
   test('R1 Build safety net dialog: default (whole repo)', async ({ page }) => {
