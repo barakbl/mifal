@@ -118,6 +118,15 @@ class BlockerRef(BaseModel):
     title: str = ""
 
 
+class CardAutonomous(BaseModel):
+    """The card of an open autonomous umbrella (#1535): its promises, whether it waits for the owner, and its own run (its page)."""
+
+    promises_met: int | None = None  # None before the contract is locked
+    promises_total: int | None = None
+    your_turn: bool = False
+    run_seq: int | None = None
+
+
 class BoardCard(BaseModel):
     number: int
     title: str
@@ -202,6 +211,8 @@ class BoardCard(BaseModel):
     #: umbrella that does not, None elsewhere; the umbrella's phase ("subs", "checks", "merging", ...) and its branch
     umbrella_mode: Literal["separate", "integrated"] | None = None
     umbrella_phase: str | None = None
+    #: only on the card of an open autonomous umbrella
+    autonomous: CardAutonomous | None = None
     umbrella_branch: str | None = None
     #: run as one, once the final PR exists: the PR, and how many sub-tickets are in the branch (`branch_total` = all of them)
     final_pr: FinalPr | None = None

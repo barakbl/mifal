@@ -747,6 +747,57 @@ def test_fix_turns_chosen_rows_and_words_into_tickets_and_the_loop_goes_on(tmp_p
     asyncio.run(main())
 
 
+def test_the_result_says_what_is_happening_the_promises_and_the_expected_cost(tmp_path, monkeypatch):
+    async def main():
+        h, out, t, merged = await gate_ready(
+            tmp_path, monkeypatch, promises=promise("C1", []) + promise("C9", [], "person: open a note and read it"), tests={"test_move.py": RED},
+            cover="[C1, C9]")
+        before = result.result(h.rt, out.umbrella)
+        assert before["phase"] == "checks" and before["now"].startswith("Gate, round") and before["ended_at"] is None
+        assert before["started_at"] and before["promises"]["total"] == 2
+        await your_turn(h, out, merged)
+        r = result.result(h.rt, out.umbrella)
+        assert r["now"].startswith("Your turn") and r["ended_at"] and r["pr"] and r["pr_url"]
+        assert r["promises"] == {"total": 2, "met": 0, "built": 1, "person": 1, "unchecked": 0, "checked_at": "round 3"}
+        assert all(x["state"] == "not_met" for x in r["problems"]) and all("doing" in x and "run_seq" in x for x in r["tickets"])
+        assert r["expected_usd"] is None or r["expected_usd"] >= r["spent_usd"]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_owner_can_send_back_a_promise_for_a_person_and_an_unknown_row_is_refused(tmp_path, monkeypatch):
+    async def main():
+        h, out, t, merged = await gate_ready(
+            tmp_path, monkeypatch, promises=promise("C1", []) + promise("C9", [], "person: open a note and read it"), tests={"test_move.py": RED},
+            cover="[C1, C9]")
+        await your_turn(h, out, merged)
+        for bad in ("person:C1", "person:C77", "aside:7", "aside:x"):  # C1 has a test of its own: not a promise for a person
+            with pytest.raises(result.GateError) as exc:
+                await result.fix(h.rt, out.umbrella, [bad], "")
+            assert exc.value.reason == "unknown_row"
+        await result.fix(h.rt, out.umbrella, ["person:C9"], "")
+        assert integration.phase_of(h.engine, out.umbrella) == "fixing"
+        groups = gate.read(h.engine, out.umbrella)["plan"]["groups"]
+        assert any("C9" in g["title"] for g in groups)
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_set_aside_ticket_the_owner_chose_is_tried_again(tmp_path, monkeypatch):
+    async def main():
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch)
+        await your_turn(h, out, merged)
+        monkeypatch.setattr(never_ask, "set_aside_of", lambda engine, n: {t: {"seq": 4, "reason": "it failed twice"}})
+        await result.fix(h.rt, out.umbrella, [f"aside:{t}"], "")
+        plan = gate.read(h.engine, out.umbrella)["plan"]
+        assert plan["retry"] == {str(t): 4}
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_fix_at_the_limit_is_refused(tmp_path, monkeypatch):
     async def main():
         h, out, t, merged = await gate_ready(tmp_path, monkeypatch)
@@ -1075,6 +1126,69 @@ def test_a_rehearsal_from_the_goal_to_merged_with_a_question_a_set_aside_ticket_
         assert [o.outcome for o in line.outcomes if o.number == out.umbrella] == ["merging"]
         await until(h, lambda: h.gh.get_pr(pr.number).state == "merged" and not h.rt._stages)  # noqa: SLF001
         await advance_to(h, out.umbrella, "done")  # the fake GitHub merges only the PR, not the git branch: the PR state is the proof
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+# -- the page (#1535): promises before the first round, the card, the inbox link, the merge state of a ticket ----
+
+
+def test_the_promises_come_from_the_newest_stored_results_before_a_round_and_while_fixing(tmp_path, monkeypatch):
+    from mifal.runtime import umbrella_progress
+
+    async def main():
+        h, out, t, merged = await gate_ready(
+            tmp_path, monkeypatch, promises=promise("C1", []) + promise("C2", []), tests={"test_move.py": RED}, cover="[C1, C2]")
+        gate.update(h.engine, out.umbrella, lambda d: d.pop("current", None))  # `fixing`: the plan was saved, `current` is gone
+        uc.store_results(h.engine, out.umbrella, "c0ffee", {"C1": uc.PromiseResult(state="met"), "C2": uc.PromiseResult(state="not_met")})
+        for phase in ("subs", "fixing"):
+            p = umbrella_progress.promises(h.rt, out.umbrella, {"phase": phase}, gate.read(h.engine, out.umbrella), out.branch)
+            assert (p["total"], p["met"], p["unchecked"]) == (2, 1, 0) and p["checked_at"] == "the last check"
+            assert umbrella_progress.card_counts(h.engine, out.umbrella, {"phase": phase}) == (1, 2)
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_ticket_whose_merge_failed_says_so_and_the_status_line_counts_only_running_fix_tickets(tmp_path, monkeypatch):
+    from mifal.runtime import umbrella_progress
+
+    latest = SimpleNamespace(seq=3, status="succeeded")
+    rt = SimpleNamespace(index=SimpleNamespace(latest_for_issue=lambda n: latest), merge_stage_active=lambda n: False, engine=None)
+    monkeypatch.setattr(merge_manager, "merge_states", lambda engine: {7: "merge_failed", 8: "merging"})
+    assert umbrella_progress.doing(rt, 7, False) == ("merge_failed", 3)
+    assert umbrella_progress.doing(rt, 8, False) == ("merging", 3)
+    assert umbrella_progress.doing(rt, 7, True) == ("", 3)
+    rt.merge_stage_active = lambda n: True
+    assert umbrella_progress.doing(rt, 7, False) == ("merging", 3)
+
+
+def test_the_status_line_tells_running_waiting_and_not_yet_opened_fix_tickets_apart():
+    from mifal.runtime import umbrella_progress as up
+
+    assert up.fixing_text(2, 3, 3) == "Gate, round 2: 3 fix tickets are running"
+    assert up.fixing_text(2, 1, 0) == "Gate, round 2: 1 fix ticket is waiting or merging"
+    assert up.fixing_text(2, 0, 0) == "Gate, round 2: opening fix tickets"
+
+
+def test_the_board_card_and_the_inbox_link_point_at_the_umbrellas_own_page(tmp_path, monkeypatch):
+    from mifal.board import _flag_autonomous
+    from mifal.schemas import BoardCard
+
+    async def main():
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch, test=GREEN)
+        assert await integration.advance(h.rt, out.umbrella) == "your_turn"
+        card = BoardCard(
+            number=out.umbrella, title="u", url="", state="open", labels=[], author=None, assignees=[], created_at="", updated_at="",
+            column="ready", umbrella=True)
+        _flag_autonomous([card], {out.umbrella: integration.state(h.engine, out.umbrella)}, h.engine)
+        assert card.autonomous is not None and card.autonomous.your_turn is True
+        assert (card.autonomous.promises_met, card.autonomous.promises_total) == (1, 1)
+        [item] = _umbrella_items(ctx_of(h), "test")
+        assert item.kind == "umbrella_turn"
+        if card.autonomous.run_seq is not None:  # the umbrella's own run is its page, never a gate review run
+            assert item.link.endswith(f"/runs/{out.umbrella}/{card.autonomous.run_seq}") and item.run_seq == card.autonomous.run_seq
         await h.rt.stop()
 
     asyncio.run(main())

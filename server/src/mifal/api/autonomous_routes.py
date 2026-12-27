@@ -10,7 +10,7 @@ from .. import autonomous
 from ..runtime import origin, umbrella_contract, umbrella_result
 from ..runtime import integration
 from ..schemas import (
-    AutonomousStart, AutonomousStartRequest, RaiseLimitRequest, UmbrellaDropRequest, UmbrellaFixRequest, UmbrellaLog, UmbrellaResult,
+    AutonomousStart, AutonomousStartRequest, RaiseLimitRequest, StartChecks, UmbrellaDropRequest, UmbrellaFixRequest, UmbrellaLog, UmbrellaResult,
 )
 from ..settings import load_settings
 from ..tailscale import LOGIN_HEADER
@@ -21,13 +21,8 @@ from .runtime_routes import issue_error_response
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
 
 
-@router.post("/umbrella/autonomous")
-async def start_autonomous(body: AutonomousStartRequest, request: Request) -> AutonomousStart:
-    """Create the umbrella and its contract ticket, put them on one shared branch and move the umbrella to Ready. The owner
-    only, and safe to repeat: the same goal and tickets go on where an earlier try stopped."""
-    if from_agent(request):  # the gate refuses an agent only when the owner key is on
-        raise ApiError(403, AGENT_REFUSED, "agent_refused")
-    ctx = ctx_of(request)
+def _start_gates(ctx: Any) -> None:
+    """The refusals the start and the checks share: toggle, umbrellas, runtime."""
     if not autonomous.toggle_on(ctx):
         raise ApiError(
             404, "error: autonomous umbrellas are off. next: turn on mifal-1522-autonomous-umbrella on the Toggles page",
@@ -37,6 +32,31 @@ async def start_autonomous(body: AutonomousStartRequest, request: Request) -> Au
         raise ApiError(409, "error: umbrellas are off. next: turn on mifal-167-umbrellas on the Toggles page", "umbrellas_off")
     if ctx.runtime is None:
         raise ApiError(503, "error: the runtime is disabled. next: start mifal serve with the runtime on", "runtime_off")
+
+
+@router.get("/umbrella/autonomous/checks")
+def start_checks(request: Request) -> StartChecks:
+    """The checks before a start and the board it would run on. It creates nothing (plain `def`: it reads GitHub)."""
+    ctx = ctx_of(request)
+    _start_gates(ctx)
+    try:
+        return autonomous.checks_view(ctx)
+    except autonomous.StartError as exc:
+        raise ApiError(exc.status, exc.detail, exc.reason, **exc.extra) from exc
+
+
+@router.post("/umbrella/autonomous")
+async def start_autonomous(body: AutonomousStartRequest, request: Request) -> AutonomousStart:
+    """Create the umbrella and its contract ticket, put them on one shared branch and move the umbrella to Ready. The owner
+    only, and safe to repeat: the same goal and tickets go on where an earlier try stopped."""
+    if from_agent(request):  # the gate refuses an agent only when the owner key is on
+        raise ApiError(403, AGENT_REFUSED, "agent_refused")
+    ctx = ctx_of(request)
+    if body.new_tickets:
+        from .workflow_routes import _check_batch
+
+        _check_batch(body.new_tickets)  # 422: a repeated key, an unknown blocker, a cycle
+    _start_gates(ctx)
     try:
         with origin.acting("owner", request.headers.get(LOGIN_HEADER, "").strip().lower() or "owner"):
             return await autonomous.start(ctx, body)

@@ -324,6 +324,8 @@ class RunDetail(BaseModel):
     story: list[StorySentence] = Field(default_factory=list)
     #: stacked umbrellas: the run below and the runs stacked on top (None / empty when it is not part of a stack)
     stack: RunStack | None = None
+    #: this run's ticket is an autonomous umbrella: the seq of its own run, which is its page (#1535)
+    autonomous_seq: int | None = None
 
 
 class DiffFileStat(BaseModel):

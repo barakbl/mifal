@@ -372,7 +372,7 @@ const FINAL_PR_TEXT: Record<FinalPr['state'], string> = {
 }
 
 /** Run as one: the final PR of an integrated umbrella as a row: "Final PR #964 · CI 6/10 · merges when green". */
-export function FinalPrRow({ pr, repo, number }: { pr: FinalPr; repo?: string | null; number: number }) {
+export function FinalPrRow({ pr, repo, number, yourTurn = false }: { pr: FinalPr; repo?: string | null; number: number; yourTurn?: boolean }) {
   const qc = useQueryClient()
   const retry = useMutation({
     mutationFn: () => api.retryIntegration(repo as string, number),
@@ -388,7 +388,7 @@ export function FinalPrRow({ pr, repo, number }: { pr: FinalPr; repo?: string | 
           <a href={pr.url} target="_blank" rel="noreferrer noopener" aria-label={`Final PR #${pr.number} on GitHub`}
             className="inline-flex items-center font-medium text-brand underline-offset-2 hover:underline max-md:min-h-11">{label}</a>
         ) : <span className="font-medium">{label}</span>}
-        {ci}{' · '}{FINAL_PR_TEXT[pr.state]}
+        {ci}{' · '}{yourTurn && pr.state === 'needs_review' ? 'waits for your decision' : FINAL_PR_TEXT[pr.state]}
       </span>
       {(pr.state === 'stuck' || pr.state === 'closed') && repo && (
         <Button size="sm" variant="outline" className="max-md:h-11" disabled={retry.isPending} onClick={() => retry.mutate()}

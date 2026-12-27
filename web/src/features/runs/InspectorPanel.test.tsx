@@ -28,12 +28,12 @@ const suggestion = (over: Partial<InspectorSuggestion> = {}): InspectorSuggestio
 })
 const record = { ticket: '3', seq: 1, kind: 'umbrella', status: 'waiting', workflow_id: 'default' } as unknown as RunRecord
 
-function setup(r: RunRecord = record) {
+function setup(r: RunRecord = record, autonomous = false) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={['/r/widgets/runs/3/1']}>
-        <Routes><Route path="/r/:repo/runs/:ticket/:seq" element={<InspectorPanel record={r} />} /></Routes>
+        <Routes><Route path="/r/:repo/runs/:ticket/:seq" element={<InspectorPanel record={r} autonomous={autonomous} />} /></Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -41,6 +41,18 @@ function setup(r: RunRecord = record) {
 
 describe('InspectorPanel', () => {
   beforeEach(() => { vi.clearAllMocks(); m.getInspector.mockResolvedValue(view()) })
+
+  it('an autonomous umbrella asks nobody: a closed, read-only note with no Approve, Dismiss, Send note or Check again (#1535)', async () => {
+    m.getInspector.mockResolvedValue(view({
+      suggestions: [suggestion()], notes: [note({ state: 'pending', event_id: null })], mode: 'integrated', phase: 'stuck', branch: 'mifal/umbrella-3',
+    }))
+    setup(record, true)
+    const folded = await screen.findByTestId('inspector-folded')
+    expect(folded.tagName).toBe('DETAILS')
+    expect(folded).not.toHaveAttribute('open')
+    await screen.findByTestId('inspector-suggestion')
+    for (const id of ['inspector-approve', 'inspector-dismiss', 'inspector-send', 'inspector-retry', 'inspector-undo']) expect(screen.queryByTestId(id)).toBeNull()
+  })
 
   it('shows the map, the notes, what it chose not to act on and the journal', async () => {
     setup()

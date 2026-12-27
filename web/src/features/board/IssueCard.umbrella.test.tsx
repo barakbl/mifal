@@ -98,3 +98,32 @@ describe.each([['360 px phone', true], ['desktop', false]])('an integrated umbre
     expect(api.retryIntegration).toHaveBeenCalledWith('acme/widgets', 951)
   })
 })
+
+describe('an autonomous umbrella (#1535)', () => {
+  beforeEach(() => { vi.mocked(useIsMobile).mockReturnValue(true) })
+  const auto = (extra: Partial<NonNullable<BoardCard['autonomous']>> = {}, over: Partial<BoardCard> = {}) =>
+    umbrella({ umbrella_phase: 'subs', final_pr: null, autonomous: { promises_met: 31, promises_total: 43, your_turn: false, run_seq: 4, ...extra }, ...over })
+
+  it('says how many promises are met', () => {
+    renderCard(auto())
+    expect(screen.getByTestId('autonomous-promises')).toHaveTextContent('31 of 43 promises')
+    expect(screen.queryByTestId('autonomous-your-turn')).toBeNull()
+  })
+
+  it('says the contract is being written before it is locked', () => {
+    renderCard(auto({ promises_met: null, promises_total: null }))
+    expect(screen.getByTestId('autonomous-promises')).toHaveTextContent('Contract is being written')
+  })
+
+  it('says Your turn when the result waits, and the final PR waits for the decision', () => {
+    renderCard(auto({ your_turn: true }, { umbrella_phase: 'your_turn', final_pr: finalPr({ state: 'needs_review', ci_done: null, ci_total: null }) }))
+    expect(screen.getByTestId('autonomous-your-turn')).toHaveTextContent('Your turn')
+    expect(screen.getByTestId('final-pr-951')).toHaveTextContent('waits for your decision')
+    expect(screen.getByTestId('final-pr-951')).not.toHaveTextContent('needs your mark')
+  })
+
+  it('a card without the flag has none of it', () => {
+    renderCard(umbrella())
+    expect(screen.queryByTestId('autonomous-951')).toBeNull()
+  })
+})

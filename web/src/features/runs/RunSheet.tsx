@@ -39,7 +39,7 @@ export function RunSheet({ ticket, seq, open, onOpenChange }: RunSheetProps) {
             <MaximizeIcon />Open full page
           </Link>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:px-6" data-testid="run-sheet-scroll">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:px-6" style={{ ["--sheet-bar-bottom" as string]: "0px" }} data-testid="run-sheet-scroll">
           <RunView ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} />
         </div>
       </SheetContent>

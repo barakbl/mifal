@@ -15,6 +15,7 @@ import { FlowStrip } from './FlowStrip'
 import { useRun, useRunBoard, useRunList } from './hooks'
 import { MergeSection } from './MergeSection'
 import { buildFlow, buildMergeStages, defaultExpanded, mergeHeaderState, stepHash, stepIdFromHash } from './lib/model'
+import { AutonomousPage } from '@/features/umbrella/AutonomousPage'
 import { RunChat } from './RunChat'
 import { ResearchDocument } from './ResearchDocument'
 import { RunHeader } from './RunHeader'
@@ -154,8 +155,17 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
   const r = detail.record
   const isResearch = r.status === 'succeeded' && !!detail.workflow?.nodes.some((n) => n.type === 'end' && n.deliver === false)
 
+  const autonomousPage = r.kind === 'umbrella' && detail.autonomous_seq === seq
+  // another run of an autonomous umbrella (a gate review, a fix run): one line to its page
+  const toPage = detail.autonomous_seq != null && detail.autonomous_seq !== seq ? detail.autonomous_seq : null
   return (
     <div className="@container space-y-5" data-testid="run-view" data-run-status={r.status}>
+      {autonomousPage && <AutonomousPage n={Number(ticket)} />}
+      {toPage != null && (
+        <p className="rounded-lg border bg-card px-3 py-2 text-sm" data-testid="to-umbrella-page">
+          This ticket is an autonomous umbrella. <button type="button" className="min-h-11 font-medium underline underline-offset-2 md:min-h-0" onClick={() => onSelectSeq(toPage)}>Open its page</button>
+        </p>
+      )}
       <div className="space-y-5 @lg:grid @lg:grid-cols-[minmax(0,1fr)_26.25rem] @lg:items-start @lg:gap-5 @lg:space-y-0" data-testid="run-summary-grid">
         <RunHeader detail={detail} runs={runs.data ?? []} onSelectSeq={onSelectSeq} onGotoStep={goto} />
         {r.kind !== 'explore' && r.kind !== 'umbrella' && <ChallengerView ticket={ticket} seq={seq} status={r.status} />}

@@ -31,6 +31,8 @@ import { NewTicketBoardStep } from './NewTicketBoardStep'
 import { KickoffChoices } from './KickoffChoices'
 import { developmentBoard, ensureDesignWorkflow, type KickoffChoice } from './kickoff'
 import { AutonomyField } from '@/features/autonomy/AutonomyField'
+import { useFeature } from '@/features/toggles/useFeature'
+import { AutonomousStart, DEFAULT_LIMIT } from './AutonomousStart'
 import { CreatedNotPlacedAlert, type CreatedNotPlaced } from './CreatedNotPlacedAlert'
 import { createdNotPlacedOf } from '@/lib/api/created-not-placed'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
@@ -64,6 +66,7 @@ interface ChatItem {
 }
 
 const MAX_TITLE = 256
+const AUTONOMOUS_TOGGLE = 'mifal-1522-autonomous-umbrella'
 
 /** An existing issue the dialog edits (the planner chat on an existing ticket). */
 export interface EditableIssue { number: number; title: string; body: string }
@@ -116,6 +119,13 @@ export function NewTicketDialog({
   const [confirmTab, setConfirmTab] = useState<string | null>(null) // a filled-in tab waiting for "close this task?"
   const [toggle, setToggle] = useState<ToggleMode>('auto') // "Behind a toggle": auto = the planner decides
   const [step, setStep] = useState<'form' | 'board'>('form') // a new ticket ends with the board step
+  // #1535: "Autonomous" is a second choice of this window, only while its toggle is on (not when editing, not in a kickoff)
+  const autonomousOn = useFeature(AUTONOMOUS_TOGGLE) === true && !issue && !kickoff
+  const [mode, setMode] = useState<'tasks' | 'autonomous'>('tasks')
+  const [ticketsOpen, setTicketsOpen] = useState(false)
+  const [autoGoal, setAutoGoal] = useState('')
+  const [autoLimit, setAutoLimit] = useState(String(DEFAULT_LIMIT))
+  const autonomousMode = autonomousOn && mode === 'autonomous'
   const [board, setBoard] = useState<string | null>(null)
   const [autonomy, setAutonomy] = useState<Autonomy | null>(null) // #622: null = the board's default
   const [choice, setChoice] = useState<KickoffChoice>('run') // kickoff: what happens to the ticket
@@ -172,6 +182,10 @@ export function NewTicketDialog({
       setAcceptanceError(false)
       setToggle('auto')
       setStep('form')
+      setMode('tasks')
+      setTicketsOpen(false)
+      setAutoGoal('')
+      setAutoLimit(String(DEFAULT_LIMIT))
       setBoard(null)
       setChoice('run')
       setKickError(null)
@@ -195,7 +209,7 @@ export function NewTicketDialog({
   }, [open])
 
   const close = () => onOpenChange(false)
-  const requestClose = () => (saveReport?.umbrellaError !== undefined ? close() : (changed || hasBoard) && !busy ? setConfirmClose(true) : close())
+  const requestClose = () => (saveReport?.umbrellaError !== undefined ? close() : (changed || hasBoard || (autonomousMode && autoGoal.trim() !== '')) && !busy ? setConfirmClose(true) : close())
 
   const selectTask = (id: string) => {
     setActiveId(id)
@@ -508,6 +522,7 @@ export function NewTicketDialog({
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !(e.target as HTMLElement).closest('[data-chat-input], [data-board]')) {
               e.preventDefault()
+              if (autonomousMode) return // the Start form takes its own Cmd/Ctrl+Enter
               if (editing) saveChanges()
               else if (step === 'form') chooseBoard()
               else if (!placed && boardPicked) requestStart() // a suggestion alone is not a choice
@@ -524,7 +539,36 @@ export function NewTicketDialog({
                   : 'Describe the work, or ask the planner to tighten it up. The last step picks its board.'}
             </DialogDescription>
             {step === 'form' && repoControl}
+            {step === 'form' && autonomousOn && (
+              <Segmented
+                value={mode} onChange={setMode} label="How it runs" testId="ticket-mode" disabled={busy} className="mt-1"
+                options={[{ value: 'tasks', label: 'Tasks' }, { value: 'autonomous', label: 'Autonomous' }]}
+              />
+            )}
           </DialogHeader>
+
+          {autonomousMode ? (
+            <AutonomousStart
+              goal={autoGoal} onGoal={setAutoGoal} limit={autoLimit} onLimit={setAutoLimit} tasks={tasks} ticketsOpen={ticketsOpen} onTicketsOpen={setTicketsOpen} onCancel={requestClose}
+              ticketsSlot={
+                <div className="space-y-3 rounded-lg border" data-testid="auto-ticket-tabs">
+                  <TaskTabs
+                    tasks={tasks} activeId={active.id} disabled={busy} onSelect={selectTask} onAdd={addTask} closeLast
+                    onClose={(id) => (tasks.length < 2 ? setTicketsOpen(false) : requestCloseTask(id))}
+                  />
+                  <div className="p-3 sm:p-4">
+                    <TicketForm
+                      key={active.id}
+                      blockers={multi ? tasks.filter((t) => t.id !== active.id).map((t) => ({
+                        id: t.id, label: taskLabel(t, tasks.indexOf(t)), checked: active.blockedBy.includes(t.id),
+                        blocked: !active.blockedBy.includes(t.id) && wouldCycle(tasks, active.id, t.id),
+                      })) : undefined}
+                      onToggleBlocker={toggleBlocker} draft={draft} onChange={setDraft} disabled={busy} acceptanceError={false} />
+                  </div>
+                </div>
+              }
+            />
+          ) : (<>
 
           {!editing && step === 'form' && (
             <TaskTabs
@@ -823,6 +867,7 @@ export function NewTicketDialog({
               </p>
             ) : null}
           </div>
+          </>)}
         </DialogContent>
       </Dialog>
 
@@ -897,7 +942,8 @@ function TicketForm({
   acceptanceError: boolean
   /** changes each time a save was blocked for missing criteria: focus the first one */
   focusAcceptance?: number
-  onAskChat: () => void
+  /** hidden when missing (the autonomous start has no planner chat) */
+  onAskChat?: () => void
   /** "Behind a toggle" (new tickets only: undefined hides the control) */
   toggle?: ToggleMode
   onToggle?: (mode: ToggleMode) => void
@@ -1216,8 +1262,10 @@ function ChatPanel({
 
 /** The tab strip of "Create task": one tab per task, "+" to add one, "x" to close one (never the last). */
 function TaskTabs({
-  tasks, activeId, disabled, onSelect, onAdd, onClose,
+  tasks, activeId, disabled, onSelect, onAdd, onClose, closeLast = false,
 }: {
+  /** the autonomous start: the last tab can be closed too (it closes the optional Tickets section) */
+  closeLast?: boolean
   tasks: TicketTask[]
   activeId: string
   disabled: boolean
@@ -1268,7 +1316,7 @@ function TaskTabs({
           )
         })}
       </div>
-      {many && (
+      {(many || closeLast) && (
         <Button
           type="button"
           variant="ghost"

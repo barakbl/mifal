@@ -40,6 +40,7 @@ from .schemas import (
     BranchStatus,
     CardReview,
     CardSuggestion,
+    CardAutonomous,
     CardRun,
     CardSandbox,
     CardVerify,
@@ -930,6 +931,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         _flag_inspector_suggestions(cards, engine)
         _flag_umbrella_mode(cards, integrated)
         _flag_final_pr(cards, integrated)
+        _flag_autonomous(cards, integrated, engine)
     ready = sorted((c for c in cards if c.column == "ready"), key=lambda c: _ready_key(c, ready_since))
     others = sorted((c for c in cards if c.column not in ("ready", "done")), key=lambda c: c.updated_at, reverse=True)
     merge = sorted((c for c in cards if c.column == "done"), key=_merge_order)
@@ -1050,6 +1052,23 @@ def _final_pr_state(phase: str, ci_state: str | None, merge_state: str | None = 
     if merge_state in _MERGE_STATE_ROW:  # the merge line's own state of the PR wins over the stored CI read
         return _MERGE_STATE_ROW[merge_state]
     return {"failed": "ci_failed", "draft": "needs_review", "green": "merging"}.get(ci_state or "", "waiting_ci")
+
+
+def _flag_autonomous(cards: list[BoardCard], integrated: dict[int, dict[str, Any]], engine: Engine) -> None:
+    """#1535: the promises and the owner's turn on the card of an open autonomous umbrella, and the run that is its page."""
+    from .runtime import umbrella_progress
+
+    for card in cards:
+        st = integrated.get(card.number)
+        if st is None or st.get("autonomous") is not True or card.state != "open" or not card.umbrella:
+            continue
+        counts = umbrella_progress.card_counts(engine, card.number, st)
+        with Session(engine) as s:
+            seq = s.exec(select(RunRow.seq).where(RunRow.ticket == str(card.number), RunRow.kind == "umbrella").order_by(col(RunRow.seq).desc())).first()
+        card.autonomous = CardAutonomous(
+            promises_met=counts[0] if counts else None, promises_total=counts[1] if counts else None,
+            your_turn=st.get("phase") == "your_turn", run_seq=seq,
+        )
 
 
 def _flag_final_pr(cards: list[BoardCard], integrated: dict[int, dict[str, Any]]) -> None:

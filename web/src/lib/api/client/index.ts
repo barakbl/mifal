@@ -24,6 +24,7 @@ import { modelMoveApi, modelMoveKeys } from './modelMove'
 import { tipPostmortemApi, tipPostmortemKeys } from './tipPostmortem'
 import { togglesApi, togglesKeys } from './toggles'
 import { triageApi, triageKeys } from './triage'
+import { umbrellaApi, umbrellaKeys } from './umbrella'
 import { workflowsApi, workflowsKeys } from './workflows'
 
 export { EVENTS_URL, HttpError } from './http'
@@ -53,6 +54,7 @@ export const api = {
   ...modelMoveApi,
   ...togglesApi,
   ...triageApi,
+  ...umbrellaApi,
   ...workflowsApi,
 }
 
@@ -83,5 +85,6 @@ export const qk = {
   ...modelMoveKeys,
   ...togglesKeys,
   ...triageKeys,
+  ...umbrellaKeys,
   ...workflowsKeys,
 }

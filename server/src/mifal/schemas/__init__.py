@@ -7,12 +7,15 @@ at the same place.
 
 from .ticket_ok import WrittenBy as WrittenBy
 from .autonomous import AutonomousStart as AutonomousStart
+from .board import CardAutonomous as CardAutonomous
+from .autonomous import StartChecks as StartChecks
 from .autonomous import AutonomousStartRequest as AutonomousStartRequest
 from .autonomous import CheckId as CheckId
 from .autonomous import LogKind as LogKind
 from .autonomous import StartCheck as StartCheck
 from .autonomous import TicketText as TicketText
 from .autonomous import RaiseLimitRequest as RaiseLimitRequest
+from .umbrella_result import ResultPromises as ResultPromises
 from .umbrella_result import UmbrellaFixRequest as UmbrellaFixRequest
 from .umbrella_result import UmbrellaDropRequest as UmbrellaDropRequest
 from .umbrella_result import ResultPromise as ResultPromise

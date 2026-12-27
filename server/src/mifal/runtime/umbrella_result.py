@@ -25,7 +25,7 @@ from sqlmodel import Session
 from .. import merge_manager, merge_store
 from ..db import IssueRow
 from ..schemas.umbrella_contract import ContractRequest
-from . import integration, never_ask, umbrella_contract, umbrella_gate, umbrella_money
+from . import integration, never_ask, umbrella_contract, umbrella_gate, umbrella_money, umbrella_progress
 from .states import is_active
 
 log = logging.getLogger("mifal.runtime")
@@ -44,6 +44,10 @@ class GateError(Exception):
 
 def _refuse(status: int, reason: str, what: str, nxt: str) -> GateError:
     return GateError(status, reason, f"error: {what}. next: {nxt}")
+
+
+class _NoContract:
+    promises: list[Any] = []
 
 
 def _require(rt: Any, number: int) -> dict[str, Any]:
@@ -125,7 +129,9 @@ def _tickets(rt: Any, number: int, branch: str) -> list[dict[str, Any]]:
             row = s.get(IssueRow, n)
         state = ("merged" if integration.merged_into_branch(rt.index, n, branch) else "set_aside" if n in aside
                  else "closed" if row is not None and row.state == "closed" else "open")
-        out.append({"number": n, "title": row.title if row is not None else "", "state": state,
+        merged = state == "merged"
+        what, seq = umbrella_progress.doing(rt, n, merged or state != "open")
+        out.append({"number": n, "title": row.title if row is not None else "", "state": state, "doing": what, "run_seq": seq,
                     "estimate_usd": umbrella_money.estimate_total(est.get(n, [])), "spent_usd": lvl.costs.get(n, 0.0)})
     return out
 
@@ -154,6 +160,8 @@ def blocked_text(rt: Any, number: int, st: dict[str, Any], end: dict[str, Any]) 
         return "there is no final PR"
     if not merge_manager.enabled(rt.project):
         return "the merge manager is off"
+    if umbrella_money.level(rt.engine, number).name == "all" and not _reviewed(rt, number, int(st["pr"])):
+        return "the limit is reached and the final PR has no finished review: raise the limit"
     return ""
 
 
@@ -184,15 +192,21 @@ def result(rt: Any, number: int) -> dict[str, Any]:
         for r in umbrella_contract.requests_of(rt.engine, number, "accepted") if r.written and not r.restored
     ]
     why = blocked_text(rt, number, st, end)
+    tickets = _tickets(rt, number, branch)
     return {
-        "phase": str(st.get("phase") or ""), "reason": end.get("reason"), "summary": end.get("summary") or "",
+        "phase": str(st.get("phase") or ""), "now": umbrella_progress.now_text(rt, number, st, gate, branch),
+        "promises": umbrella_progress.promises(rt, number, st, gate, branch),
+        "expected_usd": umbrella_progress.expected(rt, number, tickets, lvl.costs.get(number, 0.0)),
+        **umbrella_progress.stamps(rt, number), "ended_at": end.get("at"), "failure": str(st.get("failure") or "")[-600:],
+        "pr": st.get("pr"), "pr_url": st.get("pr_url"),
+        "reason": end.get("reason"), "summary": end.get("summary") or "",
         "round": int(gate.get("round") or 0), "commit": end.get("commit"), "can_approve": not why, "approve_blocked": why,
         "spent_usd": lvl.spent, "limit_usd": lvl.limit, "not_met": not_met, "person": person,
-        "problems": [{"id": p["key"], "kind": p["kind"], "title": p["title"], "detail": p["detail"]}
+        "problems": [{"id": p["key"], "kind": p["kind"], "title": p["title"], "detail": p["detail"], "state": p.get("state", "not_met")}
                      for p in end.get("problems", []) if p.get("kind") != "promise"],
         "contract_changes": changes, "decided": _decided(rt, number),
         "set_aside": [{"ticket": t, "reason": str(v.get("reason") or "")} for t, v in sorted(never_ask.set_aside_of(rt.engine, number).items())],
-        "base_red": list(end.get("base_red") or []), "tickets": _tickets(rt, number, branch),
+        "base_red": list(end.get("base_red") or []), "tickets": tickets,
     }
 
 
@@ -214,12 +228,27 @@ async def fix(rt: Any, number: int, rows: list[str], words: str) -> None:
             by_key = {p["key"]: p for p in end.get("problems", [])}
             decisions = {d["id"]: d for d in _decided(rt, number)}
             requests = {f"change:{r.id}": r for r in umbrella_contract.requests_of(rt.engine, number, "accepted")}
+            aside = never_ask.set_aside_of(rt.engine, number)
+            texts = {p.id: p for p in (umbrella_contract.contract_of(umbrella_contract.read(rt.engine, number)) or _NoContract).promises}
             for row in rows:
+                if row.startswith("person:") and row.removeprefix("person:") in texts and texts[row.removeprefix("person:")].check.startswith("person:"):
+                    continue
+                if row.startswith("aside:") and row.removeprefix("aside:").isdigit() and int(row.removeprefix("aside:")) in aside:
+                    continue
                 if row not in by_key and row not in decisions and row not in requests:
                     raise _refuse(409, "unknown_row", f"there is no row {row}", "choose rows from the result")
             items: list[dict[str, Any]] = []
+            retry: dict[int, int] = {}
             for row in rows:
-                if row in requests:
+                if row.startswith("aside:"):
+                    retry[int(row.removeprefix("aside:"))] = int(aside[int(row.removeprefix("aside:"))].get("seq", 0))
+                elif row.startswith("person:"):
+                    pid = row.removeprefix("person:")
+                    items.append(umbrella_gate._problem(  # noqa: SLF001
+                        f"promise:{pid}", "promise", f"{pid} is not right: {texts[pid].text}",
+                        f"The owner looked at it and it is not right: {texts[pid].text} (check: {texts[pid].check.removeprefix('person:').strip()})",
+                        promises=[pid]))
+                elif row in requests:
                     r = requests[row]
                     await _restore(rt, number, st, r)
                     items.append(by_key.get(f"promise:{r.promise}") or umbrella_gate._problem(  # noqa: SLF001
@@ -232,7 +261,7 @@ async def fix(rt: Any, number: int, rows: list[str], words: str) -> None:
             groups = await umbrella_gate.make_groups(rt, number, items, [], limit=umbrella_gate.MAX_TICKETS - (1 if words else 0))
             if words:
                 groups.append({"i": len(groups), "title": f"Gate: {words[:100]}", "body": words, "keys": [], "promises": []})
-            umbrella_gate.save_plan(rt, number, groups, {}, 0, fresh, seen)  # a fresh budget of rounds, in the same write
+            umbrella_gate.save_plan(rt, number, groups, retry, 0, fresh, seen)  # a fresh budget of rounds, in the same write
             phase = "fixing"
         else:
             phase = "checks" if st.get("pr") else "subs"  # no final PR yet (the limit came first): the work goes on in front of it

@@ -285,14 +285,16 @@ def test_replan_of_a_merged_ticket_opens_a_follow_up_and_undo_closes_it(tmp_path
     asyncio.run(main())
 
 
-def test_the_filter_keeps_the_gentle_rules():
+def test_the_filter_keeps_the_gentle_rules(monkeypatch):
     from mifal.runtime.states import is_active  # noqa: F401
+
+    monkeypatch.setattr(inspector.integration, "is_autonomous", lambda engine, n: n == 99)  # umbrella 99 is autonomous
 
     out = lambda **kw: InspectorActionOut(**{"kind": "pause", "sibling": 2, "cause": "c", "reason": "r", "source": 1,  # noqa: E731
                                               "evidence": InspectorEvidence(files=["src/api/x.py"]), **kw})
     facts = {2: {"plan": {"files": ["src/api/"], "decisions": [], "contracts": []}}}
     live = SimpleNamespace(status="running", stack_hold=None, pr=None)
-    rt = SimpleNamespace(index=SimpleNamespace(latest_for_issue=lambda n: live if n == 2 else None))
+    rt = SimpleNamespace(engine=None, index=SimpleNamespace(latest_for_issue=lambda n: live if n == 2 else None))
     kept, dropped = inspector.filter_actions(
         rt, 9, [out(), out(sibling=7, cause="z"), out(source=2, cause="y"), out(cause="k"), out(evidence=InspectorEvidence(files=["x.py"]), cause="w")],
         [2], facts, {}, lambda key: key.endswith(inspector.suggestion_key(9, out(cause="k")).rsplit(":", 1)[1]))
@@ -302,3 +304,7 @@ def test_the_filter_keeps_the_gentle_rules():
     rt.index.latest_for_issue = lambda n: done
     assert inspector.filter_actions(rt, 9, [out()], [2], facts, {}, lambda k: False)[0] == []  # nothing to pause
     assert [a.kind for a in inspector.filter_actions(rt, 9, [out(kind="replan")], [2], facts, {}, lambda k: False)[0]] == ["replan"]
+    # an autonomous umbrella asks nobody (#1535): no pause, no replan; the reason shows under "Chose not to act on"
+    rt.index.latest_for_issue = lambda n: live
+    kept, dropped = inspector.filter_actions(rt, 99, [out(), out(kind="replan", cause="r2")], [2], facts, {}, lambda k: False)
+    assert kept == [] and [why for _what, why in dropped] == ["an autonomous umbrella asks nobody"] * 2

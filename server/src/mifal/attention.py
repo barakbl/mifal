@@ -23,7 +23,7 @@ from . import merge_manager as mm
 from . import blind_pick, merge_hold, risk_diff
 from .board import _merge_summary, _stale_merge
 from .db import ChallengeRow, IssueRow, RunRow, SettingRow
-from .runtime import integration, killed_outside, never_ask
+from .runtime import inspector, integration, killed_outside, never_ask, umbrella_money
 from .runtime.runindex import RunIndex, is_review_run, latest_runs
 from .schemas import (
     AttentionChallenger,
@@ -265,7 +265,7 @@ def _ticket_items(ctx: RepoContext, name: str, grouped: set[tuple[str, str, int]
 def _umbrella_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     """An integrated umbrella whose final stage is stuck waits for the owner (reset the fix rounds, or take over). So does an
     autonomous umbrella that reached its limit (#1529: nothing new starts) or whose contract can't open its tickets."""
-    from .runtime import umbrella_contract, umbrella_gate, umbrella_money
+    from .runtime import umbrella_contract, umbrella_gate
 
     why: dict[int, tuple[str, str]] = {}  # umbrella -> (what changes the id, the text)
     turn: set[int] = set()  # autonomous umbrellas whose gate ended: the owner's turn (#1532)
@@ -295,6 +295,8 @@ def _umbrella_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     for number, (cause, text) in why.items():
         issue = issues[number]
         run = ctx.runtime.index.latest_for_issue(number) if ctx.runtime is not None else None
+        if ctx.runtime is not None and umbrella_money.is_autonomous(ctx.engine, number):
+            run = inspector.run_of(ctx.runtime, number) or run  # its page is its own run, not the latest gate review (#1535)
         wf = issue.workflow_id if issue is not None else None
         link = repo_link(ctx.id, f"/runs/{run.ticket}/{run.seq}") if run is not None else repo_link(ctx.id, f"/w/{wf}" if wf else "")
         out.append(AttentionItem(

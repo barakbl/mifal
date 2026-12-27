@@ -446,7 +446,11 @@ def filter_actions(
     kept: list[InspectorActionOut] = []
     dropped: list[tuple[str, str]] = []
     seen: set[str] = set()
+    asks_nobody = integration.is_autonomous(rt.engine, umbrella)
     for a in actions:
+        if asks_nobody and a.kind in ("pause", "replan"):
+            dropped.append((f"{a.kind} of #{a.sibling}: {a.cause}", "an autonomous umbrella asks nobody"))
+            continue
         if a.kind == "run_as_one":
             what = f"run as one: {a.cause}"
             open_subs = [n for n in subs if (r := rt.index.latest_for_issue(n)) is None or r.pr is None or r.pr.state != "merged"]

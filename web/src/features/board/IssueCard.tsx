@@ -226,6 +226,21 @@ function umbrellaCount(card: BoardCard): string {
   return `Tracking ${card.sub_done ?? 0}/${card.sub_total ?? 0}`
 }
 
+/** An autonomous umbrella (#1535): "31 of 43 promises", and "Your turn" when the result waits for the owner. */
+function AutonomousLine({ card }: { card: BoardCard }) {
+  const a = card.autonomous!
+  return (
+    <div data-testid={`autonomous-${card.number}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-3 text-xs">
+      <span className="min-w-0 break-words text-muted-foreground" data-testid="autonomous-promises">
+        {a.promises_total != null ? `${a.promises_met ?? 0} of ${a.promises_total} promises` : 'Contract is being written'}
+      </span>
+      {a.your_turn && (
+        <span data-testid="autonomous-your-turn" className="rounded-full bg-status-warn/15 px-2 py-0.5 font-medium text-status-warn-text ring-1 ring-status-warn/30 ring-inset">Your turn</span>
+      )}
+    </div>
+  )
+}
+
 /** Presentational card (used in columns and in the drag overlay). */
 export const IssueCardView = memo(function IssueCardView({ card, column, dragging, overlay, dragRef, dragProps, style }: IssueCardViewProps) {
   const ctx = useBoardCtx()
@@ -246,6 +261,9 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
     if (mergeFailed && card.merge_run_seq != null) {
       // the run that owns the failed merge stage, at its Merge section
       ctx.openCard(card.number, { ticket: String(card.number), seq: card.merge_run_seq }, '#merge')
+    } else if (card.autonomous?.run_seq != null) {
+      // an autonomous umbrella: its own run is its page, not the latest gate run
+      ctx.openCard(card.number, { ticket: String(card.number), seq: card.autonomous.run_seq })
     } else {
       ctx.openCard(card.number, run && run.kind !== 'explore' ? { ticket: run.ticket, seq: run.seq } : null)
     }
@@ -535,8 +553,9 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         (card.blocked_by?.length ?? 0) > 0 && <BlockedBy card={card} repo={ctx.repo} />
       )}
       {!overlay && run?.stack_hold?.kind === 'inspector' && <InspectorHold hold={run.stack_hold} ticket={card.number} />}
+      {!overlay && card.autonomous && <AutonomousLine card={card} />}
       {!overlay && card.umbrella && card.final_pr && (
-        <FinalPrRow pr={card.final_pr} repo={ctx.repo} number={card.number} />
+        <FinalPrRow pr={card.final_pr} repo={ctx.repo} number={card.number} yourTurn={card.autonomous?.your_turn === true} />
       )}
       {!overlay && card.umbrella_mode === 'integrated' && (
         <UmbrellaModeBadge cardNumber={card.number} branch={card.umbrella_branch} phase={card.umbrella ? card.umbrella_phase : null}
