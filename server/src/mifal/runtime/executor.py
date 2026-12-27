@@ -5262,7 +5262,18 @@ class RunExecutor(StepTimeMixin):
             if left and result.failed_tests:
                 kept = umbrella_contract.drop_left_out(result.failed_tests, left)
                 tail = str(result.details.get("output_tail") or "")
-                broken = "error during collection" in tail or "Interrupted" in tail or self._chained_test_command()
+                broken = "error during collection" in tail or "Interrupted" in tail
+                if not kept and not broken and self._chained_test_command():
+                    # `a && b`: when `a` failed `b` never ran. Run each segment on its own; pass only when every red one
+                    # names only left-out tests
+                    prof = self._profile()
+                    cmd = prof.commands.get("test") if prof is not None else None
+                    ok, ids = await umbrella_contract.run_segments(
+                        cmd.command, self.worktree, request.env, r.limits.check_timeout_s) if cmd is not None else (False, [])
+                    if ok:
+                        kept = umbrella_contract.drop_left_out(ids, left)
+                    else:
+                        broken = True
                 if not kept and not broken:  # only other tickets' contract tests failed: this ticket is not held by them
                     result = result.model_copy(update={
                         "status": "pass", "failed_tests": None, "category": None,

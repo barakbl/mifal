@@ -798,23 +798,128 @@ def runner_flags(engine: Any, ticket: int, worktree: Path | None = None) -> tupl
     return sorted(ignore), sorted(deselect)
 
 
+def skip_options(ignore: list[str], deselect: list[str]) -> str:
+    """The pytest options that leave out `runner_flags`: each path also without its leading folders (pytest's rootdir may
+    be inside the repo)."""
+    def forms(path: str) -> list[str]:
+        parts = path.split("/")
+        return ["/".join(parts[i:]) for i in range(len(parts))]
+
+    import shlex  # noqa: PLC0415
+
+    return " ".join([f"--ignore {shlex.quote(v)}" for c in ignore for v in forms(c)]
+                    + [f"--deselect {shlex.quote(v)}" for c in deselect for v in forms(c)])
+
+
 def left_out(left: list[Promise]) -> list[str]:
     """The checks (file or `file::name`) the tests of a work ticket leave out, for `--deselect`."""
     return sorted({p.check for p in left})
 
 
+def _left_files(left: list[Promise]) -> list[tuple[str, str]]:
+    """(file, test name or "") of every left-out check."""
+    out = []
+    for c in left_out(left):
+        f, _, n = c.partition("::")
+        out.append((f, n))
+    return out
+
+
+def _mangled(path: str) -> str:
+    """How `junit.nodeid` writes the classname `src/a.test.ts` of a vitest report: `src/a/test/ts.py`."""
+    return "/".join(path.split(".")) + ".py"
+
+
+def _dotted(path: str) -> str:
+    """How pytest names a file it could not collect in a JUnit report: `tests/test_x.py` -> `tests.test_x`."""
+    return path.removesuffix(".py").replace("/", ".")
+
+
+def _same_dotted(a: str, b: str) -> bool:
+    return a == b or a.endswith("." + b) or b.endswith("." + a)
+
+
+def collection_error_of(failed_id: str, left: list[Promise]) -> bool:
+    """The id is a file of a left-out promise that could not be collected (`tests.test_x`): pytest stops at the first
+    collection error, so no other test ran in that report."""
+    return "::" not in failed_id and " > " not in failed_id and any(_same_dotted(failed_id, _dotted(f)) for f, _ in _left_files(left))
+
+
 def drop_left_out(failed: list[str], left: list[Promise]) -> list[str]:
     """The failed test ids without those of the left-out promises. A failed id is relative to the folder the runner started
-    in, a promise's path to the repo: one is the end of the other."""
+    in, a promise's path to the repo: one is the end of the other. Also the forms a JUnit report gives: a vitest classname
+    `src/a.test.ts` read as `src/a/test/ts.py::name`, and the dotted module of a collection error (`tests.test_x`)."""
     def same_file(a: str, b: str) -> bool:
         return a == b or a.endswith("/" + b) or b.endswith("/" + a)
 
     def is_left(f: str) -> bool:
-        ffile, _, fname = f.partition("::") if "::" in f else (f.partition(" > ")[0], "", "")
-        for c in left_out(left):
-            cfile, _, cname = c.partition("::")
-            if same_file(ffile, cfile) and (not cname or fname == cname or fname.startswith(cname + "[")):
-                return True
+        if "::" in f:
+            ffile, _, fname = f.partition("::")
+        elif " > " in f:
+            ffile, _, fname = f.partition(" > ")
+        else:
+            return any(_same_dotted(f, _dotted(cfile)) for cfile, _ in _left_files(left))  # a collection error
+        for cfile, cname in _left_files(left):
+            if same_file(ffile, cfile) or same_file(ffile, _mangled(cfile)):
+                if not cname or fname == cname or fname.startswith(cname + "[") \
+                        or fname.endswith(("::" + cname, " > " + cname)):
+                    return True
         return False
 
     return [f for f in failed if not is_left(f)]
+
+
+def split_and(command: str) -> list[str] | None:
+    """A test command cut at its top-level `&&` (outside quotes and brackets); None when it has a top-level `||`, `;` or a
+    new line: then the segments are not all run in a row and nothing can be said about one of them."""
+    segs, cur, depth, quote, i = [], [], 0, "", 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            cur.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < len(command):
+                cur.append(command[i + 1])
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+            cur.append(ch)
+        elif ch in "({":
+            depth += 1
+            cur.append(ch)
+        elif ch in ")}":
+            depth -= 1
+            cur.append(ch)
+        elif depth == 0 and command.startswith("&&", i):
+            segs.append("".join(cur).strip())
+            cur = []
+            i += 1
+        elif depth == 0 and (ch in ";\n" or command.startswith("||", i)):
+            return None
+        else:
+            cur.append(ch)
+        i += 1
+    segs.append("".join(cur).strip())
+    return [s for s in segs if s]
+
+
+async def run_segments(command: str, cwd: Path, env: dict[str, str], timeout_s: int) -> tuple[bool, list[str]]:
+    """Run each top-level `&&` segment of a test command on its own, so a red first segment does not hide the rest.
+    (True, the failing test ids of every red segment), or (False, []) when one cannot be read: no test named in its output,
+    a timeout, a collection error. Then the failure is the ticket's."""
+    from . import junit  # late: not needed by the reader
+
+    segs = split_and(command)
+    if not segs:
+        return False, []
+    ids: list[str] = []
+    for seg in segs:
+        res = await run_shell(seg, cwd=cwd, env=env, timeout_s=timeout_s)
+        if res.exit_code == 0:
+            continue
+        found = junit.parse_log(res.output)
+        if res.timed_out or res.error or not found or "error during collection" in res.output or "Interrupted" in res.output:
+            return False, []
+        ids += found
+    return True, ids

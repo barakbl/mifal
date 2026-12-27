@@ -785,6 +785,8 @@ async def _only_other_contract_tests(
     ids = list(read.failed_now)
     if read.unreadable or read.unreadable_jobs or not ids or umbrella_contract.drop_left_out(ids, left):
         return False
+    if any(umbrella_contract.collection_error_of(i, left) for i in ids):  # pytest stopped at the import error: no other test ran
+        return False
     run_id = read.scan.run_id  # only the one Actions run was read: a failing check of another run or a status is unexplained
     if run_id is None or any(merge_ci.run_id_in(c.url) != run_id for c in sel if c.state == "failure"):
         return False

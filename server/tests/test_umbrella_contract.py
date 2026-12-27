@@ -164,6 +164,30 @@ def test_a_ticket_leaves_out_the_failing_tests_of_other_tickets_only():
     assert uc.left_out(left) == ["server/tests/test_n.py::test_one", "server/tests/test_other.py"]
 
 
+def test_the_forms_of_a_junit_report_match_the_left_out_promises():
+    """A vitest classname `src/a.test.ts` is read as `src/a/test/ts.py`; a pytest collection error is the dotted module."""
+    left = [Promise(id="C2", text="t", kind="new", check="web/src/a.test.ts", tickets=[9]),
+            Promise(id="C3", text="t", kind="new", check="server/tests/test_move.py", tickets=[9])]
+    failed = ["src/a/test/ts.py::it moves", "src/a.test.ts > it moves", "tests.test_move", "tests.test_mine"]
+    assert uc.drop_left_out(failed, left) == ["tests.test_mine"]
+    assert uc.collection_error_of("tests.test_move", left) and not uc.collection_error_of("tests.test_mine", left)
+    assert not uc.collection_error_of("tests/test_move.py::t", left)
+
+
+def test_a_test_command_is_cut_at_its_top_level_and_only():
+    assert uc.split_and("(cd server && uv run pytest) && (cd web && npm test)") == ["(cd server && uv run pytest)", "(cd web && npm test)"]
+    assert uc.split_and("echo 'a && b' && true") == ["echo 'a && b'", "true"]
+    assert uc.split_and("a || b") is None and uc.split_and("a; b") is None
+
+
+def test_every_segment_runs_even_when_the_first_is_red(tmp_path):
+    first = "printf 'FAILED tests/test_other.py::test_x - boom\n'; exit 1"
+    ok, ids = asyncio.run(uc.run_segments(f"({first}) && echo second > ran.txt", tmp_path, dict(os.environ), 30))
+    assert ok and ids == ["tests/test_other.py::test_x"] and (tmp_path / "ran.txt").is_file()
+    ok, ids = asyncio.run(uc.run_segments("exit 1 && true", tmp_path, dict(os.environ), 30))
+    assert not ok and ids == []  # a red segment that names no test is the ticket's
+
+
 def test_replacing_a_text_keeps_comments_and_everything_else():
     text = GOOD.replace("text: A note can be moved\n", "text: A note can be moved   # keep this\n")
     out = uc.replace_text(text, "C1", "A note moves to a folder")

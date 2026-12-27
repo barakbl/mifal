@@ -1255,10 +1255,26 @@ class MergeStage:
         sel = await asyncio.to_thread(targeted_tests.select_after_rebase, wt, own_changed, base_changed, conflicted)
         sel = await self._with_test_map(sel, base, own_changed, base_changed)
         tests = sel.tests
+        skip_opts = ""
+        left_note = ""
+        left = await asyncio.to_thread(merge_ci._left_out_promises, self.engine, self.req.number, wt)
+        if left:  # #1527: the contract tests of other tickets are red until those tickets are done: they never run here
+            from .runtime import umbrella_contract
+
+            ignore, deselect = await asyncio.to_thread(umbrella_contract.runner_flags, self.engine, self.req.number, wt)
+            skip_opts = umbrella_contract.skip_options(ignore, deselect)
+
+            def _ignored(t: str) -> bool:
+                return any(t == f or t.endswith("/" + f) or f.endswith("/" + t) for f in ignore)
+
+            dropped = [t for t in tests if _ignored(t)]
+            tests = [t for t in tests if not _ignored(t)]
+            if dropped:
+                left_note = f" Left out, contract tests of other tickets: {', '.join(dropped[:3])}."
         if not tests and not sel.opt_in:
-            self._step(f"Tests{suffix}", "skipped", "No test files changed or mapped; CI decides")
+            self._step(f"Tests{suffix}", "skipped", "No test files changed or mapped; CI decides" + (f".{left_note}" if left_note else ""))
             return
-        kept_mapped = len(tests) - len(sel.own) - len(sel.base)
+        kept_mapped = max(0, len(tests) - len(sel.own) - len(sel.base))
         if sel.source:
             counts = f"{len(tests)} test file(s), selected by {sel.source}"
         else:
@@ -1291,6 +1307,8 @@ class MergeStage:
         # the check share of the machine (#217): these tests hold a check slot, like a test check
         env = {**allowed, **check_env(allowed, check_slots=slots),
                "MIFAL_PROJECT": str(self.project.root), "MIFAL_WORKTREE": str(wt)}
+        if skip_opts:
+            env["PYTEST_ADDOPTS"] = f"{env.get('PYTEST_ADDOPTS', '')} {skip_opts}".strip()
         timeout_s = settings.limits.check_timeout_s
         running = f"{counts}: {{}}.{limit_note}"
         # #303: live counts of this Tests step, shown like a test check's (in memory, `progress` events)
@@ -1344,7 +1362,7 @@ class MergeStage:
         note = f" Quarantined, not blocking: {', '.join(skipped)}." if skipped else ""
         if sel.opt_in:
             note += f" Left out, opt-in: {', '.join(sel.opt_in[:3])}."
-        self._step(f"Tests{suffix}", "succeeded", f"{counts} passed.{limit_note}{note}")
+        self._step(f"Tests{suffix}", "succeeded", f"{counts} passed.{limit_note}{note}{left_note}")
 
     def _step_nothing_ran(self, suffix: str, reason: str, run: _TestRun, fallback: list[Any], fallback_ran: list[Any]) -> None:
         """The Tests step when a targeted command ran no test (#1498): never "passed" for that, and it says why."""
@@ -1624,6 +1642,7 @@ class MergeStage:
                         continue
                     if verdict == "excused":  # #1527: the next look lets the head through the CI gate
                         self._step("Checks", "running", "CI is red only on the contract tests of other tickets; they are left out.")
+                        self._expire(wait, "Still waiting for CI; merge again when it finishes.")  # never spins past the ceiling
                         await asyncio.sleep(mm._WAIT_INTERVAL_S)
                         continue
                     if verdict == "rerun":
