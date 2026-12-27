@@ -142,6 +142,26 @@ def test_a_red_promise_opens_one_fix_ticket_and_the_next_round_is_green(tmp_path
     asyncio.run(main())
 
 
+def test_a_stop_while_marking_a_fix_ticket_does_not_lose_the_mark(tmp_path, monkeypatch):
+    async def main():
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch)
+        real = money.mark_fix_ticket
+
+        def stop(*_a: Any, **_k: Any) -> None:
+            raise RuntimeError("stopped")
+
+        monkeypatch.setattr(money, "mark_fix_ticket", stop)
+        with pytest.raises(RuntimeError):
+            await integration.advance(h.rt, out.umbrella)
+        monkeypatch.setattr(money, "mark_fix_ticket", real)
+        assert await integration.advance(h.rt, out.umbrella) == "fixing"
+        [issue] = fix_issues(h, out.umbrella)
+        assert issue.number in money.read(h.engine, out.umbrella)["fix"]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_two_rounds_without_fewer_problems_end_the_gate_in_the_third_round(tmp_path, monkeypatch):
     async def main():
         h, out, t, merged = await gate_ready(tmp_path, monkeypatch)
