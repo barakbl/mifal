@@ -40,9 +40,15 @@ class FlakyTest(SQLModel, table=True):
     first_seen: datetime = Field(default_factory=utcnow)
     last_seen: datetime = Field(default_factory=utcnow)
     count: int = 0
-    state: str = "active"  # active | quarantined | fixed
+    state: str = "active"  # active | quarantined | unproven | dormant | fixed
     quarantined_at: datetime | None = None
     fix_ticket: int | None = None
+    #: did the run of the fix ticket prove the fix (docs/flaky-tests.md, "Fix not proven"): `proven` | `not_proven` | "" (unknown)
+    fix_proof: str = ""
+    #: when the fix ticket's PR merged: an `unproven` row becomes `fixed` after 14 quiet days
+    fixed_at: datetime | None = None
+    #: the older fix ticket whose fix was not proven, when the test failed again
+    prior_ticket: int | None = None
     #: the merge commit of the fix ticket's PR: flakes on commits that do not contain it are history (#496)
     fixed_sha: str = ""
     #: the last 10 occurrences: JSON list of {pr, head, run_url, date, source: retry|rerun|quarantine-job,

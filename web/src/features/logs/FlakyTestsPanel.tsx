@@ -13,15 +13,17 @@ import { cn } from '@/lib/utils'
 const STATE_CLS: Record<FlakyState, string> = {
   active: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
   quarantined: 'bg-destructive/10 text-destructive',
+  unproven: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
   dormant: 'bg-muted text-muted-foreground',
   fixed: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
 }
 
-const STATE_LABEL: Record<FlakyState, string> = { active: 'active', quarantined: 'quarantined', dormant: 'dormant', fixed: 'fixed' }
+const STATE_LABEL: Record<FlakyState, string> = { active: 'active', quarantined: 'quarantined', unproven: 'fix not proven', dormant: 'dormant', fixed: 'fixed' }
 
 const TABS: { state: FlakyState; label: string }[] = [
   { state: 'active', label: 'Active' },
   { state: 'quarantined', label: 'Quarantined' },
+  { state: 'unproven', label: 'Fix not proven' },
   { state: 'dormant', label: 'Dormant' },
   { state: 'fixed', label: 'Fixed' },
 ]
@@ -90,7 +92,7 @@ function Occurrences({ t }: { t: FlakyTest }) {
       <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
         {t.occurrences.map((o, i) => (
           <li key={`${o.date}-${o.source}-${i}`}>
-            {day(o.date)} · {SOURCE_LABEL[o.source] ?? 'CI'}{o.run ? ` · run ${o.run}` : ''}{o.step ? ` · ${o.step}` : ''}{o.load ? ' · under load' : ''}
+            {day(o.date)} · {SOURCE_LABEL[o.source] ?? 'CI'}{o.run ? ` · run ${o.run}` : ''}{o.step ? ` · ${o.step}` : ''}{o.load ? ' · under load' : ''}{o.seed != null ? ` · seed ${o.seed} (MIFAL_TEST_SEED=${o.seed})` : ''}
           </li>
         ))}
       </ul>
@@ -108,9 +110,15 @@ function State({ t }: { t: FlakyTest }) {
 }
 
 function Ticket({ t, repo }: { t: FlakyTest; repo: string }) {
-  if (!t.fix_ticket) return <>—</>
+  if (!t.fix_ticket && !t.prior_ticket) return <>—</>
+  const link = (n: number) => (
+    <Link to={`${repoPath(repo)}?issue=${n}`} className="underline underline-offset-4 touch-target-inline">#{n}</Link>
+  )
   return (
-    <Link to={`${repoPath(repo)}?issue=${t.fix_ticket}`} className="underline underline-offset-4 touch-target-inline">#{t.fix_ticket}</Link>
+    <>
+      {t.fix_ticket ? link(t.fix_ticket) : '—'}
+      {t.prior_ticket ? <span data-testid="flaky-prior" className="block text-xs text-muted-foreground">earlier attempt (not proven): {link(t.prior_ticket)}</span> : null}
+    </>
   )
 }
 
@@ -160,7 +168,7 @@ export function FlakyTestsPanel() {
         <FlaskConicalIcon className="size-4 text-muted-foreground" aria-hidden /> Flaky tests
       </h2>
       <p className="mb-3 text-sm text-muted-foreground">
-        Tests that failed and then passed on the same commit. A test that keeps failing is quarantined with a 7-day deadline; its fix ticket waits at the bottom of Ready until then. A test not seen for 7 days with no open fix ticket goes dormant; a new flake makes it active again.
+        Tests that failed and then passed on the same commit. A fix that mifal could not prove (“Fix not proven”) does not make a test fixed: it turns fixed after 14 quiet days, and a new failure opens a new ticket that links the old one. A test that keeps failing is quarantined with a 7-day deadline; its fix ticket waits at the bottom of Ready until then. A test not seen for 7 days with no open fix ticket goes dormant; a new flake makes it active again.
       </p>
       <div role="group" aria-label="Show tests that are" className="mb-3 flex flex-wrap gap-2">
         {TABS.map((tab) => (

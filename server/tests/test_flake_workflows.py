@@ -42,6 +42,18 @@ def test_the_hunt_runs_two_passes_a_night_and_chaos_by_hand_without_retries_and_
     assert [flake_hunt.artifact(m) for m in flake_hunt.MODES] == ["flake-hunt-plain", "flake-hunt-chaos", "flake-hunt-random"]
 
 
+def test_the_new_tests_job_runs_the_tests_of_the_last_week_with_many_seeds_in_30_minutes_and_uploads_its_report() -> None:
+    job = load(flake_hunt.WORKFLOW)["jobs"]["new-tests"]
+    assert job["timeout-minutes"] == 30
+    assert next(s for s in job["steps"] if "checkout" in s.get("uses", ""))["with"]["fetch-depth"] == 0
+    run = next(s["run"] for s in job["steps"] if s.get("name", "").startswith("Run the new tests"))
+    assert "new_tests_hunt.py" in run and "--runs 300" in run and "--days 7" in run and "--budget-minutes 25" in run
+    assert "-n auto" in run and "--reruns" not in run  # the script adds `--reruns 0` itself
+    upload = next(s for s in job["steps"] if "upload-artifact" in s.get("uses", ""))
+    assert upload["with"]["name"] == flake_hunt.NEW_ARTIFACT == "flake-hunt-new"
+    assert set(flake_hunt.MODES) == {"plain", "chaos", "random"}  # the JUnit passes: the new report is not one of them
+
+
 def test_the_stability_job_is_not_required_and_the_retried_attempt_text_is_uploaded() -> None:
     wf = load("ci.yml")
     job = wf["jobs"]["stability"]

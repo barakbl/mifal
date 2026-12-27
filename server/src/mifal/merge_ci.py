@@ -280,7 +280,7 @@ async def _quarantine(engine: Any, hub: Any, rt: Any, pr_git: Any, test_id: str,
 async def record_ci_flake(
     engine: Any, hub: Any, rt: Any, git: Any, test_id: str, *, pr: int | None, head: str, run_url: str, source: str,
     both: bool, excerpt: str = "", run: str = "", step: str = "", label: str | None = None,
-    attention: Any = None, brain_env: Any = None, git_for_pr: Any = None, tickets: Any = None,
+    attention: Any = None, brain_env: Any = None, git_for_pr: Any = None, tickets: Any = None, seed: int | None = None,
 ) -> None:
     """One flake seen in CI: record it, then the brain note, the fix ticket when due, a comment on an open one, and the
     quarantine when due. Shared by the merge stage and the run's CI step (#1006) so the two cannot drift apart.
@@ -289,7 +289,7 @@ async def record_ci_flake(
     test_id = flaky.clean_id(test_id)
     rec = await asyncio.to_thread(
         flaky.record_flake, engine, test_id, pr=pr, head=head, run_url=run_url, source=source,
-        both_attempts_failed=both, excerpt=excerpt, run=run, step=step)
+        both_attempts_failed=both, excerpt=excerpt, run=run, step=step, seed=seed)
     if not rec.added:
         return
     if rec.new and brain_env is not None:
@@ -413,11 +413,12 @@ class CiRecovery:
         if bus is not None:
             bus.attention()
 
-    async def _flake(self, test_id: str, head: str, run_url: str, source: str, both: bool, excerpt: str = "") -> None:
+    async def _flake(self, test_id: str, head: str, run_url: str, source: str, both: bool, excerpt: str = "",
+                     seed: int | None = None) -> None:
         await record_ci_flake(
             self.engine, self.hub, self.s.rt, getattr(getattr(self.s.rt, "ports", None), "git", None), test_id,
             pr=self.s.req.pr, head=head, run_url=run_url, source=source, both=both, excerpt=excerpt,
-            attention=self._attention, brain_env=self.s.rt._exec_env, git_for_pr=lambda: self.s.git)
+            seed=seed, attention=self._attention, brain_env=self.s.rt._exec_env, git_for_pr=lambda: self.s.git)
 
     async def _comment(self, number: int, body: str) -> None:
         await _comment(self.hub, number, body)

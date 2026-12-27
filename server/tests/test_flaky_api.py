@@ -68,3 +68,23 @@ def test_a_dormant_row_is_served_after_the_active_ones(live):
     rows = live.get(f"{R}/flaky-tests").json()
     assert [(r["test_id"], r["state"]) for r in rows] == [("tests/a.py::live", "active"), ("tests/a.py::quiet", "dormant")]
     assert rows[0]["occurrences"][0]["source"] == "rerun"
+
+
+def test_an_unproven_row_is_served_with_its_dates_the_older_ticket_and_the_seed_of_an_occurrence(live):
+    engine = ctx_of(live).engine
+    flaky.record_flake(engine, "tests/a.py::one", pr=None, head="n1", run_url="", source="nightly", seed=17, excerpt="E boom")
+    flaky.set_fix_ticket(engine, "tests/a.py::one", 7)
+    flaky.mark_fixed(engine, 7, "f" * 40)  # merged without a proof
+    flaky.record_flake(engine, "tests/a.py::two", pr=1, head="h", run_url="", source="retry")
+    flaky.set_fix_ticket(engine, "tests/a.py::two", 8)
+    flaky.mark_fixed(engine, 8, "e" * 40)
+    flaky.record_flake(engine, "tests/a.py::two", pr=2, head="h2", run_url="", source="retry")  # fails again: reopened
+
+    rows = {r["test_id"]: r for r in live.get(f"{R}/flaky-tests").json()}
+
+    one, two = rows["tests/a.py::one"], rows["tests/a.py::two"]
+    assert one["state"] == "unproven" and one["fix_ticket"] == 7 and one["prior_ticket"] is None
+    assert one["fixed_at"] and one["occurrences"][0]["seed"] == 17
+    assert two["state"] == "active" and two["prior_ticket"] == 8 and two["fix_ticket"] is None
+    order = [r["test_id"] for r in live.get(f"{R}/flaky-tests").json()]
+    assert order.index("tests/a.py::two") < order.index("tests/a.py::one")  # active before unproven

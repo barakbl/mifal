@@ -108,7 +108,7 @@ def test_the_tick_moves_the_fix_ticket_of_an_overdue_quarantine_to_the_top(tmp_p
     run(main())
 
 
-def test_a_merged_fix_ticket_pr_marks_the_test_fixed(tmp_path):
+def _merge_fix_pr(tmp_path, proven: bool | None) -> str:
     async def main():
         h = Harness(tmp_path)
         await h.rt.start()
@@ -116,16 +116,27 @@ def test_a_merged_fix_ticket_pr_marks_the_test_fixed(tmp_path):
         await h.run_to_idle()
         flaky.record_flake(h.engine, "tests/t.py::t", pr=1, head="x", run_url="", source="retry")
         flaky.set_fix_ticket(h.engine, "tests/t.py::t", n)
+        if proven is not None:
+            flaky.set_fix_proof(h.engine, ["tests/t.py::t"], proven)
         h.gh.merge_pr(h.record(n).pr.number)  # the fix ticket's PR is merged
         for _ in range(10):  # the PR listing is refreshed every 10 minutes: force it until it lands
             h.rt._syncer._last_cleanup = float("-inf")
             await h.rt.sync_now()
-            if flaky.get(h.engine, "tests/t.py::t").state == "fixed":
+            if flaky.get(h.engine, "tests/t.py::t").state != "active":
                 break
-        assert flaky.get(h.engine, "tests/t.py::t").state == "fixed"
+        state = flaky.get(h.engine, "tests/t.py::t").state
         await h.rt.stop()
+        return state
 
-    run(main())
+    return run(main())
+
+
+def test_a_merged_fix_ticket_pr_marks_a_proven_test_fixed(tmp_path):
+    assert _merge_fix_pr(tmp_path, True) == "fixed"
+
+
+def test_a_merged_fix_ticket_pr_without_a_proof_leaves_the_test_unproven(tmp_path):
+    assert _merge_fix_pr(tmp_path, None) == "unproven"
 
 
 # ---- local flakes (#243) ----------------------------------------------------------------------------------------

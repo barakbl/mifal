@@ -86,6 +86,7 @@ def test_only_the_last_ten_occurrences_are_kept(engine):
 def test_fixed_then_flaky_again_starts_over(engine):
     rec(engine, "a1")
     flaky.set_fix_ticket(engine, TID, 9)
+    flaky.set_fix_proof(engine, [TID], True)
     assert flaky.mark_fixed(engine, 9) == [TID]
     assert flaky.get(engine, TID).state == "fixed"
     r = rec(engine, "z9", at=T0 + timedelta(days=30))
@@ -364,3 +365,108 @@ def test_the_view_gives_the_runs_and_the_runs_under_load(engine):
     v = view(flaky.get(engine, TID), T0)
     assert (v.runs, v.load_runs) == (1, 1)
     assert [o.load for o in v.occurrences] == [True, False, False]
+
+
+# ---- a fix that is not proven (#1519) ---------------------------------------------------------------------------
+
+
+def _merged_without_proof(engine, ticket=9, sha="f" * 40, at=T0):
+    rec(engine, "a1", at=at)
+    flaky.set_fix_ticket(engine, TID, ticket)
+    assert flaky.mark_fixed(engine, ticket, sha, now=at + timedelta(days=1)) == [TID]
+
+
+def test_a_merge_without_a_proof_is_unproven_and_a_repeated_merge_changes_nothing(engine):
+    _merged_without_proof(engine)
+    row = flaky.get(engine, TID)
+    assert row.state == "unproven" and row.fixed_sha == "f" * 40 and row.fixed_at is not None
+    assert flaky.mark_fixed(engine, 9, "e" * 40) == []  # the sync calls it again for every merged PR
+    assert flaky.get(engine, TID).fixed_sha == "f" * 40
+
+
+def test_a_proof_makes_the_merge_fixed(engine):
+    rec(engine, "a1")
+    flaky.set_fix_ticket(engine, TID, 9)
+    flaky.set_fix_proof(engine, [TID], True)
+    flaky.mark_fixed(engine, 9)
+    assert flaky.get(engine, TID).state == "fixed"
+
+
+def test_a_failed_proof_is_still_unproven(engine):
+    rec(engine, "a1")
+    flaky.set_fix_ticket(engine, TID, 9)
+    flaky.set_fix_proof(engine, [TID], False)
+    flaky.mark_fixed(engine, 9)
+    assert flaky.get(engine, TID).state == "unproven"
+
+
+def test_an_unproven_fix_is_fixed_after_14_quiet_days_not_before(engine):
+    _merged_without_proof(engine)
+    merged = T0 + timedelta(days=1)
+    assert flaky.settle_unproven(engine, merged + timedelta(days=13)) == []
+    assert flaky.settle_unproven(engine, merged + timedelta(days=14)) == [TID]
+    assert flaky.get(engine, TID).state == "fixed"
+
+
+def test_one_new_failure_after_an_unproven_fix_opens_a_ticket_with_the_older_one_linked(engine):
+    _merged_without_proof(engine)
+    r = rec(engine, "z9", at=T0 + timedelta(days=3))
+    row = r.row
+    assert r.new and row.state == "active" and row.count == 1
+    assert row.prior_ticket == 9 and row.fix_ticket is None and row.fixed_sha == "f" * 40
+    assert flaky.fix_ticket_due(row, T0 + timedelta(days=3))  # one failure is enough
+    body = flaky.fix_ticket_body(row)
+    assert "Earlier attempt" in body and "#9" in body and "not proven" in body and ("f" * 7) in body
+
+
+def test_a_load_failure_does_not_reopen_an_unproven_fix(engine):
+    _merged_without_proof(engine)
+    flaky.record_flake(engine, TID, pr=None, head="z9", run_url="", source="check", now=T0 + timedelta(days=3),
+                       load=True, excerpt="TimeoutError")
+    row = flaky.get(engine, TID)
+    assert row.state == "unproven" and row.fix_ticket == 9 and row.prior_ticket is None
+
+
+def test_a_failure_only_on_commits_without_the_fix_puts_the_row_back(engine):
+    _merged_without_proof(engine)
+    rec(engine, "old1", at=T0 + timedelta(days=3))
+    assert flaky.get(engine, TID).state == "active"
+    flaky.drop_before_fix(engine, TID, lambda fix, head: False)  # no head contains the fix
+    row = flaky.get(engine, TID)
+    assert row.state == "unproven" and row.fix_ticket == 9 and row.prior_ticket is None
+
+
+def test_the_seed_of_a_failure_is_kept_and_shown(engine):
+    flaky.record_flake(engine, TID, pr=None, head="n1", run_url="", source="nightly", now=T0, seed=17, excerpt="E boom")
+    row = flaky.get(engine, TID)
+    assert flaky.occurrences(row)[0]["seed"] == 17
+    assert "MIFAL_TEST_SEED=17" in "\n".join(flaky.occurrence_lines(row))
+
+
+def test_fix_test_ids_reads_the_row_then_the_marker_then_the_title(engine):
+    rec(engine, "a1")
+    flaky.set_fix_ticket(engine, TID, 9)
+    assert flaky.fix_test_ids(engine, 9, "x", "") == [TID]
+    body = f"text\n\n{flaky.marker_of('tests/x.py::a>b')}"
+    assert flaky.fix_test_ids(engine, 5, "x", body) == ["tests/x.py::a>b"]
+    assert flaky.fix_test_ids(engine, 6, "Fix flaky test `tests/y.py::z`", "") == ["tests/y.py::z"]
+    assert flaky.fix_test_ids(engine, 7, "Other", "") == []
+
+
+def test_an_old_database_gets_the_proof_columns_and_keeps_its_rows(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.sqlite"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE flaky_tests (test_id VARCHAR PRIMARY KEY, first_seen DATETIME, last_seen DATETIME, count INTEGER, "
+                "state VARCHAR, quarantined_at DATETIME, fix_ticket INTEGER, fixed_sha VARCHAR, occurrences_json VARCHAR, "
+                "quarantine_passes INTEGER, last_pass_head VARCHAR, ready_noted BOOLEAN, escalated BOOLEAN)")
+    con.execute("INSERT INTO flaky_tests VALUES ('t.py::t', '2026-12-01 00:00:00', '2026-12-02 00:00:00', 2, 'fixed', NULL, 4, "
+                "'abc', '[]', 0, '', 0, 0)")
+    con.commit()
+    con.close()
+    engine = make_engine(path)
+    create_tables(engine)
+    row = flaky.get(engine, "t.py::t")
+    assert row.state == "fixed" and row.fix_ticket == 4  # a fix that is fixed today stays fixed
+    assert row.fix_proof == "" and row.fixed_at is None and row.prior_ticket is None
