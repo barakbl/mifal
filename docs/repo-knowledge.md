@@ -320,6 +320,15 @@ the whole suite, as before) or `near_change`. GitHub CI runs the full suite befo
 - **Big output:** the seed and generated scripts keep only the last 20,000 bytes of the output and hand it to python3 in a
   file, not as an argument (a few MB made python3 fail with "Argument list too long"). For an old script that still does,
   the runner's message names that cause and the result is `code`, never `environment`.
+- **Work tickets of an autonomous umbrella** (#1526, docs/autonomous-umbrella.md) always run the near-change tests, also with
+  `local_tests: everything`, without `.github` workflows, with the merge manager off and with `tests_in: ci`: the umbrella's
+  gate runs all tests later, so for the planning "CI runs the full suite" is true there. The summary says "all tests run at
+  the gate". The order is: the umbrella's `tests` list (`[{paths, run}]` in its stored state; the contract fills it, empty
+  until then): each entry whose `paths` match a changed file runs its `run` once, in list order, each in its own subshell,
+  before the picked tests of the files no entry matched (the test map does not take part then); with the list and nothing
+  else left, only the list runs. Then today's picking; then, when the command cannot be narrowed or the changed files are
+  unknown, the repo's whole test command. A file with no test near it runs none. An explicit `MIFAL_TEST_CMD` in the repo env
+  still wins, and the baseline keeps the listed commands in front.
 - **Shared files with full CI** (#386): when CI runs the full suite before a merge, nothing runs everything locally. A
   changed file that affects every test (`conftest.py`, a non-test file under `tests/`, `test/` or `__tests__/`, a
   lockfile, `pyproject.toml`, `package.json`, `setup.cfg`, `pytest.ini`, `tox.ini`, vite/vitest/jest/tsconfig config,

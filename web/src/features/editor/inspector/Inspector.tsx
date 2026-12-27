@@ -22,6 +22,7 @@ import { OUTCOME_LABEL } from '../model/connection'
 import { useAgents, useChecks, useIssues } from '../lib/queries'
 import { canConnect, explicitRole, freeOutcomes, outcomesFor, resolveRole } from '../model/connection'
 import { countIssues } from '../model/validation'
+import { AutonomousField } from './AutonomousField'
 import { Combobox, type ComboOption } from './Combobox'
 import { MarkdownPreview } from './MarkdownPreview'
 import { OPUS_LABEL, SONNET_LABEL } from '@/lib/models'
@@ -206,6 +207,7 @@ function NodeInspector({ node }: { node: WorkflowNode }) {
       )}
       {node.type === 'agent' && <AgentFields node={node} patch={patch} idPrefix={nid} />}
       {node.type === 'check' && (node.check_kind === 'ci' ? <CiFields node={node} patch={patch} idPrefix={nid} /> : <CheckFields node={node} patch={patch} />)}
+      {node.type === 'check' && <AutonomousField node={node} patch={patch} />}
       {node.type === 'join' && <JoinSettings node={node} patch={patch} idPrefix={nid} />}
       {node.type === 'join' && <JoinInputs node={node} />}
       {node.type === 'research' && <ResearchFields node={node} patch={patch} idPrefix={nid} />}
@@ -268,7 +270,7 @@ const runOnItems = (agent: string | null) => [
   { value: 'panel', label: 'Changes the panel rule selects' },
 ]
 
-function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null; effort?: Effort | null; allow_curl?: boolean; paths?: string[] | null; run_on?: 'every' | 'panel' | null }) => void; idPrefix: string }) {
+function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'agent' }>; patch: (p: { agent?: string | null; model?: string | null; effort?: Effort | null; allow_curl?: boolean; paths?: string[] | null; run_on?: 'every' | 'panel' | null; in_autonomous?: 'ticket' | 'gate' | null }) => void; idPrefix: string }) {
   const { readOnly } = useView()
   const repo = useRepoId()
   const agents = useAgents()
@@ -368,6 +370,7 @@ function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { 
           </Select>
         </Field>
       )}
+      {isReviewer && <AutonomousField node={node} patch={patch} />}
       {node.agent && (
         <section className="grid gap-1.5" aria-label="Prompt preview">
           <SectionTitle>Prompt</SectionTitle>

@@ -87,6 +87,9 @@ class AgentNode(_BaseNode):
     #: reviewers (#739): `every` = runs on every change; `panel` = the review panel rule decides (small low-risk changes
     #: skip it). None = the default of the reviewer: `panel` for Code and Security, `every` for the rest
     run_on: Literal["every", "panel"] | None = None
+    #: reviewers (#1526): in an autonomous umbrella (docs/autonomous-umbrella.md) `ticket` = runs in each work ticket,
+    #: `gate` = skipped there ("At the gate"). None = the default of the step (`runtime/autonomous_steps.py`)
+    in_autonomous: Literal["ticket", "gate"] | None = None
 
 
 class CheckNode(_BaseNode):
@@ -98,6 +101,8 @@ class CheckNode(_BaseNode):
     wait_max_min: int | None = Field(None, ge=1, le=240)
     #: `ci` only: re-run the failed jobs once when only known flaky tests (or no test) failed
     rerun_flaky: bool = True
+    #: #1526: as `AgentNode.in_autonomous`; None = the default of the check kind
+    in_autonomous: Literal["ticket", "gate"] | None = None
 
 
 class JoinNode(_BaseNode):

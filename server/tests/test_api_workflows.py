@@ -309,6 +309,22 @@ def test_draft_lifecycle(client, project):
     assert summ["dr"]["has_draft"] is True and summ["dr"]["latest_version"] == 1
 
 
+def test_a_draft_keeps_in_autonomous_on_agent_and_check_nodes_and_refuses_another_value(client):
+    """#1526: an optional field; a workflow without it loads with the default (null)."""
+    client.post(f"{R}/workflows", json=wf_body("ia", "content", graph=minimal_graph()))
+    plain = client.get(f"{R}/workflows/ia").json()["latest"]
+    assert all(n.get("in_autonomous") is None for n in plain["nodes"] if n["type"] in ("agent", "check"))
+    draft = minimal_graph()
+    draft["nodes"][1]["in_autonomous"] = "ticket"
+    draft["nodes"][2]["in_autonomous"] = "gate"
+    assert client.put(f"{R}/workflows/ia/draft", json=draft).status_code == 200
+    saved = client.get(f"{R}/workflows/ia").json()["draft"]["nodes"]
+    assert (saved[1]["in_autonomous"], saved[2]["in_autonomous"]) == ("ticket", "gate")
+    draft["nodes"][1]["in_autonomous"] = "later"
+    bad = client.put(f"{R}/workflows/ia/draft", json=draft)
+    assert bad.status_code == 422 and "in_autonomous" in str(bad.json()["detail"])
+
+
 def test_draft_delete_is_idempotent(client, project):
     client.post(f"{R}/workflows", json=wf_body("dr"))
     client.put(f"{R}/workflows/dr/draft", json=minimal_graph())

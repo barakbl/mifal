@@ -76,7 +76,7 @@ The board manager (off until the owner turns it on in Settings) watches the boar
 
 An umbrella is a ticket that groups child tickets (for example a design that is split into parts). A design umbrella can be accepted as it is: `mifal issue accept-design <n>`, which needs a person. Its design check (the repo's own screenshot tests compared with the design) can be run again on an open or a closed umbrella with `mifal issue check-design <n>`; a closed umbrella stays closed, and a failed check makes one fix ticket. A check that could not run is an Inbox item (`design_check`) with the reason.
 
-An autonomous umbrella is "Run as one" with a flag (`autonomous`, a dollar limit): the owner starts it with a goal (`POST /api/repos/{repo}/umbrella/autonomous`, behind the toggle `mifal-1522-autonomous-umbrella`), a first "Contract" ticket runs before the others, and its decisions go to a log (`GET /api/repos/{repo}/umbrella/{n}/log`). A mifal agent may not start one.
+An autonomous umbrella is "Run as one" with a flag (`autonomous`, a dollar limit): the owner starts it with a goal (`POST /api/repos/{repo}/umbrella/autonomous`, behind the toggle `mifal-1522-autonomous-umbrella`), a first "Contract" ticket runs before the others, and its decisions go to a log (`GET /api/repos/{repo}/umbrella/{n}/log`). A mifal agent may not start one. In its work tickets the UI, UX, Docs and Spec review, the `ci` and `contract` steps are skipped with "At the gate" (a workflow step's `in_autonomous: ticket | gate` changes that), only the tests near the change run, and the PR merges into the shared branch without waiting for GitHub's checks; the final PR still waits.
 
 ## The brain
 

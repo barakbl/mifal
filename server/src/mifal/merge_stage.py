@@ -71,6 +71,8 @@ _DETAIL_CAP = 700
 RERUN_GRACE_S = 60.0  # after a rerun GitHub may still show the old failure for a while: that is not a second failure
 RESOLVE_STEP = "Resolve conflict (Coder)"  # the Coder rounds of a rebase, one step for all of them
 FIX_STEP = "Fix after rebase (Coder)"  # the Coder rounds after the targeted tests failed on a rebased branch
+#: #1526: the Checks step of a work ticket's PR into an autonomous umbrella's shared branch
+NOT_WAITED = "Not waited for: all tests run at the gate"
 TESTS_IN_CI = "Not run here: the full suite runs in GitHub (`merge_tests: ci`)"
 MAX_CHECK_FIX_ROUNDS = 2  # Coder rounds over one red lint, typecheck or duplicate guard after conflicts were resolved
 CHECKS_STEP = "Local checks"
@@ -463,7 +465,7 @@ class MergeStage:
         moved = f"main moved, {moved_by} merged" if moved_by.startswith("#") else f"main moved to {moved_by}"
         self._step("Checks", "running", f"{moved[0].upper()}{moved[1:]} while waiting; rebasing again.")
         if not await self._rebase_locked(pr, n, moved_by):  # fine again once the lock was ours: nothing was rebased
-            self._step("Checks", "running", "Waiting for the required GitHub checks.")
+            self._step("Checks", "running", NOT_WAITED if self._no_wait() else "Waiting for the required GitHub checks.")
             return False
         if not self.behind_only:
             self.rebases += 1
@@ -618,7 +620,8 @@ class MergeStage:
         self._step(rebase_step, "succeeded", f"{dropped}{'Rebuilt' if self.rebuilding else 'Rebased'} onto {base} as {rebased[:7]}.")
         fixed: list[str] | None = None  # the files the Coder changed to make the tests pass again
         merged: list[tuple[str, int, str]] = []
-        ci_only = load_settings(self.project).merge_tests == "ci"
+        # a work ticket of an autonomous umbrella has no GitHub run to lean on (#1526): its picked tests run here
+        ci_only = load_settings(self.project).merge_tests == "ci" and not self._no_wait()
         self.rebase_context = None
         checks_fixed = False  # the Coder changed code to make a check of the new parts pass (a clean rebase)
         try:
@@ -1488,7 +1491,8 @@ class MergeStage:
     async def _wait_and_merge(self) -> None:
         req, hub = self.req, self.hub
         assert hub is not None
-        self._step("Checks", "running", "Waiting for the required GitHub checks.")
+        no_wait = self._no_wait()
+        self._step("Checks", "running", NOT_WAITED if no_wait else "Waiting for the required GitHub checks.")
         viewer = await self._gh(mm.viewer_login, hub)
         defaults = mm.global_defaults(self.project)
         wait = _Wait(mm.get_rules(self.engine, req.workflow_id, viewer, defaults).checks_max_wait_min * 60.0)  # read once, at the start
@@ -1559,9 +1563,9 @@ class MergeStage:
                 return
             kind = outcome.outcome
             if merged or kind == "merged":
-                flaked = await self._scan_green(recovery, expected)
+                flaked = [] if no_wait else await self._scan_green(recovery, expected)  # no finished CI run to read
                 note = f" Retried and passed (recorded as flaky): {', '.join(flaked[:3])}." if flaked else ""
-                self._step("Checks", "succeeded", f"{self._accepted_text(outcome)}{note}")
+                self._step("Checks", "succeeded", f"{NOT_WAITED if no_wait else self._accepted_text(outcome)}{note}")
                 self._step("Merge", "succeeded", outcome.detail)
                 merge_store.clear_mark(self.engine, req.number)
                 await asyncio.to_thread(mm._announce, hub, outcome)
@@ -1646,6 +1650,10 @@ class MergeStage:
             self._step("Checks", "failed", found[0])
             raise StageFailed("error", f"The path guard refuses this head: {found[0]}"
                               + (f" (and {len(found) - 1} more)" if len(found) > 1 else ""))
+
+    def _no_wait(self) -> bool:
+        """The PR is a work ticket's into an autonomous umbrella's branch: it merges without GitHub's checks (#1526)."""
+        return integration.is_branch(self.req.base) and integration.autonomous_umbrella(self.engine, self.req.number) is not None
 
     @staticmethod
     def _accepted_text(outcome: MergeOutcome) -> str:

@@ -40,7 +40,7 @@ It ends when everything is green, after 2 rounds without progress, after 6 round
 
 Each ticket has an estimate. When it changes, the change and its reason are added to the log. Only the owner can raise the limit. At 85% no new work ticket starts, so that there is money left for the gate.
 
-## What exists today (#1523)
+## What exists today (#1523, #1526)
 
 The rest of this page is built by the later tickets of #1522. What is there now:
 
@@ -52,4 +52,8 @@ The rest of this page is built by the later tickets of #1522. What is there now:
 - **The log.** Automatic decisions are `umbrella.log` events of the umbrella's own run, with a kind (`start`, `decided`, `set_aside`, `contract`, `estimate`, `gate`), the ticket and an amount in dollars when there is one. `autonomous.log_event` is the one writer; `GET /api/repos/{repo}/umbrella/{n}/log` reads them.
 - **The toggle** `mifal-1522-autonomous-umbrella` (off by default) stops new starts only. An umbrella that started goes on with it off.
 
-Not built yet: "never ask", the contract file and its checks, the estimates and the limit, the gate and the owner's page.
+- **What a work ticket runs (#1526).** Every reviewer and check step has `in_autonomous: ticket | gate` (empty = the default; no saved workflow changes). `gate` steps are skipped in the work tickets (the umbrella's children, the contract ticket included) with "At the gate". Defaults: lint, types, build, tests, the Code, Security and Migration review and any reviewer mifal does not know run in the ticket; the UI, UX, Docs and Spec review, `ci` and `contract` wait for the gate. The editor shows the field "In autonomous umbrellas" next to "Run on" and a small "At the gate" label on the step, both only while the toggle is on. The umbrella's own review and fix runs skip nothing. `runtime/autonomous_steps.kept_for_gate(project, graph)` returns the steps a workflow keeps for the gate.
+- **Picked tests, always.** A work ticket runs only the tests near its change, also in a repo where GitHub does not run all tests later. First by the umbrella's `tests` list (`[{paths, run}]` in the stored state, `integration.test_list`; the contract fills it, empty until then), else with today's picking, else the repo's test command (docs/repo-knowledge.md, "Local tests").
+- **No wait for GitHub's checks** when a work ticket merges into the shared branch (docs/merge-stage.md, "Integration branches"). The final PR still waits for them.
+
+Not built yet: "never ask", the contract file and its checks, the estimates and the limit, the gate (which runs the kept steps and all tests) and the owner's page. Until the gate is built, nothing runs the steps that wait for it.

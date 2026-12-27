@@ -6,8 +6,10 @@ import { cn } from '@/lib/utils'
 import { RESEARCH_DEFAULT_MODEL, type Outcome } from '@/lib/api/types'
 import { useEditor, useEditorShallow, useView } from '../lib/context'
 import { useAgents, useChecks } from '../lib/queries'
+import { AUTONOMOUS_TOGGLE, placeOf } from '../lib/autonomous'
+import { useFeature } from '@/features/toggles/useFeature'
 import { checkKindSubtitle, CI_META, NODE_META, OUTCOME_COLOR } from '../lib/node-meta'
-import { OUTCOME_LABEL, outcomesFor } from '../model/connection'
+import { OUTCOME_LABEL, outcomesFor, resolveRole } from '../model/connection'
 import { useEditorUi } from '../lib/ui-store'
 import type { FlowNode } from '../model/mapping'
 import type { DiffMark } from '../lib/diff'
@@ -108,6 +110,10 @@ function WorkflowNodeCardImpl({ id, data, selected }: NodeProps<FlowNode>) {
   const showTile = !collapsed || z >= 0.42
   const sub = useSubtitle(node)
   const outcomes = useEditorShallow((s) => outcomesFor(node, s.graph, s.agents))
+  // #1526: a reviewer or check that waits for the gate of an autonomous umbrella (only while the toggle is on)
+  const autonomousOn = useFeature(AUTONOMOUS_TOGGLE) === true
+  const isReviewer = useEditor((s) => node.type === 'agent' && resolveRole(s.graph, node, s.agents) === 'reviewer')
+  const atTheGate = autonomousOn && placeOf(node, isReviewer) === 'gate'
 
   // long-press (touch) opens the node action sheet
   const { readOnly } = useView()
@@ -191,18 +197,39 @@ function WorkflowNodeCardImpl({ id, data, selected }: NodeProps<FlowNode>) {
           </span>
         )}
         {collapsed ? (
-          <span
-            className="min-w-0 flex-1 line-clamp-2 leading-tight font-semibold [overflow-wrap:anywhere]"
-            style={{ fontSize: px(12) }}
-          >
-            {node.name || <span className="text-muted-foreground">Unnamed</span>}
-          </span>
+          <>
+            <span
+              className="min-w-0 flex-1 line-clamp-2 leading-tight font-semibold [overflow-wrap:anywhere]"
+              style={{ fontSize: px(12) }}
+            >
+              {node.name || <span className="text-muted-foreground">Unnamed</span>}
+            </span>
+            {atTheGate && (
+              <span
+                data-testid="at-the-gate"
+                className="shrink-0 rounded-full border border-border bg-muted leading-none font-medium text-muted-foreground"
+                style={{ fontSize: px(9), padding: `${px(2)} ${px(5)}` }}
+              >
+                At the gate
+              </span>
+            )}
+          </>
         ) : (
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-[14px] font-semibold leading-5 tracking-[-0.01em]">
               {node.name || <span className="text-muted-foreground">Unnamed</span>}
             </span>
-            <span className={cn('text-[11px] font-medium leading-4', meta.text)}>{meta.label}</span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className={cn('text-[11px] font-medium leading-4', meta.text)}>{meta.label}</span>
+              {atTheGate && (
+                <span
+                  data-testid="at-the-gate"
+                  className="shrink-0 rounded-full border border-border bg-muted px-1.5 text-[10px] leading-4 font-medium text-muted-foreground"
+                >
+                  At the gate
+                </span>
+              )}
+            </span>
           </span>
         )}
         {severity && (

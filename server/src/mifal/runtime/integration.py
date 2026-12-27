@@ -113,6 +113,31 @@ def is_autonomous(engine: Any, number: int) -> bool:
     return False
 
 
+def autonomous_umbrella(engine: Any, ticket: int) -> int | None:
+    """The autonomous umbrella `ticket` is a work ticket of (the contract ticket included), else None. None for the
+    umbrella itself: its own review and fix runs are the gate's side and skip nothing (#1526)."""
+    parent = parent_of(engine, ticket)
+    if parent is None:
+        return None
+    st = state(engine, parent)
+    return parent if st.get("mode") == INTEGRATED and st.get("autonomous") is True else None
+
+
+def test_list(engine: Any, umbrella: int) -> list[tuple[list[str], str]]:
+    """The umbrella's `tests` list (`[{paths, run}]`, docs/autonomous-umbrella.md): which command a change to which files
+    needs. Entries that are not a non-empty `paths` list of strings with a non-empty `run` are dropped; none = `[]`."""
+    raw = state(engine, umbrella).get("tests")
+    out: list[tuple[list[str], str]] = []
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        paths, run = entry.get("paths"), entry.get("run")
+        if (isinstance(paths, list) and paths and all(isinstance(p, str) and p.strip() for p in paths)
+                and isinstance(run, str) and run.strip()):
+            out.append(([p.strip() for p in paths], run.strip()))
+    return out
+
+
 def parent_of(engine: Any, ticket: int) -> int | None:
     with Session(engine) as s:
         row = s.get(IssueRow, ticket)

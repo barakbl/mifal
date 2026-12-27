@@ -427,6 +427,14 @@ The panel name comes from the agent file (`agent-reviewer.md` is Code, `agent-se
 `ui-ux`. It is kept on a site change like UI and UX, skipped like them on a small docs or test change, and both
 `review:ui` and `review:ux` make it run (`review:ui-ux` too). It gets the phone shots like the other two. The list of non-runtime globs is built in; a repo cannot change it yet.
 
+**In autonomous umbrellas** (`in_autonomous` in the workflow file, #1526; the editor shows it for reviewers and checks while the
+toggle `mifal-1522-autonomous-umbrella` is on) says where a step runs in an autonomous umbrella (docs/autonomous-umbrella.md):
+`ticket` (in each work ticket) or `gate` (skipped in the tickets with "At the gate", and kept for the gate). Unset means
+the default of the step: `gate` for the UI, UX, Docs and Spec review and for the `ci` and `contract` checks, `ticket` for
+lint, types, build, tests, the Code, Security and Migration review and any reviewer mifal does not know. The umbrella's own
+runs skip nothing. The step shows a small "At the gate" label in the editor. `runtime/autonomous_steps.kept_for_gate`
+lists the steps a workflow keeps for the gate.
+
 **Docs.** The Coder does not edit `README.md` or `docs/`; the release workflow updates them. The
 `dev` template's Docs review (`agent-docs.md`) only flags docs the diff itself edits or breaks. It only comments:
 it always approves and reports them as `nice_to_have` findings, so it never sends the task back to the Coder.

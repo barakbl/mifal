@@ -184,6 +184,51 @@ def test_merge_tests_ci_skips_the_tests_step_after_a_rebase_and_merges_the_pushe
     assert fake(live).get_pr(pr).head_sha == git(root, "rev-parse", "origin/mifal/issue-360")
 
 
+def test_a_work_pr_of_an_autonomous_umbrella_runs_its_tests_after_a_rebase_even_with_merge_tests_ci(
+        live, stage_env, monkeypatch):
+    """#1526: nothing else tests a work ticket before the gate, so `merge_tests: ci` does not apply, and the Checks step
+    says GitHub's checks were not waited for."""
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    ran, _, _ = stage_env
+    save_repo_settings(ctx_of(live).project, RepoSettings(merge_tests="ci"))
+    monkeypatch.setattr(merge_stage.MergeStage, "_no_wait", lambda self: True)
+    pr = conflicting_pr(live, 361)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+
+    assert merge(live, 361) == {361: "merged"}
+
+    assert [c for c, _ in ran] == [f"{PYTEST} tests/test_feature.py tests/test_other.py{NOT_PERF}"]
+    steps = {s["name"]: s for s in stage(live, 361)["steps"]}
+    assert steps["Tests"]["status"] == "succeeded"
+    assert steps["Checks"]["status"] == "succeeded" and steps["Checks"]["detail"] == merge_stage.NOT_WAITED
+    assert state_of(live, pr) == "merged"
+
+
+def test_the_stage_does_not_wait_only_for_a_work_pr_into_an_autonomous_umbrella(tmp_path):
+    from types import SimpleNamespace
+
+    from test_autonomous_steps import work_ticket
+    from test_stacked_runs import make as stacked_make
+
+    async def main() -> None:
+        h = stacked_make(tmp_path, stack=False)
+        sub = await work_ticket(h)
+        branch = f"mifal/umbrella-{1}"
+
+        def no_wait(number: int, base: str) -> bool:
+            stage = SimpleNamespace(req=SimpleNamespace(number=number, base=base), engine=h.engine)
+            return merge_stage.MergeStage._no_wait(stage)  # type: ignore[arg-type]
+
+        assert no_wait(sub, branch)
+        assert not no_wait(sub, "main")  # the final PR goes to the base branch
+        assert not no_wait(1, branch)  # the umbrella's own ticket
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_an_invalid_merge_tests_value_is_rejected_and_a_valid_one_saves(live):
     resp = live.put(f"{R}/settings", json={"merge_tests": "bogus"})
     assert resp.status_code == 422
