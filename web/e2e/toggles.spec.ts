@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { moreItem, rp } from './helpers'
+import { headerReady, moreItem, rp } from './helpers'
 
 // beta's prod config points at the fake toggle service (server/tests/fake_toggle_service.py, seeded with
 // new-checkout: off and dark-mode: on for 20 days). Mutating tests run on the desktop project only: both projects
@@ -8,6 +8,8 @@ const mobileOnly = (name: string) => name === 'mobile'
 
 test('the Toggles nav item opens one table across services', async ({ page }, info) => {
   await page.goto(rp(''))
+  // the header mounts again when data arrives and would close an open menu
+  if (!mobileOnly(info.project.name)) await headerReady(page)
   await (await moreItem(page, 'toggles', mobileOnly(info.project.name))).click()
   await expect(page).toHaveURL(/\/toggles$/)
   await expect(page.getByRole('heading', { name: 'Toggles' })).toBeVisible()
