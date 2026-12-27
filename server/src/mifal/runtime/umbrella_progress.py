@@ -30,12 +30,29 @@ def doing(rt: Any, ticket: int, merged: bool) -> tuple[str, int | None]:
     return "waiting", seq
 
 
-def fix_tickets_running(rt: Any, number: int, branch: str) -> int:
+def fix_tickets_open(rt: Any, number: int, branch: str) -> tuple[int, int]:
+    """`(open, running)` fix tickets: open means not merged and not set aside."""
     fixes = umbrella_contract.read(rt.engine, number).get("fix_tickets")
     if not isinstance(fixes, dict):
-        return 0
+        return 0, 0
     aside = never_ask.set_aside_of(rt.engine, number)
-    return sum(1 for t in fixes if int(t) not in aside and doing(rt, int(t), integration.merged_into_branch(rt.index, int(t), branch))[0] == "running")
+    opened = running = 0
+    for t in fixes:
+        if int(t) in aside or integration.merged_into_branch(rt.index, int(t), branch):
+            continue
+        opened += 1
+        if doing(rt, int(t), False)[0] == "running":
+            running += 1
+    return opened, running
+
+
+def fixing_text(rnd: int, opened: int, running: int) -> str:
+    head = f"Gate, round {max(rnd, 1)}: "
+    if running:
+        return head + f"{_plural(running, 'fix ticket is', 'fix tickets are')} running"
+    if opened:
+        return head + f"{_plural(opened, 'fix ticket is', 'fix tickets are')} waiting or merging"
+    return head + "opening fix tickets"
 
 
 def now_text(rt: Any, number: int, st: dict[str, Any], gate: dict[str, Any], branch: str) -> str:
@@ -56,8 +73,7 @@ def now_text(rt: Any, number: int, st: dict[str, Any], gate: dict[str, Any], bra
     if phase == "fixing":
         if gate.get("conflict_run"):
             return f"Gate, round {max(rnd, 1)}: fixing a conflict with the base branch"
-        n = fix_tickets_running(rt, number, branch)
-        return f"Gate, round {max(rnd, 1)}: {_plural(n, 'fix ticket is', 'fix tickets are')} running" if n else f"Gate, round {max(rnd, 1)}: opening fix tickets"
+        return fixing_text(rnd, *fix_tickets_open(rt, number, branch))
     if phase in ("pr", "checks"):
         cur = gate.get("current") if isinstance(gate.get("current"), dict) else {}
         if any(p.get("kind") == "conflict" for p in cur.get("problems", [])):

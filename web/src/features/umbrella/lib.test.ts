@@ -26,6 +26,10 @@ describe('summaryLine', () => {
     expect(summaryLine({ ...base, reason: 'limit', problems: [] })).toContain('tests not checked')
     expect(summaryLine({ ...base, reason: 'no_progress', problems: [prob('test:none', 'not_checked')] })).toContain('tests not fully run')
     expect(summaryLine({ ...base, reason: 'rounds', problems: [{ ...prob('review:spec', 'not_met'), kind: 'review' }] })).toContain('all tests green, 1 other problem')
+    const conflict = { id: 'conflict', kind: 'conflict', title: 'Conflict', detail: '', state: 'not_met' as const }
+    const line = summaryLine({ ...base, reason: 'no_progress', problems: [conflict] })
+    expect(line).toContain('tests not run, 1 other problem')
+    expect(line).not.toContain('all tests green')
   })
 })
 

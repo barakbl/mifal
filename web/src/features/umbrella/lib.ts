@@ -48,8 +48,11 @@ function problemParts(r: UmbrellaResult): string[] {
   const otherRed = others.filter((p) => p.state === 'not_met').length
   const otherSkipped = others.length - otherRed
   const out: string[] = []
+  // A base conflict ends the round before anything is run: the tests were not checked.
+  const conflict = r.problems.some((p) => p.kind === 'conflict' || p.id === 'conflict')
   if (testRed > 0) out.push(plural(testRed, 'test problem', 'test problems'))
   else if (testSkipped > 0) out.push('tests not fully run')
+  else if (conflict) out.push('tests not run')
   else if (r.reason === 'green' || r.reason === 'no_progress' || r.reason === 'rounds') out.push('all tests green')
   else out.push('tests not checked')
   if (otherRed > 0) out.push(plural(otherRed, 'other problem', 'other problems'))

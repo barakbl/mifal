@@ -1164,6 +1164,14 @@ def test_a_ticket_whose_merge_failed_says_so_and_the_status_line_counts_only_run
     assert umbrella_progress.doing(rt, 7, False) == ("merging", 3)
 
 
+def test_the_status_line_tells_running_waiting_and_not_yet_opened_fix_tickets_apart():
+    from mifal.runtime import umbrella_progress as up
+
+    assert up.fixing_text(2, 3, 3) == "Gate, round 2: 3 fix tickets are running"
+    assert up.fixing_text(2, 1, 0) == "Gate, round 2: 1 fix ticket is waiting or merging"
+    assert up.fixing_text(2, 0, 0) == "Gate, round 2: opening fix tickets"
+
+
 def test_the_board_card_and_the_inbox_link_point_at_the_umbrellas_own_page(tmp_path, monkeypatch):
     from mifal.board import _flag_autonomous
     from mifal.schemas import BoardCard
