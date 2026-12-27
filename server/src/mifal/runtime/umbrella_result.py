@@ -31,6 +31,7 @@ from .states import is_active
 log = logging.getLogger("mifal.runtime")
 
 YOURS = "yours to decide"
+GIVEN_BACK = "approve:review"  # the row that says why Approve was not carried out
 
 
 class GateError(Exception):
@@ -74,21 +75,40 @@ def _exclusive(rt: Any, number: int) -> Iterator[None]:
 # ------------------------------------------------------------------ the result
 
 
-def _counts(rt: Any, number: int, end: dict[str, Any]) -> tuple[int, int, int, int]:
-    """(met, open, for a person, all) promises at the commit the gate ended on."""
+def promise_states(rt: Any, number: int, end: dict[str, Any]) -> dict[str, Any]:
+    """What is known of every promise at the commit the gate ended on: only a stored result of exactly that commit makes a promise
+    `met`; a promise without one (a conflict round, the limit before any check, a result that is gone) is `unchecked`, and one that
+    was red before the umbrella began is listed apart (`red_at_start`)."""
     contract = umbrella_contract.contract_of(umbrella_contract.read(rt.engine, number))
     if contract is None:
-        return 0, 0, 0, 0
+        return {"total": 0, "met": 0, "open": 0, "person": 0, "unchecked": [], "red_at_start": 0}
+    results = umbrella_contract.results_of(rt.engine, number, str(end.get("commit") or "")) or {}
     opened = {p["promises"][0] for p in end.get("problems", []) if p.get("kind") == "promise" and p.get("promises")}
-    person = sum(1 for p in contract.promises if p.check.startswith("person:"))
-    return len(contract.promises) - len(opened) - person, len(opened), person, len(contract.promises)
+    red_start = {k.removeprefix("promise:") for k in end.get("base_red", []) if k.startswith("promise:")}
+    met, unchecked, person = 0, [], 0
+    for p in contract.promises:
+        if p.check.startswith("person:"):
+            person += 1
+        elif p.id in opened or p.id in red_start:
+            continue
+        elif (r := results.get(p.id)) is not None and r.state == "met":
+            met += 1
+        else:
+            unchecked.append(p.id)
+    return {"total": len(contract.promises), "met": met, "open": len(opened), "person": person, "unchecked": unchecked,
+            "red_at_start": len(red_start & {p.id for p in contract.promises})}
 
 
 def summary_of(rt: Any, number: int, end: dict[str, Any]) -> str:
-    met, opened, person, total = _counts(rt, number, end)
-    if not total:
+    c = promise_states(rt, number, end)
+    if not c["total"]:
         return "no promises were checked"
-    return f"{met} of {total} promise{'s' if total != 1 else ''} met, {opened} open, {person} for you"
+    text = f"{c['met']} of {c['total']} promise{'s' if c['total'] != 1 else ''} met, {c['open']} open, {c['person']} for you"
+    if c["unchecked"]:
+        text += f", {len(c['unchecked'])} not checked"
+    if c["red_at_start"]:
+        text += f", {c['red_at_start']} red at the start"
+    return text
 
 
 def _open_promises(end: dict[str, Any]) -> list[dict[str, Any]]:
@@ -128,6 +148,8 @@ def blocked_text(rt: Any, number: int, st: dict[str, Any], end: dict[str, Any]) 
     n = len(_open_promises(end))
     if n:
         return f"{n} promise{' is' if n == 1 else 's are'} open"
+    if unchecked := promise_states(rt, number, end)["unchecked"]:
+        return f"{len(unchecked)} promise{' was' if len(unchecked) == 1 else 's were'} not checked"
     if not st.get("pr"):
         return "there is no final PR"
     if not merge_manager.enabled(rt.project):
@@ -184,7 +206,8 @@ async def fix(rt: Any, number: int, rows: list[str], words: str) -> None:
         gate = umbrella_gate.read(rt.engine, number)
         end = gate.get("end") or {}
         words = words.strip()
-        fresh = {"round": 0, "best": None, "flat": 0}
+        fresh = {"round": 0, "best": None, "flat": 0, "cflat": 0}
+        seen = {"problems": end.get("problems", []), "commit": str(end.get("commit") or ""), "base_red": end.get("base_red", [])}
         if rows or words:
             if umbrella_money.level(rt.engine, number).name == "all":
                 raise _refuse(409, "limit_reached", "the limit is reached, so nothing new starts", "raise the limit first")
@@ -209,10 +232,10 @@ async def fix(rt: Any, number: int, rows: list[str], words: str) -> None:
             groups = await umbrella_gate.make_groups(rt, number, items, [], limit=umbrella_gate.MAX_TICKETS - (1 if words else 0))
             if words:
                 groups.append({"i": len(groups), "title": f"Gate: {words[:100]}", "body": words, "keys": [], "promises": []})
-            umbrella_gate.save_plan(rt, number, groups, {}, 0, fresh)  # a fresh budget of rounds, in the same write
+            umbrella_gate.save_plan(rt, number, groups, {}, 0, fresh, seen)  # a fresh budget of rounds, in the same write
             phase = "fixing"
         else:
-            phase = "checks"
+            phase = "checks" if st.get("pr") else "subs"  # no final PR yet (the limit came first): the work goes on in front of it
             umbrella_gate.update(rt.engine, number, lambda d: (d.update(fresh), d.pop("current", None), d.pop("approved", None)))
         integration._set_phase(rt, number, st, phase)  # noqa: SLF001
 
@@ -359,10 +382,14 @@ async def approve(rt: Any, number: int) -> None:
         end = gate.get("end") or {}
         if _open_promises(end):
             raise _refuse(409, "open_promises", "a promise is still open", "drop it or fix it first")
+        if unchecked := promise_states(rt, number, end)["unchecked"]:
+            raise _refuse(409, "open_promises", f"{', '.join(unchecked)} {'was' if len(unchecked) == 1 else 'were'} not checked", "choose Fix to check again")
         if not st.get("pr"):
             raise _refuse(409, "no_pr", "the final PR does not exist yet", "choose Fix to check again")
         if not merge_manager.enabled(rt.project):
             raise _refuse(409, "merge_off", "the merge manager is off", "turn it on in Settings")
+        if umbrella_money.level(rt.engine, number).name == "all" and not _reviewed(rt, number, int(st["pr"])):
+            raise _refuse(409, "limit_reached", "the limit is reached and the final PR has no finished review", "raise the limit first")
         branch = str(st.get("branch") or integration.branch_name(number))
         try:
             await asyncio.to_thread(rt.ports.git.fetch, branch)
@@ -370,11 +397,38 @@ async def approve(rt: Any, number: int) -> None:
         except Exception as exc:  # noqa: BLE001 - mapped to a refusal the owner can read
             raise _refuse(409, "busy", f"the shared branch could not be read ({exc})", "try again in a moment") from exc
         if head != end.get("commit"):
-            umbrella_gate.update(rt.engine, number, lambda d: (d.update(round=0, best=None, flat=0), d.pop("current", None)))
+            umbrella_gate.update(rt.engine, number, lambda d: (d.update(round=0, best=None, flat=0, cflat=0), d.pop("current", None)))
             integration._set_phase(rt, number, st, "checks")  # noqa: SLF001
             raise _refuse(409, "branch_moved", "the shared branch changed after the result", "wait for the new result")
-        umbrella_gate.update(rt.engine, number, lambda d: d.__setitem__("approved", {"sha": head}))
+
+        def go(d: dict[str, Any]) -> None:
+            d["approved"] = {"sha": head}
+            d["end"]["problems"] = [p for p in d["end"].get("problems", []) if p.get("key") != GIVEN_BACK]
+
+        umbrella_gate.update(rt.engine, number, go)
         integration._set_phase(rt, number, st, "merging")  # noqa: SLF001
+
+
+def _reviewed(rt: Any, number: int, pr: int) -> bool:
+    """A `review` run of the final PR ended well."""
+    return any(r.kind == "review" and r.pr is not None and r.pr.number == pr and r.status == "succeeded"
+               for r in rt.index.list(ticket=str(number), limit=50))
+
+
+def _give_back(rt: Any, number: int, st: dict[str, Any], why: str) -> str:
+    """The approval cannot go on (the reviewers did not finish): back to the owner with the reason, as a row of the result."""
+    from .. import autonomous  # late: it imports the runtime
+
+    def go(d: dict[str, Any]) -> None:
+        d.pop("approved", None)
+        end = d.setdefault("end", {})
+        end["problems"] = [p for p in end.get("problems", []) if p.get("key") != GIVEN_BACK] + [
+            umbrella_gate._problem(GIVEN_BACK, "review", "The approval was not carried out", why, state="not_checked")]  # noqa: SLF001
+
+    umbrella_gate.update(rt.engine, number, go)
+    with contextlib.suppress(LookupError):
+        autonomous.log_event(rt, number, "gate", f"Approve was not carried out: {why}")
+    return integration._set_phase(rt, number, st, "your_turn")  # noqa: SLF001
 
 
 async def on_merging(rt: Any, number: int, st: dict[str, Any], pr: Any) -> str | None:
@@ -384,21 +438,32 @@ async def on_merging(rt: Any, number: int, st: dict[str, Any], pr: Any) -> str |
     approved = gate.get("approved")
     if not isinstance(approved, dict):
         return None
-    if pr.head_sha != approved.get("sha"):  # the branch moved after the approval: look again
-        umbrella_gate.update(rt.engine, number, lambda d: (d.pop("approved", None), d.update(round=0, best=None, flat=0)))
-        return integration._set_phase(rt, number, st, "checks")  # noqa: SLF001
+    if rt.merge_stage_active(number):  # the stage pushes a rebased head before it moves the mark: look again when it is done
+        return None
     mark = merge_store.review_marks(rt.engine).get(number)
-    if mark is not None and mark["pr"] == pr.number and mark["sha"] == pr.head_sha:
+    on_head = mark is not None and mark["pr"] == pr.number and mark["sha"] == pr.head_sha
+    if pr.head_sha != approved.get("sha"):
+        if not on_head:  # the branch moved after the approval (not by the merge line): look again
+            umbrella_gate.update(rt.engine, number, lambda d: (d.pop("approved", None), d.update(round=0, best=None, flat=0, cflat=0)))
+            return integration._set_phase(rt, number, st, "checks")  # noqa: SLF001
+        umbrella_gate.update(rt.engine, number, lambda d: d["approved"].__setitem__("sha", pr.head_sha))  # the merge line rebased it and moved the mark
+        return None
+    if on_head:
         return None
     workflow = integration._workflow_of(rt, number)  # noqa: SLF001
-    run = merge_manager.latest_run(rt.engine, number, workflow) if workflow is not None else None
-    if run is None or run.pr_number != pr.number:
-        if not approved.get("reviews"):  # no review run holds the final PR: start the reviewers once
+    if workflow is None:  # nothing can review: the owner's approval is the mark
+        merge_store.write_mark(rt.engine, number, pr.number, 0, pr.head_sha)
+        return None
+    run = merge_manager.latest_run(rt.engine, number, workflow)
+    if run is None or run.pr_number != pr.number or (not is_active(run.status) and run.status != "succeeded"):
+        if umbrella_money.level(rt.engine, number).name == "all":  # the limit: a new review run would only wait in the queue
+            return _give_back(rt, number, st, "the limit is reached and the reviewers of the final PR did not finish")
+        if not approved.get("reviews"):  # no finished review run holds the final PR: start the reviewers once
             umbrella_gate.update(rt.engine, number, lambda d: d["approved"].__setitem__("reviews", True))
             await integration._start_reviews(rt, number, st, str(st.get("branch") or integration.branch_name(number)))  # noqa: SLF001
             return None
-        if workflow is None:  # nothing can review: the owner's approval is the mark
-            merge_store.write_mark(rt.engine, number, pr.number, 0, pr.head_sha)
+        if run is not None and run.pr_number == pr.number:  # the reviewers ran once more and did not finish either
+            return _give_back(rt, number, st, f"the review run of the final PR ended {run.status} twice")
         return None
     if is_active(run.status):
         return None

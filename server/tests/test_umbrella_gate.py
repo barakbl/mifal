@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from sqlmodel import Session
 from timing import limit
 from test_autonomous_never_ask import advance_to, asks, build, fails, merge_into, rows, started, status_of, until, waited
 from test_autonomous_umbrella import ctx_of, profile, req
@@ -17,7 +18,7 @@ from test_stacked_runs import Clone, git, remote
 from test_umbrella_money import fake_request
 from test_umbrella_tickets import GREEN, RED, contract, marker_issues, promise, put_contract, row
 
-from mifal import autonomous, merge_store
+from mifal import autonomous, merge_manager, merge_store
 from mifal.api import autonomous_routes
 from mifal.api.deps import ApiError
 from mifal.attention import _umbrella_items
@@ -271,6 +272,199 @@ def test_a_test_that_is_red_once_and_green_once_is_not_a_problem(tmp_path, monke
         h, out, t, merged = await gate_ready(tmp_path, monkeypatch, command=cmd, test=GREEN)
         assert await integration.advance(h.rt, out.umbrella) == "your_turn"
         assert end_of(h, out.umbrella)["reason"] == "green"
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("tid,check,covered", [
+    ("tests/test_a.py::test_a", ("tests/test_a.py", "test_a"), True),
+    ("tests/test_a.py::test_a[1-x]", ("tests/test_a.py", "test_a"), True),
+    ("tests/test_a.py::test_b", ("tests/test_a.py", "test_a"), False),  # another function of the same file
+    ("tests/test_a.py::test_ab", ("tests/test_a.py", "test_a"), False),
+    ("tests/test_a.py::TestC::test_x", ("tests/test_a.py", "TestC"), True),
+    ("tests/test_a.py::test_b", ("tests/test_a.py", None), True),  # the promise names the whole file
+    ("tests/test_a.py::test_a", ("server/tests/test_a.py", "test_a"), True),  # the ids are relative to a `cd` directory
+    ("other/tests/test_a.py::test_a", ("tests/test_a.py", "test_a"), False),  # another directory's file
+    ("tests/test_a.py::test_a", ("mytests/test_a.py", "test_a"), False),  # not a whole path segment
+])
+def test_only_the_own_check_of_a_promise_is_left_out_of_the_red_tests(tid, check, covered):
+    assert gate._is_promise_test(tid, [check]) is covered  # noqa: SLF001
+
+
+def test_a_second_red_function_in_the_file_of_a_promise_is_a_problem(tmp_path, monkeypatch):
+    async def main():
+        cmd = 'echo "FAILED tests/test_move.py::test_move - boom"; echo "FAILED tests/test_move.py::test_other - bang"; exit 1'
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch, command=cmd, test=GREEN, promises=promise("C1", [], "tests/test_move.py::test_move"))
+
+        async def on_base(rt: Any, number: int, command: str, cache: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
+            return {"known": True, "ok": True, "ids": []}
+
+        monkeypatch.setattr(gate, "_on_base", on_base)
+        assert await integration.advance(h.rt, out.umbrella) == "fixing"  # never "green" with a red test in the repo
+        plan = gate.read(h.engine, out.umbrella)["plan"]
+        assert [g["keys"] for g in plan["groups"]] == [["test:tests/test_move.py::test_other"]]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_chained_command_that_stopped_at_its_red_first_part_is_not_green(tmp_path, monkeypatch):
+    async def main():
+        cmd = 'echo "FAILED tests/test_old.py::test_x - boom"; exit 1 && echo the-web-tests'
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch, command=cmd, test=GREEN)
+
+        async def on_base(rt: Any, number: int, command: str, cache: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
+            return {"known": True, "ok": False, "ids": ["tests/test_old.py::test_x"]}
+
+        monkeypatch.setattr(gate, "_on_base", on_base)
+        assert await integration.advance(h.rt, out.umbrella) == "your_turn"
+        end = end_of(h, out.umbrella)
+        assert end["reason"] == "no_progress" and end["base_red"] == ["tests/test_old.py::test_x"]
+        assert [(p["kind"], p["state"]) for p in end["problems"]] == [("not_checked", "not_checked")] and "did not run" in end["problems"][0]["title"]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def kept(monkeypatch: Any, nodes: list[Any], why: str | None = None) -> None:
+    monkeypatch.setattr(gate, "_kept_nodes", lambda rt, number: (nodes, why))
+
+
+def check_node(**kw: Any) -> Any:
+    from mifal.schemas import CheckNode, Position
+
+    return CheckNode(id="k1", name="Kept", position=Position(x=0, y=0), type="check", **kw)
+
+
+@pytest.mark.parametrize("node,why,key", [
+    (check_node(check_kind="net"), None, "step:net"),
+    (check_node(check_kind="net_first"), None, "step:net_first"),
+    (None, "the file is broken", "step:workflow"),
+])
+def test_a_kept_step_the_gate_cannot_run_keeps_the_result_from_being_green(tmp_path, monkeypatch, node, why, key):
+    async def main():
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch, test=GREEN)
+        kept(monkeypatch, [node] if node is not None else [], why)
+        assert await integration.advance(h.rt, out.umbrella) == "your_turn"
+        end = end_of(h, out.umbrella)
+        assert end["reason"] == "no_progress" and [(p["key"], p["state"]) for p in end["problems"]] == [(key, "not_checked")]
+        assert not fix_issues(h, out.umbrella)  # nothing a ticket could fix
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("status,reason", [("pass", "green"), ("fail", None)])
+def test_a_kept_custom_check_script_is_run_at_the_gate(tmp_path, monkeypatch, status, reason):
+    async def main():
+        from mifal.db import Check
+
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch, test=GREEN)
+        script = h.project.checks_dir / "mine.sh"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("#!/bin/sh\nexit 0\n")
+        with Session(h.engine) as s:
+            row = Check(path="mine.sh")
+            s.add(row)
+            s.commit()
+            s.refresh(row)
+        kept(monkeypatch, [check_node(check_id=row.id)])
+        h.checks.results["mine.sh"] = [status]
+        phase = await integration.advance(h.rt, out.umbrella)
+        assert [c.script.name for c in h.checks.calls] == ["mine.sh"] and h.checks.calls[0].cwd.name == str(out.umbrella)
+        if reason:
+            assert phase == "your_turn" and end_of(h, out.umbrella)["reason"] == reason
+        else:
+            assert phase == "fixing"  # a red custom check is something a ticket can fix
+            [g] = gate.read(h.engine, out.umbrella)["plan"]["groups"]
+            assert g["keys"] == [f"step:check{row.id}"]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_conflict_round_is_not_one_open_problem_to_beat(tmp_path, monkeypatch):
+    async def main():
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch, test=GREEN)
+        seen: dict[str, Any] = {}
+
+        async def fake(rt: Any, number: int, st: dict[str, Any], problem: dict[str, Any], cur: dict[str, Any], counters: dict[str, Any]) -> str:
+            seen.update(counters)
+            gate.update(h.engine, number, lambda d: d.update(counters))
+            return "fixing"
+
+        monkeypatch.setattr(gate, "_conflict", fake)
+        gate.update(h.engine, out.umbrella, lambda d: d.update(best=5, flat=0, round=1))
+        cur = {"round": 2, "commit": "abc", "base_red": []}
+        problems = [gate._problem("conflict", "conflict", "conflicts", "a.py")]  # noqa: SLF001
+        st = integration.state(h.engine, out.umbrella)
+        assert await gate.decide(h.rt, out.umbrella, st, out.branch, cur, problems) == "fixing"
+        assert "best" not in seen and seen["cflat"] == 1 and gate.read(h.engine, out.umbrella)["best"] == 5
+        # the next round has 3 problems: that beats the 5 of before the conflict
+        cur = {"round": 3, "commit": "abc", "base_red": []}
+        three = [gate._problem(f"k{i}", "test", f"t{i}") for i in range(3)]  # noqa: SLF001
+        assert await gate.decide(h.rt, out.umbrella, st, out.branch, cur, three) == "fixing"
+        assert (gate.read(h.engine, out.umbrella)["best"], gate.read(h.engine, out.umbrella)["flat"]) == (3, 0)
+        # a conflict that never ends stops the gate
+        gate.update(h.engine, out.umbrella, lambda d: d.update(cflat=1, plan=None))
+        cur = {"round": 4, "commit": "abc", "base_red": []}
+        assert await gate.decide(h.rt, out.umbrella, st, out.branch, cur, problems) == "your_turn"
+        assert end_of(h, out.umbrella)["reason"] == "no_progress"
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_limit_before_any_ticket_merged_keeps_unchecked_promises_open_and_fix_goes_back_to_the_work(tmp_path, monkeypatch):
+    async def main():
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch, test=GREEN)
+        merge_on(h)
+        st = integration.state(h.engine, out.umbrella)
+        st.pop("pr")
+        integration.save_state(h.engine, out.umbrella, {**st, "phase": "pr"})
+        back = set(merged)
+        merged.clear()  # no ticket is in the shared branch
+        with monkeypatch.context() as m:
+            m.setattr(money, "level", lambda engine, n: money.Level(spent=151, limit=150, costs={}))
+            assert await integration.advance(h.rt, out.umbrella) == "your_turn"
+        end = end_of(h, out.umbrella)
+        assert end["reason"] == "limit" and not integration.state(h.engine, out.umbrella).get("pr")
+        r = result.result(h.rt, out.umbrella)
+        assert "1 not checked" in r["summary"] and "met, 0 open" in r["summary"] and not r["summary"].startswith("1 of 1")
+        assert r["can_approve"] is False and "not checked" in r["approve_blocked"]
+        with pytest.raises(result.GateError) as exc:
+            await result.approve(h.rt, out.umbrella)
+        assert exc.value.reason == "open_promises"
+        # the owner raised the limit: Fix goes back to the work in front of the PR, never to a check that has no PR
+        await result.fix(h.rt, out.umbrella, [], "")
+        assert integration.phase_of(h.engine, out.umbrella) == "subs"
+        merged.update(back)
+        phase = ""
+        for _ in range(6):
+            phase = await integration.advance(h.rt, out.umbrella)
+            if phase == "your_turn":
+                break
+        assert phase == "your_turn" and integration.state(h.engine, out.umbrella).get("pr")
+        assert end_of(h, out.umbrella)["reason"] == "green" and result.result(h.rt, out.umbrella)["summary"] == "1 of 1 promise met, 0 open, 0 for you"
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_fix_after_the_limit_ended_the_gate_keeps_the_rows_the_owner_sent_back(tmp_path, monkeypatch):
+    async def main():
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch)
+        await your_turn(h, out, merged)
+        await result.fix(h.rt, out.umbrella, ["promise:C1"], "")
+        assert await integration.advance(h.rt, out.umbrella) == "fixing"
+        monkeypatch.setattr(money, "level", lambda engine, n: money.Level(spent=151, limit=150, costs={}))
+        # the limit is reached while fixing: the result is still the red one, not "everything is met"
+        for _ in range(3):
+            if await integration.advance(h.rt, out.umbrella) == "your_turn":
+                break
+        r = result.result(h.rt, out.umbrella)
+        assert r["reason"] == "limit" and [x["id"] for x in r["not_met"]] == ["promise:C1"] and r["can_approve"] is False
         await h.rt.stop()
 
     asyncio.run(main())
@@ -599,6 +793,83 @@ def test_the_mark_waits_for_a_finished_review_run_and_nothing_reaches_the_base_b
     asyncio.run(main())
 
 
+def merging_with_mark(h: Any, out: Any, pr: Any) -> Any:
+    """Approve was done: the reviewers' run finished and the mark is set. Returns the mark."""
+    review = [r for r in h.rt.index.list(ticket=str(out.umbrella)) if r.kind == "review"][-1]
+    record = h.record(out.umbrella, review.seq).model_copy(update={"status": "succeeded"})
+    save_record(h.rt.paths, record)
+    h.rt.index.upsert(record)
+    return review
+
+
+def merge_on(h: Any) -> None:
+    from mifal.home import load_global_settings, save_global_settings
+
+    s = load_global_settings(h.project.home)
+    s.merge_manager = True
+    save_global_settings(h.project.home, s)
+
+
+def test_the_merge_line_moving_the_head_after_approve_keeps_the_approval(tmp_path, monkeypatch):
+    async def main():
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch, test=GREEN)
+        merge_on(h)
+        await your_turn(h, out, merged)
+        pr = h.gh.find_pr(out.branch)
+        head = remote(h, "rev-parse", out.branch)
+        h.gh.set_head_sha(pr.number, head)
+        await result.approve(h.rt, out.umbrella)
+        await integration.advance(h.rt, out.umbrella)  # the reviewers
+        merging_with_mark(h, out, pr)
+        await integration.advance(h.rt, out.umbrella)
+        assert merge_store.review_marks(h.engine)[out.umbrella]["sha"] == head
+        # the merge stage is rebasing: it pushed the new head and has not moved the mark yet
+        h.gh.set_head_sha(pr.number, "feed" * 10)
+        monkeypatch.setattr(h.rt, "merge_stage_active", lambda n: n == out.umbrella)
+        assert await integration.advance(h.rt, out.umbrella) == "merging"
+        assert gate.read(h.engine, out.umbrella)["approved"]["sha"] == head
+        # it moved the mark: the approval follows the head
+        monkeypatch.setattr(h.rt, "merge_stage_active", lambda n: False)
+        merge_store.move_mark(h.engine, out.umbrella, pr.number, 0, "feed" * 10)
+        assert await integration.advance(h.rt, out.umbrella) == "merging"
+        assert gate.read(h.engine, out.umbrella)["approved"]["sha"] == "feed" * 10
+        # a head nobody moved the mark to (the branch changed under us): the gate looks again
+        h.gh.set_head_sha(pr.number, "beef" * 10)
+        assert await integration.advance(h.rt, out.umbrella) in ("checks", "your_turn")
+        assert "approved" not in gate.read(h.engine, out.umbrella)
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_reviewers_that_do_not_finish_give_the_umbrella_back_to_the_owner_and_the_limit_refuses_approve(tmp_path, monkeypatch):
+    async def main():
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch, test=GREEN)
+        merge_on(h)
+        await your_turn(h, out, merged)
+        pr = h.gh.find_pr(out.branch)
+        h.gh.set_head_sha(pr.number, remote(h, "rev-parse", out.branch))
+        # at the limit with no finished review of the final PR: refused
+        with monkeypatch.context() as m:
+            m.setattr(money, "level", lambda engine, n: money.Level(spent=151, limit=150, costs={}))
+            with pytest.raises(result.GateError) as exc:
+                await result.approve(h.rt, out.umbrella)
+        assert exc.value.reason == "limit_reached"
+        await result.approve(h.rt, out.umbrella)
+        await integration.advance(h.rt, out.umbrella)  # the reviewers start
+        [review] = [r for r in h.rt.index.list(ticket=str(out.umbrella)) if r.kind == "review"]
+        record = h.record(out.umbrella, review.seq).model_copy(update={"status": "failed"})
+        save_record(h.rt.paths, record)
+        h.rt.index.upsert(record)
+        assert await integration.advance(h.rt, out.umbrella) == "your_turn"  # not stuck in `merging`
+        assert "approved" not in gate.read(h.engine, out.umbrella) and merge_store.review_marks(h.engine) == {}
+        r = result.result(h.rt, out.umbrella)
+        assert [p["id"] for p in r["problems"]] == ["approve:review"] and r["can_approve"] is True
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 # -- the routes --------------------------------------------------------------------------------------
 
 
@@ -767,8 +1038,14 @@ def test_a_rehearsal_from_the_goal_to_merged_with_a_question_a_set_aside_ticket_
         h.gh.set_head_sha(pr.number, remote(h, "rev-parse", out.branch))
         await result.approve(h.rt, out.umbrella)
         await until(h, lambda: out.umbrella in merge_store.review_marks(h.engine))
-        h.gh.merge_pr(pr.number)
-        await advance_to(h, out.umbrella, "done")
+        assert remote(h, "rev-parse", h.gh.default_branch()) == main_head and h.gh.get_pr(pr.number).state == "open"  # the mark alone merges nothing
+        # the normal merge line merges the final PR (its rule is `auto` at every level, the mark is the owner's Approve)
+        merge_manager.set_rules(h.engine, "default", merge_manager.MergeRules(
+            auto_authors=["octocat", "mifal-bot"], levels={"low": "auto", "medium": "auto", "high": "auto"}))
+        line = await asyncio.to_thread(merge_manager.run, h.project, h.engine, h.rt, "default")
+        assert [o.outcome for o in line.outcomes if o.number == out.umbrella] == ["merging"]
+        await until(h, lambda: h.gh.get_pr(pr.number).state == "merged" and not h.rt._stages)  # noqa: SLF001
+        await advance_to(h, out.umbrella, "done")  # the fake GitHub merges only the PR, not the git branch: the PR state is the proof
         await h.rt.stop()
 
     asyncio.run(main())

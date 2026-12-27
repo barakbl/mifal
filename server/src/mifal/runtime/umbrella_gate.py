@@ -24,6 +24,7 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import PurePosixPath
 from typing import Any, Callable
 
 from sqlmodel import Session
@@ -111,19 +112,37 @@ async def _run_twice(command: str, root: Any, env: dict[str, str]) -> tuple[str,
     return "red", ids, second.output[-_TAIL:]
 
 
-def _kept_nodes(rt: Any, number: int) -> list[Any]:
-    """The steps of the umbrella's workflow that the work tickets skipped and the gate has to cover."""
+def _kept_nodes(rt: Any, number: int) -> tuple[list[Any], str | None]:
+    """The steps of the umbrella's workflow that the work tickets skipped and the gate has to cover, and why they are not known
+    (None = they are). No workflow at all keeps nothing; one that cannot be read means the kept steps did not run."""
     from . import autonomous_steps
 
     workflow = integration._workflow_of(rt, number)  # noqa: SLF001
     if workflow is None:
-        return []
+        return [], None
     try:
         _meta, version = rt.load_active(workflow)
-    except Exception:  # noqa: BLE001 - no readable workflow: the review run and the contract still run
+        return autonomous_steps.kept_for_gate(rt.project, version.graph), None
+    except Exception as exc:  # noqa: BLE001 - the steps kept for the gate did not run: that is a check that could not run
         log.info("umbrella %s: could not read the workflow %s", number, workflow, exc_info=True)
-        return []
-    return autonomous_steps.kept_for_gate(rt.project, version.graph)
+        return [], f"the workflow {workflow} could not be read ({exc})"
+
+
+def _covers(tid: str, check: tuple[str, str | None]) -> bool:
+    """True when the red test id `tid` (`path::name[param]`, the path as pytest prints it) is the own check of a promise: the same
+    function (or, when the promise names none, the same file). The path may be shorter than the promise's (a `cd` directory), and is
+    compared by whole segments."""
+    path, _, name = tid.partition("::")
+    c_path, c_name = check
+    if not path or not PurePosixPath(c_path).parts[-len(PurePosixPath(path).parts):] == PurePosixPath(path).parts:
+        return False
+    if c_name is None:
+        return True
+    return name == c_name or name.startswith((f"{c_name}[", f"{c_name}::"))
+
+
+def _is_promise_test(tid: str, checks: list[tuple[str, str | None]]) -> bool:
+    return any(_covers(tid, c) for c in checks)
 
 
 async def _measure(rt: Any, number: int, branch: str, head: str, row: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
@@ -149,8 +168,11 @@ async def _measure(rt: Any, number: int, branch: str, head: str, row: dict[str, 
             problems.append(_problem("test:none", "not_checked", "No test command is known, so the repo's tests did not run", state="not_checked"))
         for c in integration.check_commands(rt):
             commands.setdefault(c, "an integration check")
-        graph_nodes = _kept_nodes(rt, number)
+        graph_nodes, unreadable = _kept_nodes(rt, number)
+        if unreadable:
+            problems.append(_problem("step:workflow", "not_checked", f"The steps kept for the gate did not run: {unreadable}", state="not_checked"))
         api_check = False
+        custom: list[Any] = []
         for node in graph_nodes:
             if not isinstance(node, CheckNode):
                 continue
@@ -164,7 +186,10 @@ async def _measure(rt: Any, number: int, branch: str, head: str, row: dict[str, 
             elif kind == "contract":
                 api_check = True
             elif kind is None and node.check_id is not None:
-                problems.append(_problem(f"step:check{node.check_id}", "not_checked", f"The check {node.name} is kept for the gate; mifal does not run a custom check script there", state="not_checked"))
+                custom.append(node)
+            else:  # `ci` is read at the final PR; `net` and `net_first` need the work ticket's own run: say so, never skip them silently
+                if kind != "ci":
+                    problems.append(_problem(f"step:{kind or node.name}", "not_checked", f"The {kind or node.name} step is kept for the gate; mifal cannot run it there", state="not_checked"))
         env = check_env(dict(load_allowed_env(rt.project)), check_slots=1)
         if prof is not None and prof.install is not None and prof.install.command.strip():
             code, output, error = await run_install(prof.install.command.strip(), root, env, COMMAND_TIMEOUT_S)
@@ -172,7 +197,7 @@ async def _measure(rt: Any, number: int, branch: str, head: str, row: dict[str, 
                 problems.append(_problem("install", "not_checked", "The install command failed, so nothing was run", f"{error or output[-300:]}", state="not_checked"))
                 commands = {}
         base_cache: dict[str, Any] = dict(row.get("base") or {})
-        covered = _promise_files(rt, number)
+        covered = _promise_checks(rt, number)
         async with port_blocks.held(rt.project.home, f"gate #{number} checks") as ports:
             env = {**env, **ports.env}
             for command in commands:
@@ -186,14 +211,21 @@ async def _measure(rt: Any, number: int, branch: str, head: str, row: dict[str, 
                 if ids:
                     new = {i for i in ids if i not in base["ids"]} if base["known"] else set(ids)
                     base_red += sorted(ids - new)
+                    before = len(problems)
                     for tid in sorted(new):
-                        if any(tid.split("::")[0].endswith(f) or f.endswith(tid.split("::")[0]) for f in covered):
+                        if _is_promise_test(tid, covered):
                             continue  # a promise's own test: the promise is the problem
                         problems.append(_problem(f"test:{tid}", "test", f"Red test: {tid}", _excerpt(tail, tid), files=[tid.split("::")[0]]))
+                    if len(problems) == before and "&&" in command:
+                        # nothing new is red, so the command counts as passed: but a chained command stopped at the red part
+                        problems.append(_problem(f"rest:{command}", "not_checked", f"The rest of `{command[:80]}` did not run: its first part is red", tail, state="not_checked"))
                 elif base["known"] and not base["ok"]:
                     problems.append(_problem(f"cmd:{command}", "not_checked", f"`{command[:80]}` is red, and was red at the start too", tail, state="not_checked"))
                 else:
                     problems.append(_problem(f"cmd:{command}", "command", f"`{command[:80]}` failed", tail))
+            for node in custom:
+                if (found := await _custom_check(rt, number, node, root, env)) is not None:
+                    problems.append(found)
         if base_cache != row.get("base"):
             update(rt.engine, number, lambda d: d.__setitem__("base", base_cache))
         problems += await _promises(rt, number, root, head, base_red)
@@ -214,9 +246,37 @@ def _excerpt(output: str, test_id: str) -> str:
     return output[max(0, at - 200): at + 1500] if at >= 0 else output[-1500:]
 
 
-def _promise_files(rt: Any, number: int) -> list[str]:
+def _promise_checks(rt: Any, number: int) -> list[tuple[str, str | None]]:
+    """(file, function or None) of every promise that is checked by a test."""
     contract = umbrella_contract.contract_of(umbrella_contract.read(rt.engine, number))
-    return umbrella_contract.test_files(contract) if contract is not None else []
+    return [umbrella_contract.split_check(p.check) for p in contract.promises if not p.check.startswith("person:")] if contract is not None else []
+
+
+async def _custom_check(rt: Any, number: int, node: Any, root: Any, env: dict[str, str]) -> dict[str, Any] | None:
+    """A check script the workflow kept for the gate (a pinned `check_id`), run in the gate worktree. None = it passed."""
+    from ..db import Check
+    from ..settings import load_settings
+    from .check_slots import slots_dir
+    from .ports import CheckRequest
+
+    key = f"step:check{node.check_id}"
+    with Session(rt.engine) as s:
+        row = s.get(Check, node.check_id)
+    script = rt.project.checks_dir / row.path if row is not None and not row.missing else None
+    if script is None or not script.is_file():
+        return _problem(key, "not_checked", f"The check {node.name} is kept for the gate, but its script is missing", state="not_checked")
+    step_dir = rt.paths.root / "gate" / "logs" / str(number) / f"check{node.check_id}"
+    step_dir.mkdir(parents=True, exist_ok=True)
+    request = CheckRequest(
+        script=script.resolve(), cwd=root, step_dir=step_dir, timeout_s=COMMAND_TIMEOUT_S, env=dict(env),
+        slots_dir=slots_dir(rt.project.home), max_parallel=load_settings(rt.project).max_concurrent_checks, use_slot=True,
+    )
+    result = await rt.ports.checks.run(request)
+    if result.exit_code is None and result.error:  # it did not run to its end (a timeout, a crash): never a pass
+        return _problem(key, "not_checked", f"The check {node.name} could not run", result.error, state="not_checked")
+    if result.status == "pass":
+        return None
+    return _problem(key, "check", f"The check {node.name} failed", f"{result.summary}\n{result.error or ''}".strip())
 
 
 async def _on_base(rt: Any, number: int, command: str, cache: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
@@ -468,11 +528,19 @@ async def decide(rt: Any, number: int, st: dict[str, Any], branch: str, cur: dic
     rnd, count, commit = int(cur["round"]), len(problems), str(cur["commit"])
     row = read(rt.engine, number)
     best, flat = row.get("best"), int(row.get("flat") or 0)
-    if best is None or count < int(best):
-        best, flat = count, 0
+    conflict = any(p["kind"] == "conflict" for p in problems)
+    if conflict:
+        # nothing was checked in a round of a conflict: it is no "1 open problem" to beat. Only the rounds that never end the
+        # conflict are counted, apart from the others.
+        cflat = int(row.get("cflat") or 0) + 1
+        counters = {"round": rnd, "cflat": cflat}
     else:
-        flat += 1
-    counters = {"round": rnd, "best": best, "flat": flat}  # saved together with what the round decides: a restart never counts a round twice
+        cflat = 0
+        if best is None or count < int(best):
+            best, flat = count, 0
+        else:
+            flat += 1
+        counters = {"round": rnd, "best": best, "flat": flat, "cflat": 0}  # saved together with what the round decides: a restart never counts a round twice
     base_red = list(cur.get("base_red") or [])
     if count == 0:
         return end(rt, number, st, "green", [], commit, base_red, counters)
@@ -484,9 +552,9 @@ async def decide(rt: Any, number: int, st: dict[str, Any], branch: str, cur: dic
         return end(rt, number, st, "no_progress", problems, commit, base_red, counters)
     if rnd >= MAX_ROUNDS:
         return end(rt, number, st, "rounds", problems, commit, base_red, counters)
-    if flat >= MAX_FLAT:
+    if flat >= MAX_FLAT or cflat >= MAX_FLAT:
         return end(rt, number, st, "no_progress", problems, commit, base_red, counters)
-    if any(p["kind"] == "conflict" for p in problems):
+    if conflict:
         return await _conflict(rt, number, st, problems[0], cur, counters)
     groups = await make_groups(rt, number, fixable, aside)
     seen = {"problems": problems, "commit": commit, "base_red": base_red}  # what the gate ends with when the limit stops the fixing
@@ -606,7 +674,7 @@ async def fixing(rt: Any, number: int, st: dict[str, Any]) -> str:
         seen = (plan or {}).get("seen") or {}
         return end(rt, number, st, "limit", list(seen.get("problems") or []), str(seen.get("commit") or ""), list(seen.get("base_red") or []))
     update(rt.engine, number, lambda d: d.pop("plan", None))
-    return integration._set_phase(rt, number, st, "checks")  # noqa: SLF001
+    return integration._set_phase(rt, number, st, "checks" if st.get("pr") else "subs")  # noqa: SLF001 - no final PR yet (the limit came first): the work goes on in front of it
 
 
 async def _open_plan(rt: Any, number: int, plan: dict[str, Any]) -> bool:
