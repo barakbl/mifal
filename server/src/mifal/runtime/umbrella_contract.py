@@ -739,7 +739,7 @@ async def _write_accepted(rt: Any, umbrella: int, branch: str) -> list[str]:
     pending = [r for r in requests_of(rt.engine, umbrella, "accepted") if not r.written]
     if not pending:
         return []
-    git, lines = rt.ports.git, []
+    lines: list[str] = []
     worktree = rt.paths.worktree(str(umbrella))
     await integration.refresh_worktree(rt, umbrella, branch)
     path = contract_path(umbrella)
