@@ -95,7 +95,8 @@ test.describe('the on-screen keyboard (mobile)', () => {
     const candidates = Array.from({ length: 12 }, (_, i) => ({ path: `/skills/s${i}`, name: `skill-${i}`, description: 'A skill', already_imported: null, origin: 'user' }))
     await page.route(/\/api\/skills\/import\/preview$/, (r) => r.fulfill({ json: { candidates, ref: null, sha: null, notes: [] } }))
     await page.goto('/skills')
-    await page.getByTestId('skills-import').click()
+    // the empty state repeats the Import button; the header one is first
+    await page.getByTestId('skills-import').first().click()
     const dialog = page.getByTestId('import-dialog')
     await expect(dialog).toBeVisible()
     await page.getByLabel('GitHub URL').fill('https://github.com/o/r')
