@@ -12,6 +12,7 @@ import { ConfirmSheet } from '@/components/confirm-sheet'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type { AutonomousStart as StartAnswer, NewTask, StartCheck } from '@/lib/api/types'
 import { useCoarsePointer } from '@/features/editor/lib/hooks'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { buildBody, type TicketTask } from './ticket-template'
@@ -69,6 +70,7 @@ export function AutonomousStart({
   const repo = useRepoId()
   const navigate = useNavigate()
   const coarse = useCoarsePointer()
+  const autoFocusOk = useAutoFocus()
   const [goal, setGoal] = useState('')
   const [limit, setLimit] = useState(String(DEFAULT_LIMIT))
   const [confirm, setConfirm] = useState(false)
@@ -103,7 +105,7 @@ export function AutonomousStart({
         <div className="space-y-1.5">
           <Label htmlFor="auto-goal">Goal</Label>
           <Textarea id="auto-goal" data-testid="auto-goal" rows={4} maxLength={4000} value={goal} onChange={(e) => setGoal(e.target.value)} disabled={start.isPending}
-            placeholder="What must be true when it is done?" autoFocus={!coarse} />
+            placeholder="What must be true when it is done?" autoFocus={autoFocusOk} />
         </div>
 
         <div className="space-y-2" data-testid="auto-tickets">
