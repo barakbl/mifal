@@ -36,13 +36,34 @@ export function promisesText(r: Pick<UmbrellaResult, 'promises'>): string {
   return p ? `${p.met} of ${p.total} ${p.total === 1 ? 'promise' : 'promises'} met` : ''
 }
 
+const TEST_ID = /^(test:|cmd:|rest:|step:|install)/
+
+/** What the summary says about the checks. "All tests green" only when the gate ended green, or ended with problems
+ * none of which is about the tests; a check that did not run is never green. */
+function problemParts(r: UmbrellaResult): string[] {
+  const tests = r.problems.filter((p) => TEST_ID.test(p.id))
+  const others = r.problems.filter((p) => !TEST_ID.test(p.id))
+  const testRed = tests.filter((p) => p.state === 'not_met').length
+  const testSkipped = tests.filter((p) => p.state !== 'not_met').length
+  const otherRed = others.filter((p) => p.state === 'not_met').length
+  const otherSkipped = others.length - otherRed
+  const out: string[] = []
+  if (testRed > 0) out.push(plural(testRed, 'test problem', 'test problems'))
+  else if (testSkipped > 0) out.push('tests not fully run')
+  else if (r.reason === 'green' || r.reason === 'no_progress' || r.reason === 'rounds') out.push('all tests green')
+  else out.push('tests not checked')
+  if (otherRed > 0) out.push(plural(otherRed, 'other problem', 'other problems'))
+  const notRun = otherSkipped + (testRed > 0 ? testSkipped : 0)
+  if (notRun > 0) out.push(plural(notRun, 'check not run', 'checks not run'))
+  return out
+}
+
 /** The summary on top of the result: the promises, the tests, the money and the time. */
 export function summaryLine(r: UmbrellaResult): string {
   const parts: string[] = []
   const promises = promisesText(r)
   if (promises) parts.push(promises)
-  const redTests = r.problems.filter((p) => p.state === 'not_met').length
-  parts.push(redTests === 0 ? 'all tests green' : `${plural(redTests, 'problem', 'problems')} in the tests`)
+  parts.push(...problemParts(r))
   parts.push(r.limit_usd != null ? `${usd(r.spent_usd)} of ${usd(r.limit_usd)}` : usd(r.spent_usd))
   const took = duration(r.started_at, r.ended_at)
   if (took) parts.push(took)

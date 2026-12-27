@@ -21,6 +21,7 @@ export function DecisionBar({
   const showWords = rows.length > 0 || wordsOpen || words.trim() !== ''
   const busy = fix.isPending || approve.isPending
   const open = result.problems.filter((p) => p.state === 'not_met').length + result.not_met.length
+  const notRun = result.problems.filter((p) => p.state === 'not_checked').length
   const send = (r: string[], text: string) => {
     setError('')
     fix.mutate({ rows: r, words: text }, {
@@ -66,7 +67,7 @@ export function DecisionBar({
       <ConfirmSheet
         open={confirm} title="Approve and merge?" confirmLabel="Approve and merge" pendingLabel="Approving…" pending={approve.isPending}
         testId="approve-sheet" confirmTestId="approve-confirm"
-        description={`The final PR${result.pr ? ` #${result.pr}` : ''} goes into the merge line. ${open > 0 ? `${plural(open, 'problem is', 'problems are')} still open and will merge with it.` : 'Nothing is open.'}`}
+        description={`The final PR${result.pr ? ` #${result.pr}` : ''} goes into the merge line. ${open > 0 ? `${plural(open, 'problem is', 'problems are')} still open and will merge with it.` : 'Nothing is open.'}${notRun > 0 ? ` ${plural(notRun, 'check was', 'checks were')} not run.` : ''}`}
         onCancel={() => setConfirm(false)}
         onConfirm={() => approve.mutate(undefined, {
           onSuccess: () => { setConfirm(false); toast.success('Approved: the final PR is in the merge line') },

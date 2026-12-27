@@ -37,6 +37,12 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
               example: {detail: 'error: no workflow is active. next: activate a workflow, then start again', reason: workflow_inactive}
+        '502':
+          description: GitHub could not be reached to read the tickets
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: GitHub is not reachable. next: try again in a minute', reason: github_unreachable}
         '503':
           description: The runtime is disabled
           content:

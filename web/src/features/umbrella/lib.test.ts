@@ -20,7 +20,12 @@ describe('duration', () => {
 describe('summaryLine', () => {
   it('reads like the ticket: promises, tests, money, time', () => {
     expect(summaryLine(resultOf('everything_met'))).toBe('41 of 43 promises met, all tests green, $97 of $150, 9 hours')
-    expect(summaryLine(resultOf('some_not_met'))).toBe('38 of 43 promises met, 1 problem in the tests, $97 of $150, 9 hours')
+    expect(summaryLine(resultOf('some_not_met'))).toBe('38 of 43 promises met, 1 test problem, 1 check not run, $97 of $150, 9 hours')
+    const base = resultOf('everything_met')
+    const prob = (id: string, state: 'not_met' | 'not_checked') => ({ id, kind: 'test', title: id, detail: '', state })
+    expect(summaryLine({ ...base, reason: 'limit', problems: [] })).toContain('tests not checked')
+    expect(summaryLine({ ...base, reason: 'no_progress', problems: [prob('test:none', 'not_checked')] })).toContain('tests not fully run')
+    expect(summaryLine({ ...base, reason: 'rounds', problems: [{ ...prob('review:spec', 'not_met'), kind: 'review' }] })).toContain('all tests green, 1 other problem')
   })
 })
 

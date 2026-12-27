@@ -32,7 +32,7 @@ import { KickoffChoices } from './KickoffChoices'
 import { developmentBoard, ensureDesignWorkflow, type KickoffChoice } from './kickoff'
 import { AutonomyField } from '@/features/autonomy/AutonomyField'
 import { useFeature } from '@/features/toggles/useFeature'
-import { AutonomousStart } from './AutonomousStart'
+import { AutonomousStart, DEFAULT_LIMIT } from './AutonomousStart'
 import { CreatedNotPlacedAlert, type CreatedNotPlaced } from './CreatedNotPlacedAlert'
 import { createdNotPlacedOf } from '@/lib/api/created-not-placed'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
@@ -123,6 +123,8 @@ export function NewTicketDialog({
   const autonomousOn = useFeature(AUTONOMOUS_TOGGLE) === true && !issue && !kickoff
   const [mode, setMode] = useState<'tasks' | 'autonomous'>('tasks')
   const [ticketsOpen, setTicketsOpen] = useState(false)
+  const [autoGoal, setAutoGoal] = useState('')
+  const [autoLimit, setAutoLimit] = useState(String(DEFAULT_LIMIT))
   const autonomousMode = autonomousOn && mode === 'autonomous'
   const [board, setBoard] = useState<string | null>(null)
   const [autonomy, setAutonomy] = useState<Autonomy | null>(null) // #622: null = the board's default
@@ -182,6 +184,8 @@ export function NewTicketDialog({
       setStep('form')
       setMode('tasks')
       setTicketsOpen(false)
+      setAutoGoal('')
+      setAutoLimit(String(DEFAULT_LIMIT))
       setBoard(null)
       setChoice('run')
       setKickError(null)
@@ -205,7 +209,7 @@ export function NewTicketDialog({
   }, [open])
 
   const close = () => onOpenChange(false)
-  const requestClose = () => (saveReport?.umbrellaError !== undefined ? close() : (changed || hasBoard) && !busy ? setConfirmClose(true) : close())
+  const requestClose = () => (saveReport?.umbrellaError !== undefined ? close() : (changed || hasBoard || (autonomousMode && autoGoal.trim() !== '')) && !busy ? setConfirmClose(true) : close())
 
   const selectTask = (id: string) => {
     setActiveId(id)
@@ -545,7 +549,7 @@ export function NewTicketDialog({
 
           {autonomousMode ? (
             <AutonomousStart
-              tasks={tasks} ticketsOpen={ticketsOpen} onTicketsOpen={setTicketsOpen} onCancel={requestClose}
+              goal={autoGoal} onGoal={setAutoGoal} limit={autoLimit} onLimit={setAutoLimit} tasks={tasks} ticketsOpen={ticketsOpen} onTicketsOpen={setTicketsOpen} onCancel={requestClose}
               ticketsSlot={
                 <div className="space-y-3 rounded-lg border" data-testid="auto-ticket-tabs">
                   <TaskTabs

@@ -988,7 +988,7 @@ def _autonomous_seq(request: Request, ticket: str) -> int | None:
     if not ticket.isdigit():
         return None
     rt = _runtime(request)
-    if not umbrella_money.is_autonomous(rt.engine, int(ticket)):
+    if not umbrella_money.is_autonomous(_engine(request), int(ticket)):
         return None
     run = inspector.run_of(rt, int(ticket))
     return run.seq if run is not None else None

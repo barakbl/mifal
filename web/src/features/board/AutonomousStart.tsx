@@ -58,8 +58,13 @@ function CheckRow({ c }: { c: StartCheck }) {
 }
 
 export function AutonomousStart({
-  tasks, ticketsOpen, onTicketsOpen, ticketsSlot, onCancel,
+  tasks, ticketsOpen, onTicketsOpen, ticketsSlot, onCancel, goal, onGoal, limit, onLimit,
 }: {
+  /** the goal and the limit live in the dialog, so a close asks first and a switch to Tasks keeps them */
+  goal: string
+  onGoal: (v: string) => void
+  limit: string
+  onLimit: (v: string) => void
   tasks: TicketTask[]
   ticketsOpen: boolean
   onTicketsOpen: (open: boolean) => void
@@ -71,8 +76,6 @@ export function AutonomousStart({
   const navigate = useNavigate()
   const coarse = useCoarsePointer()
   const autoFocusOk = useAutoFocus()
-  const [goal, setGoal] = useState('')
-  const [limit, setLimit] = useState(String(DEFAULT_LIMIT))
   const [confirm, setConfirm] = useState(false)
   const [refusal, setRefusal] = useState<{ text: string; checks?: StartCheck[] } | null>(null)
   const checksQ = useQuery({ queryKey: qk.startChecks(repo), queryFn: () => api.getStartChecks(repo), retry: false, staleTime: 0, refetchOnWindowFocus: false })
@@ -104,7 +107,7 @@ export function AutonomousStart({
         <p className="text-sm text-muted-foreground">It runs on its own and asks you nothing until the end: then you get one page to approve or send back.</p>
         <div className="space-y-1.5">
           <Label htmlFor="auto-goal">Goal</Label>
-          <Textarea id="auto-goal" data-testid="auto-goal" rows={4} maxLength={4000} value={goal} onChange={(e) => setGoal(e.target.value)} disabled={start.isPending}
+          <Textarea id="auto-goal" data-testid="auto-goal" rows={4} maxLength={4000} value={goal} onChange={(e) => onGoal(e.target.value)} disabled={start.isPending}
             placeholder="What must be true when it is done?" autoFocus={autoFocusOk} />
         </div>
 
@@ -124,7 +127,7 @@ export function AutonomousStart({
 
         <div className="space-y-1.5">
           <Label htmlFor="auto-limit">Limit in dollars</Label>
-          <Input id="auto-limit" data-testid="auto-limit" type="number" inputMode="decimal" min={1} max={MAX_LIMIT} step="1" value={limit} onChange={(e) => setLimit(e.target.value)}
+          <Input id="auto-limit" data-testid="auto-limit" type="number" inputMode="decimal" min={1} max={MAX_LIMIT} step="1" value={limit} onChange={(e) => onLimit(e.target.value)}
             disabled={start.isPending} className="max-w-40" />
           <p className="text-xs text-muted-foreground">No new work starts at 85%. Only you can raise it.</p>
         </div>

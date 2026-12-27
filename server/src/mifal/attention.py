@@ -295,7 +295,7 @@ def _umbrella_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     for number, (cause, text) in why.items():
         issue = issues[number]
         run = ctx.runtime.index.latest_for_issue(number) if ctx.runtime is not None else None
-        if run is not None and ctx.runtime is not None and umbrella_money.is_autonomous(ctx.runtime.engine, number):
+        if ctx.runtime is not None and umbrella_money.is_autonomous(ctx.engine, number):
             run = inspector.run_of(ctx.runtime, number) or run  # its page is its own run, not the latest gate review (#1535)
         wf = issue.workflow_id if issue is not None else None
         link = repo_link(ctx.id, f"/runs/{run.ticket}/{run.seq}") if run is not None else repo_link(ctx.id, f"/w/{wf}" if wf else "")

@@ -14,15 +14,19 @@ def _plural(n: int, one: str, many: str) -> str:
 
 
 def doing(rt: Any, ticket: int, merged: bool) -> tuple[str, int | None]:
-    """What a ticket is doing now (`running`, `merging`, `waiting` or '') and the run its row links to."""
+    """What a ticket is doing now (`running`, `merging`, `merge_failed`, `waiting` or '') and the run its row links to."""
     latest = rt.index.latest_for_issue(ticket)
     seq = latest.seq if latest is not None else None
     if merged:
         return "", seq
     if latest is not None and is_active(latest.status):
         return "running", seq
-    if rt.merge_stage_active(ticket) or (latest is not None and latest.status == "succeeded"):
+    if rt.merge_stage_active(ticket):
         return "merging", seq
+    if latest is not None and latest.status == "succeeded":
+        from .. import merge_manager as mm
+
+        return ("merge_failed" if mm.merge_states(rt.engine).get(ticket) in ("merge_failed", "sha_mismatch") else "merging"), seq
     return "waiting", seq
 
 
@@ -30,7 +34,8 @@ def fix_tickets_running(rt: Any, number: int, branch: str) -> int:
     fixes = umbrella_contract.read(rt.engine, number).get("fix_tickets")
     if not isinstance(fixes, dict):
         return 0
-    return sum(1 for t in fixes if not integration.merged_into_branch(rt.index, int(t), branch))
+    aside = never_ask.set_aside_of(rt.engine, number)
+    return sum(1 for t in fixes if int(t) not in aside and doing(rt, int(t), integration.merged_into_branch(rt.index, int(t), branch))[0] == "running")
 
 
 def now_text(rt: Any, number: int, st: dict[str, Any], gate: dict[str, Any], branch: str) -> str:
@@ -49,8 +54,10 @@ def now_text(rt: Any, number: int, st: dict[str, Any], gate: dict[str, Any], bra
     if level == "all":
         return "The limit is reached: nothing new starts"
     if phase == "fixing":
+        if gate.get("conflict_run"):
+            return f"Gate, round {max(rnd, 1)}: fixing a conflict with the base branch"
         n = fix_tickets_running(rt, number, branch)
-        return f"Gate, round {rnd}: {_plural(n, 'fix ticket is', 'fix tickets are')} running" if n else f"Gate, round {rnd}: opening fix tickets"
+        return f"Gate, round {max(rnd, 1)}: {_plural(n, 'fix ticket is', 'fix tickets are')} running" if n else f"Gate, round {max(rnd, 1)}: opening fix tickets"
     if phase in ("pr", "checks"):
         cur = gate.get("current") if isinstance(gate.get("current"), dict) else {}
         if any(p.get("kind") == "conflict" for p in cur.get("problems", [])):
@@ -63,6 +70,15 @@ def now_text(rt: Any, number: int, st: dict[str, Any], gate: dict[str, Any], bra
     running = sum(1 for n in subs if doing(rt, n, integration.merged_into_branch(rt.index, n, branch))[0] == "running")
     waiting = sum(1 for n in subs if not integration.merged_into_branch(rt.index, n, branch) and n not in never_ask.set_aside_of(rt.engine, number))
     return f"Work: {running} running, {waiting} not merged yet" + (" (the limit is near: no new work starts)" if level == "work" else "")
+
+
+def _newest_results(data: dict[str, Any]) -> dict[str, Any] | None:
+    """The newest stored promise results of the contract row (the start check or a round). The gate row stores none."""
+    allr = data.get("results")
+    if not isinstance(allr, dict) or not allr:
+        return None
+    got = allr[list(allr)[-1]]
+    return {k: umbrella_contract.PromiseResult.model_validate(v) for k, v in got.items()} if isinstance(got, dict) else None
 
 
 def promises(rt: Any, number: int, st: dict[str, Any], gate: dict[str, Any], branch: str) -> dict[str, Any] | None:
@@ -86,9 +102,9 @@ def promises(rt: Any, number: int, st: dict[str, Any], gate: dict[str, Any], bra
         results = (umbrella_contract.results_of(rt.engine, number, str(cur.get("commit") or "")) if cur.get("commit") else None)
         checked = f"round {int(cur.get('round') or 0)}" if results is not None else "the start"
         if results is None:
-            allr = gate.get("results") if isinstance(gate.get("results"), dict) else {}
-            if allr:
-                results = umbrella_contract.results_of(rt.engine, number, list(allr)[-1])
+            results = _newest_results(data)
+            if results:
+                checked = "the last check"
         results = results or {}
         met_ids = {p.id for p in live if (r := results.get(p.id)) is not None and r.state == "met"}
         met = len(met_ids)
@@ -115,8 +131,7 @@ def card_counts(engine: Any, number: int, st: dict[str, Any]) -> tuple[int, int]
     commit = str(end.get("commit") or "") if st.get("phase") in ("your_turn", "merging", "closing", "done", "stuck") and end else str(cur.get("commit") or "")
     results = umbrella_contract.results_of(engine, number, commit) if commit else None
     if results is None:
-        allr = gate.get("results") if isinstance(gate.get("results"), dict) else {}
-        results = umbrella_contract.results_of(engine, number, list(allr)[-1]) if allr else {}
+        results = _newest_results(umbrella_contract.read(engine, number))
     results = results or {}
     return sum(1 for p in live if (r := results.get(p.id)) is not None and r.state == "met"), len(live)
 

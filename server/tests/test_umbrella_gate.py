@@ -1129,3 +1129,58 @@ def test_a_rehearsal_from_the_goal_to_merged_with_a_question_a_set_aside_ticket_
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+# -- the page (#1535): promises before the first round, the card, the inbox link, the merge state of a ticket ----
+
+
+def test_the_promises_come_from_the_newest_stored_results_before_a_round_and_while_fixing(tmp_path, monkeypatch):
+    from mifal.runtime import umbrella_progress
+
+    async def main():
+        h, out, t, merged = await gate_ready(
+            tmp_path, monkeypatch, promises=promise("C1", []) + promise("C2", []), tests={"test_move.py": RED}, cover="[C1, C2]")
+        gate.update(h.engine, out.umbrella, lambda d: d.pop("current", None))  # `fixing`: the plan was saved, `current` is gone
+        uc.store_results(h.engine, out.umbrella, "c0ffee", {"C1": uc.PromiseResult(state="met"), "C2": uc.PromiseResult(state="not_met")})
+        for phase in ("subs", "fixing"):
+            p = umbrella_progress.promises(h.rt, out.umbrella, {"phase": phase}, gate.read(h.engine, out.umbrella), out.branch)
+            assert (p["total"], p["met"], p["unchecked"]) == (2, 1, 0) and p["checked_at"] == "the last check"
+            assert umbrella_progress.card_counts(h.engine, out.umbrella, {"phase": phase}) == (1, 2)
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_ticket_whose_merge_failed_says_so_and_the_status_line_counts_only_running_fix_tickets(tmp_path, monkeypatch):
+    from mifal.runtime import umbrella_progress
+
+    latest = SimpleNamespace(seq=3, status="succeeded")
+    rt = SimpleNamespace(index=SimpleNamespace(latest_for_issue=lambda n: latest), merge_stage_active=lambda n: False, engine=None)
+    monkeypatch.setattr(merge_manager, "merge_states", lambda engine: {7: "merge_failed", 8: "merging"})
+    assert umbrella_progress.doing(rt, 7, False) == ("merge_failed", 3)
+    assert umbrella_progress.doing(rt, 8, False) == ("merging", 3)
+    assert umbrella_progress.doing(rt, 7, True) == ("", 3)
+    rt.merge_stage_active = lambda n: True
+    assert umbrella_progress.doing(rt, 7, False) == ("merging", 3)
+
+
+def test_the_board_card_and_the_inbox_link_point_at_the_umbrellas_own_page(tmp_path, monkeypatch):
+    from mifal.board import _flag_autonomous
+    from mifal.schemas import BoardCard
+
+    async def main():
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch, test=GREEN)
+        assert await integration.advance(h.rt, out.umbrella) == "your_turn"
+        card = BoardCard(
+            number=out.umbrella, title="u", url="", state="open", labels=[], author=None, assignees=[], created_at="", updated_at="",
+            column="ready", umbrella=True)
+        _flag_autonomous([card], {out.umbrella: integration.state(h.engine, out.umbrella)}, h.engine)
+        assert card.autonomous is not None and card.autonomous.your_turn is True
+        assert (card.autonomous.promises_met, card.autonomous.promises_total) == (1, 1)
+        [item] = _umbrella_items(ctx_of(h), "test")
+        assert item.kind == "umbrella_turn"
+        if card.autonomous.run_seq is not None:  # the umbrella's own run is its page, never a gate review run
+            assert item.link.endswith(f"/runs/{out.umbrella}/{card.autonomous.run_seq}") and item.run_seq == card.autonomous.run_seq
+        await h.rt.stop()
+
+    asyncio.run(main())
