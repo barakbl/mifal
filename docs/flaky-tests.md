@@ -474,6 +474,9 @@ Three habits behind the night of 25 Dec 2026 (17 red browser tests):
 - **Claim a ticket before you look for it on a board.** A ticket with no board shows only on Triage (#522). A spec that reads a
   card on a board claims it first with `ensureInBacklog` (`web/e2e/helpers.ts`), and picks a ticket that no other spec uses.
   Do not take "the first card" of a column: take the card you claimed.
+- **Drop route handlers that call `route.fetch()`.** A page that polls can still be inside the handler when the test ends
+  (`route.fetch: Test ended`). Such a spec adds `page.unrouteAll({ behavior: 'ignoreErrors' })` in `afterEach`.
+- **A test id the empty state repeats needs `.first()`.** `skills-import` is in the header and again in the empty state.
 
 ## What a flake costs (#383)
 

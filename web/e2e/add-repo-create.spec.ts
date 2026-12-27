@@ -146,7 +146,7 @@ const openFolder = (page: Page, name: string, button: 'create-btn' | 'clone-btn'
 }
 
 test.describe('add repo: create, review, clone, progress', () => {
-  test.describe.configure({ mode: 'serial' }) // the tests merge into one shots index.json and share the folders
+  test.describe.configure({ mode: 'serial', timeout: 90_000 }) // the tests merge into one shots index.json and share the folders; each shot test repeats a flow 4 times
   test.skip(({ isMobile }) => isMobile, 'it resizes to 360 px itself')
 
   test.beforeAll(() => { fs.rmSync(ROOT, { recursive: true, force: true }); fs.mkdirSync(ROOT, { recursive: true }) })
