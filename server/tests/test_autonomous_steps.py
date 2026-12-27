@@ -19,7 +19,7 @@ from test_umbrella_integration import BRANCH, UMBRELLA
 
 from mifal import features, merge_manager, merge_store
 from mifal.home import open_home
-from mifal.runtime import autonomous_steps, integration, local_tests
+from mifal.runtime import autonomous_steps, integration, local_tests, umbrella_contract
 from mifal.runtime.ports import GhCheck
 from mifal.schemas import AgentNode, CheckNode, MergeRules, WorkflowGraph
 from mifal.util import atomic_write
@@ -86,20 +86,25 @@ def test_a_workflow_file_without_the_field_loads_with_the_default(tmp_path):
 
 
 def locked(tests):
-    """The state of an umbrella whose contract is locked (#1527): the `tests` list sits in the locked contract."""
+    """The lock of an umbrella whose contract is locked (#1527): the `tests` list sits in the locked contract. It is stored in
+    the `umbrella_contract:<n>` row, as `umbrella_contract.update` does (`store_lock`)."""
     return {"lock": {"commit": "abc", "contract": {"promises": [], "tests": tests}, "files": {}}}
+
+
+def store_lock(engine, umbrella: int, lock: dict[str, Any]) -> None:
+    umbrella_contract.update(engine, umbrella, lambda d: d.update(lock))
 
 
 def test_the_test_list_drops_what_is_not_a_path_list_and_a_command(tmp_path):
     h = Harness(tmp_path)
     assert integration.test_list(h.engine, 7) == []  # nothing stored: empty until the contract is locked
-    integration.save_state(h.engine, 7, {"mode": "integrated", "autonomous": True, **locked([
+    store_lock(h.engine, 7, locked([
         {"paths": ["server/**"], "run": " cd server && uv run pytest "},
         {"paths": [], "run": "x"}, {"paths": ["a"], "run": ""}, {"paths": "a", "run": "x"}, {"run": "x"}, "text",
         {"paths": ["web/**", 3], "run": "y"},
-    ])})
+    ]))
     assert integration.test_list(h.engine, 7) == [(["server/**"], "cd server && uv run pytest")]
-    integration.save_state(h.engine, 8, {"mode": "integrated", "autonomous": True, **locked("all of them")})
+    store_lock(h.engine, 8, locked("all of them"))
     assert integration.test_list(h.engine, 8) == []
 
 
@@ -185,7 +190,9 @@ async def work_ticket(h: Harness, extra: dict[str, Any] | None = None, autonomou
     await h.rt.pause()
     await h.rt.start()
     await h.rt.sync_now()
-    await integration.switch(h.rt, umbrella, "test", extra={"autonomous": True, **(extra or {})} if autonomous else None)
+    await integration.switch(h.rt, umbrella, "test", extra={"autonomous": True} if autonomous else None)
+    if extra:  # the lock #1527 takes: it lives in the umbrella_contract row, not in the umbrella's mode
+        store_lock(h.engine, umbrella, extra)
     await h.rt.resume()
     await h.run_to_idle()
     return sub
@@ -357,10 +364,9 @@ def test_the_files_the_list_does_not_match_are_picked(tmp_path):
     asyncio.run(main())
 
 
-def test_an_empty_or_malformed_list_changes_nothing(tmp_path):
+def test_an_empty_list_changes_nothing(tmp_path):
     async def main() -> None:
-        bad = locked([{"paths": "server/**", "run": "x"}, {"run": "y"}, 7])
-        h, sub = await picked(tmp_path, [("server/src/app/mod.py", "X = 2\n")], bad)
+        h, sub = await picked(tmp_path, [("server/src/app/mod.py", "X = 2\n")], locked([]))
         assert check_calls(h)[0].env["MIFAL_TEST_CMD"] == f"(cd server && {tl.PYTEST} tests/test_mod.py -m \"not perf\")"
         await h.rt.stop()
 
@@ -487,6 +493,132 @@ def test_a_work_pr_with_a_branch_rule_that_blocks_it_still_waits(tmp_path):
             s.pr_checks[str(pr)] = "blocked"  # GitHub's own rule: it would refuse the merge anyway
         out = decide(h, sub, pr)
         assert out.outcome == "blocked" and h.gh.get_pr(pr).state == "open"
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_list_of_a_real_locked_contract_is_the_umbrellas_test_list(tmp_path, monkeypatch):
+    """#1527 locks the contract.yaml; its `tests:` rows are what the tests step reads (not a hand-made state)."""
+    import sys
+
+    from test_umbrella_contract_run import started, take_lock
+
+    async def main() -> None:
+        h, out, _, worktree = await started(tmp_path, monkeypatch)
+        assert integration.test_list(h.engine, out.umbrella) == []  # no lock yet
+        assert take_lock(h, out, worktree)
+        assert integration.test_list(h.engine, out.umbrella) == [
+            (["tests/**"], f"{sys.executable} -m pytest -p no:cacheprovider -q")]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+# ---- a listed command is never narrowed or swapped away --------------------------------------------------------
+
+TWO = locked([{"paths": ["server/**"], "run": "make first"}, {"paths": ["server/**"], "run": "make second"}])
+PY_A, PY_B = "uv run pytest -q tests/test_a.py", "uv run pytest -q tests/test_b.py"
+TWO_PY = locked([{"paths": ["server/**"], "run": PY_A}, {"paths": ["server/**"], "run": PY_B}])
+TWO_CMD = "(make first) && (make second)"
+
+
+async def spy_envs(h: Harness) -> list[dict[str, str]]:
+    envs: list[dict[str, str]] = []
+    original = h.checks.run
+
+    async def spy(req):  # the request is reused between runs: keep a copy of each env
+        if req.script.name == "run-tests.sh":
+            envs.append(dict(req.env))
+        return await original(req)
+
+    h.checks.run = spy  # type: ignore[method-assign]
+    return envs
+
+
+def red(command: str) -> Any:
+    from mifal.schemas import CheckRunResult
+
+    return CheckRunResult(status="fail", summary="Tests failed (exit code 1)", exit_code=1, duration_ms=1, category="code",
+                          failed_tests=["tests/test_x.py::test_t"], details={"command": command, "output_tail": "1 failed"})
+
+
+def test_a_flaky_failure_in_a_listed_command_reruns_the_whole_list(tmp_path, monkeypatch):
+    async def main() -> None:
+        def known(engine, ids):
+            return list(ids)
+
+        monkeypatch.setattr("mifal.flaky.known_flaky", known)
+        h = tl.make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))], setting="everything", ci=False,
+                    plan_checks={"run-tests.sh": [red("make first"), "pass"]})
+        envs = await spy_envs(h)
+        await work_ticket(h, TWO)
+        assert len(envs) == 2, "the known flaky failure was not rerun"
+        assert envs[0]["MIFAL_TEST_CMD"] == TWO_CMD
+        assert envs[1]["MIFAL_TEST_CMD"] == TWO_CMD  # not narrowed to the failed id: `make second` runs in the rerun too
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_exit_code_five_in_a_listed_command_does_not_swap_the_list_for_the_repos_command(tmp_path):
+    async def main() -> None:
+        from test_local_tests import ran_nothing_result
+
+        h = tl.make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))], setting="everything", ci=False,
+                    plan_checks={"run-tests.sh": [ran_nothing_result(f"({PY_A}) && ({PY_B})"), "pass"]})
+        envs = await spy_envs(h)
+        await work_ticket(h, TWO_PY)
+        assert len(envs) == 2
+        again = envs[1]["MIFAL_TEST_CMD"]
+        assert "tests/test_a.py" in again and "tests/test_b.py" in again  # the listed commands run again, each tolerating "no test"
+        assert "npm test" not in again and "$MIFAL_NO_TEST_FILE" in again
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+# ---- red only on other tickets' tests: the listed chain is the command that ran ---------------------------------
+
+
+def _left_out_run(monkeypatch, first: str, second: str):
+    from types import SimpleNamespace
+
+    from mifal.runtime import executor
+
+    monkeypatch.setattr(executor.RunExecutor, "_left_out_promises",
+                        lambda self: [SimpleNamespace(check="tests/test_other.py::test_x", id="C2")])
+    red_first = "(printf 'FAILED tests/test_other.py::test_x\\n'; exit 1)"
+    lock = locked([{"paths": ["server/**"], "run": first.replace("RED", red_first)},
+                   {"paths": ["server/**"], "run": second}])
+    result = red("x")
+    result.failed_tests = None  # the ids come from the output, as for a real script
+    result.details["output_tail"] = "FAILED tests/test_other.py::test_x\n1 failed"
+    return lock, result
+
+
+def test_a_listed_chain_red_only_on_a_left_out_test_runs_its_later_commands_before_it_passes(tmp_path, monkeypatch):
+    async def main() -> None:
+        lock, result = _left_out_run(monkeypatch, "RED", "echo second > ran-second.txt")
+        h = tl.make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))], setting="everything", ci=False,
+                    plan_checks={"run-tests.sh": [result, "pass"]})
+        sub = await work_ticket(h, lock)
+        step = steps(h.record(sub), "Run tests")[0]
+        assert step.status == "succeeded", step.summary
+        assert "left out" in step.summary
+        assert (h.rt.paths.worktree(str(sub)) / "ran-second.txt").is_file()  # the later listed command really ran
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_listed_chain_whose_later_command_is_red_on_its_own_test_still_fails(tmp_path, monkeypatch):
+    async def main() -> None:
+        lock, result = _left_out_run(monkeypatch, "RED", "(printf 'FAILED tests/test_mine.py::test_y\\n'; exit 1)")
+        h = tl.make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))], setting="everything", ci=False,
+                    plan_checks={"run-tests.sh": [result]})
+        sub = await work_ticket(h, lock)
+        assert steps(h.record(sub), "Run tests")[0].status == "failed"
         await h.rt.stop()
 
     asyncio.run(main())

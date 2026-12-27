@@ -124,10 +124,12 @@ def autonomous_umbrella(engine: Any, ticket: int) -> int | None:
 
 
 def test_list(engine: Any, umbrella: int) -> list[tuple[list[str], str]]:
-    """The `tests` list of the umbrella's locked contract (`[{paths, run}]`, docs/autonomous-umbrella.md; #1527 takes the
-    lock): which command a change to which files needs. Entries that are not a non-empty `paths` list of strings with a
+    """The `tests` list of the umbrella's locked contract (`[{paths, run}]`, docs/autonomous-umbrella.md; #1527 stores the
+    lock in the `umbrella_contract:<n>` row): which command a change to which files needs. Entries that are not a non-empty `paths` list of strings with a
     non-empty `run` are dropped; no lock or no list = `[]`."""
-    lock = state(engine, umbrella).get("lock")
+    from . import umbrella_contract  # late: umbrella_contract imports this module
+
+    lock = umbrella_contract.read(engine, umbrella).get("lock")
     contract = lock.get("contract") if isinstance(lock, dict) else None
     raw = contract.get("tests") if isinstance(contract, dict) else None
     out: list[tuple[list[str], str]] = []

@@ -3123,7 +3123,10 @@ class RunExecutor(StepTimeMixin):
             # (after the Coder, or a reviewer sending the issue back) run the whole suite.
             if step.node_name.endswith(RERUN_SUFFIX):
                 try:
-                    cmd = await self._rerun_command(step.node_id)
+                    plan_of_step = self._local_plans.get(step.id)
+                    # #1526: a plan with the umbrella's listed commands reruns whole: narrowing to the failed ids would
+                    # leave the other listed commands unrun in both attempts
+                    cmd = None if plan_of_step is not None and plan_of_step.listed else await self._rerun_command(step.node_id)
                 finally:
                     self._rerun_ids.pop(step.node_id, None)
                 if cmd is not None:
@@ -5077,12 +5080,17 @@ class RunExecutor(StepTimeMixin):
             await self._take_spec_shots(step, outcome)  # #953
         return outcome
 
-    def _chained_test_command(self) -> bool:
-        """#1527: the repo's test command runs more than one command (`a && b`): when the first fails the rest never ran, so a
-        failure of the first is never turned into a pass."""
+    def _test_chain(self, request: CheckRequest) -> str | None:
+        """#1527: the test command that ran, when it runs more than one command (`a && b`): when the first fails the rest
+        never ran, so a failure of the first is never turned into a pass. The `MIFAL_TEST_CMD` mifal built (the umbrella's
+        list, the picking; #1526) is the command that ran; without one it is the repo's profile command. None: not chained."""
+        built = request.env.get("MIFAL_TEST_CMD")
+        if built and "MIFAL_TEST_CMD" not in self._allowed:
+            segs = umbrella_contract.split_and(built)
+            return built if segs is None or len(segs) > 1 else None  # None: `||`, `;`: unreadable, so it stays red
         prof = self._profile()
         cmd = prof.commands.get("test") if prof is not None else None
-        return cmd is not None and any(x in cmd.command for x in ("&&", "||", ";", "\n"))
+        return cmd.command if cmd is not None and any(x in cmd.command for x in ("&&", "||", ";", "\n")) else None
 
     def _left_out_promises(self) -> list[Any]:
         """#1527: the promises whose tests this ticket's Run tests leaves out (other tickets' red ones); [] without a contract."""
@@ -5407,20 +5415,10 @@ class RunExecutor(StepTimeMixin):
         if kind == "test" and result.status == "fail" and result.failed_tests is None:
             result.failed_tests = failed_ids(result, step_dir)
             if left and result.failed_tests:
-                kept = umbrella_contract.drop_left_out(result.failed_tests, left)
                 tail = str(result.details.get("output_tail") or "")
-                broken = "error during collection" in tail or "Interrupted" in tail
-                if not kept and not broken and self._chained_test_command():
-                    # `a && b`: when `a` failed `b` never ran. Run each segment on its own; pass only when every red one
-                    # names only left-out tests
-                    prof = self._profile()
-                    cmd = prof.commands.get("test") if prof is not None else None
-                    ok, ids = await umbrella_contract.run_segments(
-                        cmd.command, self.worktree, request.env, r.limits.check_timeout_s) if cmd is not None else (False, [])
-                    if ok:
-                        kept = umbrella_contract.drop_left_out(ids, left)
-                    else:
-                        broken = True
+                kept, broken = await umbrella_contract.kept_failures(
+                    result.failed_tests, tail, self._test_chain(request), left, self.worktree, request.env,
+                    r.limits.check_timeout_s)
                 if not kept and not broken:  # only other tickets' contract tests failed: this ticket is not held by them
                     result = result.model_copy(update={
                         "status": "pass", "failed_tests": None, "category": None,
@@ -5484,7 +5482,9 @@ class RunExecutor(StepTimeMixin):
         tail = str(details.get("output_tail") or "")
         files = list(plan.tests) if plan is not None else []
         reason = test_outcome.why_nothing_ran(files, tail)
-        narrowed = any(k in request.env and k not in self._allowed for k in ("MIFAL_TEST_CMD", "MIFAL_SELECTED_TESTS"))
+        listed_plan = plan is not None and bool(plan.listed)  # #1526: the umbrella's commands are never swapped for the repo's
+        narrowed = not listed_plan and any(
+            k in request.env and k not in self._allowed for k in ("MIFAL_TEST_CMD", "MIFAL_SELECTED_TESTS"))
         # the command that ran: the env's own, or (the script chose it) the one its result reports
         custom = str(request.env.get("MIFAL_TEST_CMD") or details.get("command") or "") if not narrowed else ""
         joined = not narrowed and len(targeted_tests._segments(custom)) > 1

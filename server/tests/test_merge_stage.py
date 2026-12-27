@@ -1827,3 +1827,52 @@ def test_the_merge_of_a_flaky_fix_without_the_cause_line_still_marks_it_fixed(li
 
     row = flaky.get(engine, "tests/a.py::test_race")
     assert row.state == "fixed" and row.cause == ""
+
+
+def _left_out_setup(live, stage_env, monkeypatch, number: int, outputs: dict[str, tuple[int, str]]):
+    """#1527 + #1526: a work PR whose listed commands answer as `outputs` says; the contract test `web/src/a.test.ts` of another
+    ticket is left out."""
+    from types import SimpleNamespace
+
+    from mifal import merge_ci
+    from mifal.runtime import integration
+
+    ran, _, _ = stage_env
+
+    async def shell(command, *, cwd, env, timeout_s, cap=0):
+        ran.append((command, cwd))
+        code, text = next((v for k, v in outputs.items() if k in command), (0, "1 passed"))
+        return ShellResult(code, text)
+
+    monkeypatch.setattr(merge_stage, "run_shell", shell)
+    monkeypatch.setattr(merge_stage.MergeStage, "_no_wait", lambda self: True)
+    monkeypatch.setattr(integration, "autonomous_umbrella", lambda engine, ticket: 1)
+    monkeypatch.setattr(integration, "test_list", lambda engine, umbrella: [
+        (["feature.py"], "make web-check"), (["feature.py"], "make server-check")])
+    monkeypatch.setattr(merge_ci, "_left_out_promises",
+                        lambda *a: [SimpleNamespace(check="web/src/a.test.ts::moves", id="C2")])
+    conflicting_pr(live, number)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+    return ran
+
+
+def test_a_listed_command_red_only_on_a_left_out_non_pytest_test_does_not_block_the_work_pr(live, stage_env, monkeypatch):
+    ran = _left_out_setup(live, stage_env, monkeypatch, 370,
+                          {"web-check": (1, "FAIL src/a.test.ts > moves\nTests  1 failed")})
+
+    assert merge(live, 370) == {370: "merged"}
+
+    assert [c for c, _ in ran][:2] == ["(make web-check)", "(make server-check)"]  # the one after the red one still ran
+
+
+def test_a_listed_command_red_on_another_test_still_blocks_the_work_pr(live, stage_env, monkeypatch):
+    _left_out_setup(live, stage_env, monkeypatch, 371,
+                    {"web-check": (1, "FAIL src/a.test.ts > moves\nFAIL src/b.test.ts > mine\n")})
+
+    assert merge(live, 371) == {371: "merge_failed"}
+
+
+def test_a_listed_command_whose_failure_cannot_be_read_still_blocks_the_work_pr(live, stage_env, monkeypatch):
+    _left_out_setup(live, stage_env, monkeypatch, 372, {"web-check": (1, "something broke")})
+
+    assert merge(live, 372) == {372: "merge_failed"}

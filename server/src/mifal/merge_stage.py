@@ -258,6 +258,7 @@ class MergeStage:
         self.viewer: str | None = None
         self.moved_by: str | None = None  # who moved main the last time ("#184" or a short sha)
         self._rebase_inputs: tuple[str, str, list[str]] | None = None  # old base, new base, files that conflicted
+        self._left_out: list[Any] = []  # #1527: promises of other tickets whose red tests this PR's Tests step leaves out
         self._own_from = self._own_branch = ""  # what the current rebase started from (see _record_own)
         self.rebase_context: dict[str, Any] | None = None  # `merge_tests: ci`: what the rebase brought in (for red CI)
         self.rebuilding = False  # the branch is rebuilt by a merge of the base, not rebased (docs/merge-stage.md)
@@ -1261,6 +1262,7 @@ class MergeStage:
         skip_opts = ""
         left_note = ""
         left = await asyncio.to_thread(merge_ci._left_out_promises, self.engine, self.req.number, wt)
+        self._left_out = list(left)
         if left:  # #1527: the contract tests of other tickets are red until those tickets are done: they never run here
             from .runtime import umbrella_contract
 
@@ -1523,12 +1525,28 @@ class MergeStage:
                     run.nothing.append((cmd, test_outcome.why_nothing_ran(
                         files, result.output, targeted_tests.quarantined_in(quarantined, files))))
                     continue
+                if result.exit_code != 0 and self._left_out and await self._only_left_out(cmd, result.output, wt, env, timeout_s):
+                    run.ran.append(cmd)  # red only on other tickets' contract tests (a runner that is not pytest)
+                    continue
                 if result.exit_code != 0:
                     run.failure = _TestFailure(cmd.command, result.exit_code, result.output)
                     run.failed_cmd = cmd
                     return run
                 run.ran.append(cmd)
         return run
+
+    async def _only_left_out(self, cmd: Any, output: str, wt: Path, env: dict[str, str], timeout_s: int) -> bool:
+        """#1527: the failed command is red only on tests of other tickets' promises, which are left out (the executor's rule,
+        `umbrella_contract.kept_failures`). A failure that can't be read stays a failure."""
+        from .runtime import junit, umbrella_contract
+
+        failed = junit.parse_log(output)
+        if not failed:
+            return False
+        chain = cmd.command if umbrella_contract.chained(cmd.command) else None
+        cwd = wt / cmd.cwd if cmd.cwd else wt
+        kept, broken = await umbrella_contract.kept_failures(failed, output, chain, self._left_out, cwd, env, timeout_s)
+        return not kept and not broken
 
     async def _record_test_flakes(self, ids: list[str]) -> None:
         """The failed tests passed on their rerun: a flake. Recorded in the registry (never fails the stage)."""

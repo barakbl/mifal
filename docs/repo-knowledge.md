@@ -323,7 +323,7 @@ the whole suite, as before) or `near_change`. GitHub CI runs the full suite befo
 - **Work tickets of an autonomous umbrella** (#1526, docs/autonomous-umbrella.md) always run the near-change tests, also with
   `local_tests: everything`, without `.github` workflows, with the merge manager off and with `tests_in: ci`: the umbrella's
   gate runs all tests later, so for the planning "CI runs the full suite" is true there. The summary says "all tests run at
-  the gate". The order is: the umbrella's `tests` list (`[{paths, run}]` in its stored state; the contract fills it, empty
+  the gate". The order is: the umbrella's `tests` list (`[{paths, run}]` in the locked contract of `umbrella_contract:<n>`; empty
   until then): each entry whose `paths` match a changed file runs its `run` once, in list order, each in its own subshell,
   before the picked tests of the files no entry matched (the test map does not take part then); with the list and nothing
   else left, only the list runs. Then today's picking; then, when the command cannot be narrowed or the changed files are

@@ -904,6 +904,30 @@ def split_and(command: str) -> list[str] | None:
     return [s for s in segs if s]
 
 
+def chained(command: str) -> bool:
+    """The test command runs more than one command in a row (`a && b`), or can't be read as such (`||`, `;`): when the first
+    fails the rest never ran, so a failure of the first is never turned into a pass."""
+    segs = split_and(command)
+    return segs is None or len(segs) > 1
+
+
+async def kept_failures(failed: list[str], output: str, chain: str | None, left: list[Promise], cwd: Path,
+                        env: dict[str, str], timeout_s: int) -> tuple[list[str], bool]:
+    """The one rule for a red test command in a ticket whose Run tests leaves out other tickets' contract tests, shared by the
+    executor's tests step and the merge stage: (the failed ids that are not left out, the failure can't be read). Red only on
+    left-out tests (nothing kept, not broken) is no failure of this ticket. A chained command (`chain`) runs its segments
+    one by one, because a red first one hides the rest; an unreadable segment is broken."""
+    kept = drop_left_out(failed, left)
+    broken = "error during collection" in output or "Interrupted" in output
+    if not kept and not broken and chain is not None:
+        ok, ids = await run_segments(chain, cwd, env, timeout_s)
+        if ok:
+            kept = drop_left_out(ids, left)
+        else:
+            broken = True
+    return kept, broken
+
+
 async def run_segments(command: str, cwd: Path, env: dict[str, str], timeout_s: int) -> tuple[bool, list[str]]:
     """Run each top-level `&&` segment of a test command on its own, so a red first segment does not hide the rest.
     (True, the failing test ids of every red segment), or (False, []) when one cannot be read: no test named in its output,
