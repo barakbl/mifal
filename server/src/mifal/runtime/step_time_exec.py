@@ -167,7 +167,7 @@ class StepTimeMixin:
         self._event("step.time_asked", f"{step.node_name}: more time? {ask.reason}", step=step.id, until=ask.until)
         self._save(step)
         gh, r = self.env.ports.github, self.record
-        if gh is not None and r.issue is not None:
+        if gh is not None and r.issue is not None and not self._autonomous:  # type: ignore[attr-defined]  # nobody is asked in an autonomous umbrella
             body = (
                 f"{STEP_TIME_MARKER}\n### {step.node_name} is close to its time limit\n\n{ask.reason}.\n\nIt keeps working until "
                 f"{stopped_step.duration_text(left)} from now. Give it more time in mifal, or run "

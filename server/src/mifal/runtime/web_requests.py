@@ -121,8 +121,10 @@ class WebBroker:
     def __init__(
         self, get_record: Callable[[], RunRecord], save: Callable[[], None], event: Callable[..., None], base: wa.WebAccess,
         *, role: str, step_id: str | None, node_id: str | None, node_name: str, config_path: Path | None,
+        never_ask: Callable[[str], None] | None = None,
     ) -> None:
         self._get, self._save, self._event, self.base = get_record, save, event, base
+        self.never_ask = never_ask  # an autonomous umbrella: a host that is not allowed is denied at once (called with the host)
         self.role, self.step_id, self.node_id, self.node_name = role, step_id, node_id, node_name
         self.config_path = config_path
         self._futures: dict[str, asyncio.Future[bool]] = {}
@@ -158,6 +160,16 @@ class WebBroker:
                 self.parked.append(host)
             self._save()
             return "park"
+        if self.never_ask is not None:  # docs/autonomous-umbrella.md: no new websites, and nobody is asked
+            add_request(
+                record, host, url=url, tool=tool, role=self.role, step_id=self.step_id, node_id=self.node_id,
+                node_name=self.node_name, reason=reason,
+            )
+            apply_choices(record, [WebChoice(host=host, choice="deny")], config_path=self.config_path, ticket="")
+            self._event("info", f"{self.node_name} asked to read {host}: denied, no one is asked", kind="web.denied", host=host, step=self.step_id)
+            self._save()
+            self.never_ask(host)
+            return "deny"
         before = len(open_requests(record))
         q = add_request(
             record, host, url=url, tool=tool, role=self.role, step_id=self.step_id, node_id=self.node_id,

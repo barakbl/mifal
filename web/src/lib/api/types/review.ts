@@ -175,7 +175,7 @@ export interface StepReview {
   answered_at: string | null
   /** GitHub login; null = answered in mifal */
   answered_by: string | null
-  answer_source: 'ui' | 'github' | 'manager' | null
+  answer_source: 'ui' | 'github' | 'manager' | 'autonomous' | null
   closed: boolean
   /** link to the review comment on GitHub ("Reply on GitHub instead"); derived by the server when served */
   comment_url: string | null
