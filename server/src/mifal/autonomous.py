@@ -31,7 +31,6 @@ from .schemas import (
     MAX_NEW_ISSUE_TITLE, AutonomousStart, AutonomousStartRequest, MoveIssueRequest, StartCheck, TicketText, UmbrellaLog,
     UmbrellaLogEntry,
 )
-from .settings import load_settings
 
 log = logging.getLogger("mifal.runtime")
 
