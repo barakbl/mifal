@@ -19,6 +19,8 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/WorkflowDetail'}
               example:
+                versions: []
+                import_skipped: []
                 draft: null
                 latest:
                   schema_version: 2
@@ -91,8 +93,19 @@ components:
           items: {type: object}
     WorkflowDetail:
       type: object
-      required: [draft, latest]
+      description: >-
+        The fields of the workflow summary are unchanged and allowed. versions and import_skipped stay on the response
+        (#1526 does not remove them: the editor and server callers use them).
+      required: [versions, draft, latest, import_skipped]
       properties:
+        versions:
+          description: The versions of the workflow, ascending
+          type: array
+          items: {type: object}
+        import_skipped:
+          description: Names the import left out
+          type: array
+          items: {type: string}
         draft:
           anyOf:
             - {$ref: '#/components/schemas/WorkflowGraph'}

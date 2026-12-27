@@ -51,7 +51,7 @@ from . import merge_manager as mm
 from . import merge_parts
 from . import profile as repo_profile
 from .runtime.brief import stop_rule, time_limit_text
-from .runtime import explore_after_merge, integration, killed_outside, leftovers, port_blocks, targeted_tests, test_outcome, testmap
+from .runtime import explore_after_merge, integration, killed_outside, leftovers, local_tests, port_blocks, targeted_tests, test_outcome, testmap
 from .runtime.checks_runner import run_shell, start_progress, stop_progress
 from .runtime.ports import AgentRequest, AgentResult, GhPr, GitError, GitHubError, GitHubRateLimited
 from .runtime.roles import denied_tools_for, step_limits, tools_for
@@ -1242,8 +1242,17 @@ class MergeStage:
         sel = await asyncio.to_thread(targeted_tests.select_after_rebase, wt, own_changed, base_changed, conflicted)
         sel = await self._with_test_map(sel, base, own_changed, base_changed)
         tests = sel.tests
-        if not tests and not sel.opt_in:
-            self._step(f"Tests{suffix}", "skipped", "No test files changed or mapped; CI decides")
+        # #1526: a work ticket of an autonomous umbrella merges without GitHub's checks, so nothing else tests the rebased
+        # code before the gate: the umbrella's listed commands run, and what cannot be narrowed runs whole
+        no_wait = self._no_wait()
+        listed: list[Any] = []
+        if no_wait:
+            umbrella = integration.autonomous_umbrella(self.engine, self.req.number)
+            entries = integration.test_list(self.engine, umbrella) if umbrella is not None else []
+            listed = local_tests.listed_commands(local_tests.match_list(entries, own_changed))
+        if not tests and not sel.opt_in and not listed:
+            self._step(f"Tests{suffix}", "skipped", "No test files changed or mapped; all tests run at the gate"
+                       if no_wait else "No test files changed or mapped; CI decides")
             return
         kept_mapped = len(tests) - len(sel.own) - len(sel.base)
         if sel.source:
@@ -1251,7 +1260,8 @@ class MergeStage:
         else:
             counts = (f"{len(tests)} test file(s): {len(sel.own)} from this PR's own tests, {len(sel.base)} from the "
                       f"base commits, {kept_mapped} mapped from conflicted or shared files")
-        limit_note = f" Ran {len(tests)} of {sel.total_mapped} mapped test files; CI runs the rest." if sel.limited else ""
+        later = "the gate runs" if no_wait else "CI runs"
+        limit_note = f" Ran {len(tests)} of {sel.total_mapped} mapped test files; {later} the rest." if sel.limited else ""
         profile = repo_profile.load_profile(self.project)
         command = profile.commands.get("test") if profile is not None else None
         quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.engine))
@@ -1260,11 +1270,21 @@ class MergeStage:
         skipped = targeted_tests.quarantined_in(quarantined, tests)
         opt_reason = (f"{test_outcome.names_of(sel.opt_in)} is an opt-in test that a normal run leaves out"
                       if sel.opt_in else "")
+        if no_wait and tests and not commands and command is not None:
+            # the command cannot be narrowed (`make test`): nothing runs later in GitHub, so the whole command runs
+            whole = targeted_tests.whole_command(command.command, quarantined, root=wt, progress=True)
+            if whole:
+                commands = [targeted_tests.ShellCommand(cwd="", command=whole)]
+                counts = f"the repo's whole test command (it cannot be narrowed for {len(tests)} test file(s))"
+        if listed:
+            counts = f"{len(listed)} listed command(s)" + (f" and {counts}" if commands else "")
+            commands = [*listed, *commands]
         if tests and not commands:
             why = "no test command for this repo" if command is None else "the test command cannot be narrowed"
-            self._step(f"Tests{suffix}", "skipped", f"Not run: {why}. The full suite runs in GitHub.")
+            self._step(f"Tests{suffix}", "skipped", f"Not run: {why}. The full suite runs in "
+                       f"{'the gate' if no_wait else 'GitHub'}.")
             return
-        if command is None:  # only opt-in tests changed, and the repo has no test command to check the code instead
+        if command is None and not commands:  # only opt-in tests changed, and the repo has no test command to check the code instead
             self._step(f"Tests{suffix}", "skipped", f"{test_outcome.no_test_ran(opt_reason)} The repo has no test "
                                                     "command for the changed files; the board's merge rules decide.")
             return
@@ -1299,33 +1319,35 @@ class MergeStage:
                 entry.update(slot_wait_ms=int(waited_s * 1000), load_start=load, workers=int(workers) if workers.isdigit() else None)
 
         fallback_ran: list[Any] = []
+        base_cmd = command.command if command is not None else ""
+        checked = bool(tests) or bool(listed)  # something chose what runs; else the repo's own command checks the code
         # no git lock is held here, so waiting for a slot blocks nothing; the timeout starts once the slot is held
         async with check_slot(slots_dir(self.project.home), slots, waiting, acquired, tracker.on_queue), \
                 port_blocks.held(self.project.home, f"merge #{self.req.number} tests") as ports:  # #1348
             env = {**env, **ports.env}
             run = _TestRun()
             if commands:
-                run = await self._run_with_rerun(commands, command.command, wt, env, timeout_s, running, suffix,
+                run = await self._run_with_rerun(commands, base_cmd, wt, env, timeout_s, running, suffix,
                                                  quarantined, rerun)
-            reasons = [r for _, r in run.nothing] + ([opt_reason] if opt_reason and not tests else [])
+            reasons = [r for _, r in run.nothing] + ([opt_reason] if opt_reason and not checked else [])
             fallback: list[Any] = []
-            if run.nothing or not tests:
+            if (run.nothing or not checked) and command is not None:
                 # exit code 5 is no failure and no pass (#1498): the repo's own test command checks the code instead
                 changed = sorted({*own_changed, *base_changed})
                 fallback = targeted_tests.fallback_commands(
-                    command.command, changed, run.ran, quarantined, root=wt,
+                    base_cmd, changed, run.ran, quarantined, root=wt,
                     parts=list(profile.parts) if profile is not None else None, progress=True)
                 if fallback:
                     self._step(f"Tests{suffix}", "running", f"{test_outcome.no_test_ran('; '.join(reasons))} Running "
                                "the repo's own test command instead.")
                     said = test_outcome.no_test_ran("; ".join(reasons)).replace("{", "{{").replace("}", "}}")
-                    second = await self._run_with_rerun(fallback, command.command, wt, env, timeout_s,
+                    second = await self._run_with_rerun(fallback, base_cmd, wt, env, timeout_s,
                                                         f"{said} Running the repo's own test command instead: {{}}.",
                                                         suffix, quarantined, rerun)
                     fallback_ran = second.ran
         if (entry := next((s for s in self.steps if s["name"] == f"Tests{suffix}"), None)) is not None:
             entry["load_end"] = load_snapshot()[0]
-        if run.nothing or not tests:
+        if run.nothing or not checked:
             self._step_nothing_ran(suffix, "; ".join(dict.fromkeys(reasons)), run, fallback, fallback_ran)
             return
         note = f" Quarantined, not blocking: {', '.join(skipped)}." if skipped else ""
@@ -1361,7 +1383,8 @@ class MergeStage:
         if not rerun:  # after a Coder fix round: no rerun, the Coder changed the code
             raise self._tests_failed(failed, "")
         ids = re.findall(r"^FAILED (\S+::\S+)", failed.output, re.M)
-        narrowed = targeted_tests.build_node_commands(base_command, ids, quarantined) if ids else []
+        listed = getattr(run.failed_cmd, "listed", False)  # a command of the umbrella's list is never narrowed (#1526)
+        narrowed = targeted_tests.build_node_commands(base_command, ids, quarantined) if ids and not listed else []
         self._step(f"Tests{suffix}", "running", "Failed; running the failed tests once more"
                    + (f" ({len(ids)} test(s))." if narrowed else "."))
         again = await self._run_test_commands(narrowed or commands, wt, env, timeout_s, running, suffix, quarantined)

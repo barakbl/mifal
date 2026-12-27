@@ -244,6 +244,11 @@ def _subshell(run: str) -> str:
     return f"( {run} )" if run.startswith("(") else f"({run})"
 
 
+def listed_commands(match: ListMatch) -> list[tt.ShellCommand]:
+    """#1526: the commands of the list as the merge stage runs them, one each, in a subshell at the worktree root."""
+    return [tt.ShellCommand(cwd="", command=_subshell(r), listed=True) for r in match.runs]
+
+
 def with_listed(plan: LocalPlan, match: ListMatch, base_command: str | None, quarantined: list[str] | None = None,
                 root: Path | None = None) -> LocalPlan:
     """#1526: `plan` (for the files the list did not match) behind the commands of the list. When the rest says
