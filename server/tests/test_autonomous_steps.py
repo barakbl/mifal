@@ -465,7 +465,10 @@ def test_the_final_pr_still_waits_for_the_github_checks(tmp_path):
         pr, _ = sub_pr(h, sub)
         assert decide(h, sub, pr).outcome == "merged"  # the work PR is in the shared branch
         h.rt.index.set_pr_state(sub, pr, "merged", "2026-12-27T00:00:00+00:00")
+        flag = integration.state(h.engine, umbrella)  # the gate (#1532) ends in `your_turn`; here the owner has approved: `merging`
+        integration.save_state(h.engine, umbrella, {**flag, "autonomous": False})
         assert await integration.advance(h.rt, umbrella) == "merging"
+        integration.save_state(h.engine, umbrella, {**integration.state(h.engine, umbrella), "autonomous": True})
         final = h.gh.find_pr(BRANCH)
         assert final is not None and final.base == "main"
         sha = h.gh.get_pr(final.number).head_sha

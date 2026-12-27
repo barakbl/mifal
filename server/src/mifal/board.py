@@ -1043,6 +1043,8 @@ def _final_pr_state(phase: str, ci_state: str | None, merge_state: str | None = 
         return "stuck"
     if phase == "fixing":
         return "ci_failed"
+    if phase == "your_turn":
+        return "needs_review"  # #1532: the gate ended; the owner reads the result
     if phase != "merging":
         return "waiting_ci"  # the CI read is of the PR being merged; before that it may be of an older head
     if merge_state in _MERGE_STATE_ROW:  # the merge line's own state of the PR wins over the stored CI read

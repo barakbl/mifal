@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .. import autonomous
-from ..runtime import origin
-from ..schemas import AutonomousStart, AutonomousStartRequest, RaiseLimitRequest, UmbrellaLog
+from ..runtime import origin, umbrella_contract, umbrella_result
+from ..runtime import integration
+from ..schemas import (
+    AutonomousStart, AutonomousStartRequest, RaiseLimitRequest, UmbrellaDropRequest, UmbrellaFixRequest, UmbrellaLog, UmbrellaResult,
+)
 from ..settings import load_settings
 from ..tailscale import LOGIN_HEADER
 from .deps import ApiError, ctx_of, resolve_ctx
@@ -81,3 +86,64 @@ async def raise_limit(number: int, body: RaiseLimitRequest, request: Request) ->
         raise ApiError(409, f"error: the umbrella has no run to log to yet. next: move it to Ready first ({exc})", "not_started") from exc
     rt.wake()
     return autonomous.log_view(rt, number)
+
+
+# ------------------------------------------------------------------ the result and the owner's three routes (#1532)
+
+
+def _gate_runtime(request: Request, number: int) -> Any:
+    if number < 1:
+        raise HTTPException(422, "the number must be 1 or more")
+    rt = ctx_of(request).runtime
+    if rt is None:
+        raise ApiError(503, "error: the runtime is disabled. next: start mifal serve with the runtime on", "runtime_off")
+    return rt
+
+
+def _refused(exc: umbrella_result.GateError) -> ApiError:
+    return ApiError(exc.status, exc.detail, exc.reason)
+
+
+@router.get("/umbrella/{number}/result")
+def umbrella_result_view(number: int, request: Request) -> UmbrellaResult:
+    """What the owner reads when the gate has ended: one route for the whole result. It answers with the toggle off too."""
+    rt = _gate_runtime(request, number)
+    try:
+        return UmbrellaResult.model_validate(umbrella_result.result(rt, number))
+    except umbrella_result.GateError as exc:
+        raise _refused(exc) from exc
+
+
+async def _owner_action(request: Request, number: int, action: Any) -> UmbrellaResult:
+    """The owner only (a mifal agent gets 403). Works with the toggle off: an umbrella that started goes on."""
+    if from_agent(request):  # the gate refuses an agent only when the owner key is on
+        raise ApiError(403, AGENT_REFUSED, "agent_refused")
+    rt = _gate_runtime(request, number)
+    try:
+        with origin.acting("owner", request.headers.get(LOGIN_HEADER, "").strip().lower() or "owner"):
+            await action(rt)
+    except umbrella_result.GateError as exc:
+        raise _refused(exc) from exc
+    except umbrella_contract.ContractError as exc:
+        raise ApiError(409, f"error: {exc.errors[0]}. next: check the contract file", "busy") from exc
+    rt.wake()
+    rt._spawn_side_job(integration.advance_all(rt))  # noqa: SLF001
+    return UmbrellaResult.model_validate(umbrella_result.result(rt, number))
+
+
+@router.post("/umbrella/{number}/fix")
+async def umbrella_fix(number: int, body: UmbrellaFixRequest, request: Request) -> UmbrellaResult:
+    """Chosen rows and the owner's words become fix tickets and the gate goes on. An empty body checks again."""
+    return await _owner_action(request, number, lambda rt: umbrella_result.fix(rt, number, body.rows, body.words))
+
+
+@router.post("/umbrella/{number}/drop")
+async def umbrella_drop(number: int, body: UmbrellaDropRequest, request: Request) -> UmbrellaResult:
+    """Remove an open promise and its test, with a row in the log."""
+    return await _owner_action(request, number, lambda rt: umbrella_result.drop(rt, number, body.promise))
+
+
+@router.post("/umbrella/{number}/approve")
+async def umbrella_approve(number: int, request: Request) -> UmbrellaResult:
+    """Approve the final PR: the merge mark is set on it, and the normal merge line does the rest."""
+    return await _owner_action(request, number, lambda rt: umbrella_result.approve(rt, number))

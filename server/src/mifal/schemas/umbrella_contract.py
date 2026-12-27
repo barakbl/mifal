@@ -18,6 +18,8 @@ class Promise(BaseModel):
     check: str  # a test path (maybe `::name`) or `person: ...`
     tickets: list[int] = Field(default_factory=list)
     line: int = 0  # the line of the promise's `id` in the file
+    #: the owner dropped it at the end (#1532): `dropped: true` in the file; `contract_of` leaves it out, so nothing checks it
+    dropped: bool = False
 
 
 class TestRule(BaseModel):
@@ -84,3 +86,7 @@ class ContractRequest(BaseModel):
     files: dict[str, str] = Field(default_factory=dict)
     #: hash of each of those tests in the lock when the request came
     seen: dict[str, str] = Field(default_factory=dict)
+    #: #1532: the tests as they were before this change was written (path -> text), to bring the old promise back
+    old_files: dict[str, str] = Field(default_factory=dict)
+    #: the owner brought the old promise back at the gate
+    restored: bool = False

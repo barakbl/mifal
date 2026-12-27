@@ -315,6 +315,8 @@ def latest_run(engine: Engine, number: int, workflow_id: str) -> RunRow | None:
     """The task's latest run on this board, by the board's rule (a rerun of the reviews doesn't count)."""
     from .runtime import integration
 
+    if integration.is_autonomous(engine, number) and integration.phase_of(engine, number) in ("pr", "checks", "fixing", "your_turn"):
+        return None  # #1532: the owner's "reviewed" mark on the final PR of an autonomous umbrella comes only from Approve
     st = integration.state(engine, number)  # an integrated umbrella in `merging`: its final PR's review run counts
     final_pr = int(st["pr"]) if integration.phase_of(engine, number) == "merging" and st.get("pr") else None
     with Session(engine) as s:

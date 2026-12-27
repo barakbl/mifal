@@ -118,8 +118,15 @@ def parse(text: str, name: str = "contract.yaml") -> UmbrellaContract:
         if not isinstance(tickets, list) or any(not isinstance(t, int) or isinstance(t, bool) or t <= 0 for t in tickets):
             errors.append(f"{where}: {pid} tickets must be a list of issue numbers like [72, 73]")
             ok = False
+        dropped = item.get("dropped", False)
+        if not isinstance(dropped, bool):
+            errors.append(f"{where}: {pid} dropped must be true or false")
+            ok = False
         if ok:
-            promises.append(Promise(id=pid, text=text_v.strip(), kind=kind, check=check.strip(), tickets=list(tickets), line=lines.get(id(item), 0)))
+            promises.append(Promise(
+                id=pid, text=text_v.strip(), kind=kind, check=check.strip(), tickets=list(tickets), line=lines.get(id(item), 0),
+                dropped=dropped,
+            ))
     rules: list[TestRule] = []
     raw_rules = data.get("tests", [])
     if not isinstance(raw_rules, list):
@@ -436,6 +443,13 @@ def contract_of(data: dict[str, Any]) -> UmbrellaContract | None:
     if not (isinstance(lock, dict) and "contract" in lock):
         return None
     contract = UmbrellaContract.model_validate(lock["contract"])
+    contract.promises = [p for p in contract.promises if not p.dropped]  # #1532: a promise the owner dropped is checked by nobody
+    fixes = data.get("fix_tickets")  # #1532: the tickets the gate opened for a promise
+    if isinstance(fixes, dict):
+        for number, pids in fixes.items():
+            for p in contract.promises:
+                if isinstance(pids, list) and p.id in pids and int(number) not in p.tickets:
+                    p.tickets.append(int(number))
     opened = data.get("opened")
     if isinstance(opened, dict) and opened:
         for nt in contract.new_tickets:
@@ -730,10 +744,11 @@ async def _write_accepted(rt: Any, umbrella: int, branch: str) -> list[str]:
     await integration.refresh_worktree(rt, umbrella, branch)
     path = contract_path(umbrella)
     old_lock = read(rt.engine, umbrella).get("lock", {})
+    old_files = old_lock.get("files", {})
     text = _disk(worktree, path)
     if text is None:
         raise ContractError([f"{path} is missing or a link in the umbrella worktree"])
-    changed_tests: list[str] = []
+    changed: dict[str, str | None] = {}
     written: list[ContractRequest] = []
     for r in pending:
         try:
@@ -743,16 +758,47 @@ async def _write_accepted(rt: Any, umbrella: int, branch: str) -> list[str]:
             autonomous.log_event(rt, umbrella, "contract", f"Change of {r.promise} from #{r.ticket} could not be written: {exc.errors[0]}", ticket=r.ticket)
             continue
         written.append(r)
-        for rel, body in r.files.items():
-            _write(worktree, rel, body)
-            changed_tests.append(rel)
+        changed.update(r.files)
     if not written:
         return []
+    done = {r.id for r in written}
+    before = {r.id: {rel: old_files[rel]["text"] for rel in r.files if rel in old_files} for r in written}  # to bring the old promise back (#1532)
+
+    def mark(d: dict[str, Any]) -> None:
+        for r in d.get("requests", []):
+            if r["id"] in done and r["state"] == "accepted":
+                r["written"] = True
+                r["old_files"] = before[r["id"]]
+
+    await commit_contract(rt, umbrella, branch, text, changed, f"Contract of #{umbrella}: " + ", ".join(f"{r.promise} (#{r.ticket})" for r in written), mark)
+    for r in written:
+        line = f"Change of {r.promise} from #{r.ticket} accepted. Old text: {r.old_text!r}. New text: {r.new_text!r}. Why: {r.why}. Decision: {r.reason}"
+        autonomous.log_event(rt, umbrella, "contract", line, ticket=r.ticket)
+        lines.append(line)
+    return lines
+
+
+async def commit_contract(
+    rt: Any, umbrella: int, branch: str, text: str, files: dict[str, str | None], message: str, also: Callable[[dict[str, Any]], Any] | None = None,
+) -> str:
+    """Write the contract file and `files` (path -> new text; None deletes the file) into the umbrella worktree, commit, push,
+    and take the new lock in one save (`also` changes the stored row in the same save). Returns the commit. A push that fails
+    leaves the worktree as the branch is, and raises."""
+    git = rt.ports.git
+    worktree = rt.paths.worktree(str(umbrella))
+    path = contract_path(umbrella)
+    old_lock = read(rt.engine, umbrella).get("lock", {})
+    for rel, body in files.items():
+        if body is None:
+            if not _linked(worktree, rel):
+                (worktree / rel).unlink(missing_ok=True)
+        else:
+            _write(worktree, rel, body)
     _write(worktree, path, text)
     contract = parse(text)
     try:
         async with rt.git("writing the contract change"):
-            await asyncio.to_thread(git.commit_all, worktree, f"Contract of #{umbrella}: " + ", ".join(f"{r.promise} (#{r.ticket})" for r in written))
+            await asyncio.to_thread(git.commit_all, worktree, message)
             await asyncio.to_thread(git.push, worktree, branch, False)  # also when the commit is there from a push that failed
             sha = await asyncio.to_thread(git.rev_parse, "HEAD", worktree)
     except Exception:
@@ -763,25 +809,21 @@ async def _write_accepted(rt: Any, umbrella: int, branch: str) -> list[str]:
         except Exception:  # noqa: BLE001
             log.warning("umbrella %s: could not reset the worktree after a failed push", umbrella, exc_info=True)
         raise
-    files = dict(old_lock.get("files", {}))
-    for rel in [path, *changed_tests]:
+    locked = dict(old_lock.get("files", {}))
+    for rel in [path, *files]:
         body = _disk(worktree, rel)
         if body is not None:
-            files[rel] = {"hash": _sha(body), "text": body}
-    done = {r.id for r in written}
+            locked[rel] = {"hash": _sha(body), "text": body}
+        else:
+            locked.pop(rel, None)
 
     def go(d: dict[str, Any]) -> None:
-        d["lock"] = {"commit": sha, "contract": contract.model_dump(mode="json"), "files": files}
-        for r in d.get("requests", []):
-            if r["id"] in done and r["state"] == "accepted":
-                r["written"] = True
+        d["lock"] = {"commit": sha, "contract": contract.model_dump(mode="json"), "files": locked}
+        if also is not None:
+            also(d)
 
     update(rt.engine, umbrella, go)
-    for r in written:
-        line = f"Change of {r.promise} from #{r.ticket} accepted. Old text: {r.old_text!r}. New text: {r.new_text!r}. Why: {r.why}. Decision: {r.reason}"
-        autonomous.log_event(rt, umbrella, "contract", line, ticket=r.ticket)
-        lines.append(line)
-    return lines
+    return sha
 
 
 def _mark(engine: Any, umbrella: int, rid: str, **fields: Any) -> None:
