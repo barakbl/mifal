@@ -38,7 +38,7 @@ It ends when everything is green, after 2 rounds without progress, after 6 round
 
 ## Money
 
-Each ticket has an estimate. When it changes, the change and its reason are added to the log. Only the owner can raise the limit. At 85% no new work ticket starts, so that there is money left for the gate.
+Each ticket has an estimate. When it changes, the change and its reason are added to the log. Only the owner can raise the limit. At 85% no new work ticket starts, so that there is money left for the gate. Details: "The missing tickets, estimates and the limit (#1529)" below.
 
 ## What exists today (#1523)
 
@@ -93,4 +93,35 @@ Code: `server/src/mifal/runtime/umbrella_contract.py`. Not the API contract of a
 - **The brief.** A Coder of a work ticket gets a section with the ticket's promises, the locked files and the `contract_changes` shape. The inspector sees the diff of each proposed test against the locked one; a diff over 6000 characters is not sent (the ask is the text only).
 - **Known gaps:** a locked file that the base branch changed legitimately is put back to the lock's text; the Planner's brief has no contract section.
 
-Not built yet: the estimates and the limit, the gate and the owner's page.
+## The missing tickets, estimates and the limit (#1529)
+
+Code: `runtime/umbrella_tickets.py` (opening), `runtime/umbrella_money.py` (estimates and the limit). No new engine, table or kind of run.
+
+- **The contract ticket** is a normal ticket of the board, with a fixed text (`autonomous._contract_body`): read the goal, the tickets and a linked design; write the contract file and its tests; list the tickets that are missing; give the typical cost where it differs. Its reviewers get three more questions: what is missing, what can't really be checked, what could be met without doing the work.
+- **Two new lists in `contract.yaml`:**
+
+  ```yaml
+  new_tickets:           # at most 20
+    - {key: T1, title: ..., text: ..., blocked_by: [T2, 72], promises: [C3], estimate_usd: 8, why: ...}
+  estimates:             # optional: the contract's number for a given ticket
+    - {ticket: 72, usd: 9, why: ...}
+  ```
+
+  A promise is covered by `tickets:` **or** by the `promises:` of a row of `new_tickets:`. `blocked_by` takes keys of other rows or numbers of tickets of the umbrella. More than 20 rows, a repeated key, a self block or a cycle, an unknown blocker or promise, and an `estimate_usd` without `why` are errors with a line.
+- **Before the contract ticket is done,** its tests step runs the two rules and the comparison at the start. A `new` promise that is already green, a `stays` promise that is red and a test file that is not in the branch go back to the Coder like a failed check. A check that can't run and a `person` promise are only named.
+- **When the contract is in the shared branch** (and locked), mifal opens the rows of `new_tickets:` by code, in the order of their blockers: each issue holds the hidden marker `<!-- mifal:autonomous ticket <umbrella> <key> -->`, is linked as a sub-issue of the umbrella and as blocked by what the row says, and goes to Ready of the umbrella's board (to Backlog when the umbrella is held). The number is saved the moment the issue exists (`opened` in `umbrella_contract:<n>`), so after a crash only the rest is opened. The file is not rewritten: the numbers are added to the `tickets` of the promises when the contract is read (`contract_of`). Given tickets are never changed. Until every row is open (`opened_done`) the umbrella does not go to the final PR. A contract that breaks a rule opens nothing; the log says why once and the umbrella is an Inbox item.
+- **Estimates.** A ticket's first estimate is the contract's number with its reason, else the typical cost of a finished ticket in this repo (`challenger_cost.ticket_estimate`, the median), else $5. A new ticket, or a ticket that cost more than its estimate by over $0.50 once its runs are over, adds a row to the log (kind `estimate`): `+$5, cost more than expected: $12 spent against $5`. Rows are only added; the estimate is their sum.
+- **The limit** is the real cost of every run of the umbrella and of its tickets against `limit_usd`:
+
+  | Spent | What happens |
+  |---|---|
+  | 80% | one message (chat and log), once per limit value |
+  | 85% | no new work ticket starts. The contract ticket, the gate and its fix tickets (`umbrella_money.mark_fix_ticket`) go on |
+  | 100% | nothing new starts, and the umbrella is an Inbox item for the owner ("reached its limit") |
+
+  Only runs that have not started are held. A run in flight and a merge finish, so the spend can pass the limit a little. Each held ticket gets one `limit` row in the log per limit value.
+- **Raising the limit** is `POST /api/repos/{repo}/umbrella/{n}/limit` with `{limit_usd}` (owner only: a mifal agent gets 403; 409 `not_autonomous`, 409 `limit_not_higher`, 409 `not_started` when the umbrella has no run to log to yet; 503 `runtime_off`). It works with the toggle off. The raised value is kept apart (`umbrella_money:<n>`); the log gets a `limit` row. There is no page for it before #1535.
+- **One message at the start,** once the tickets are open: `9 tickets, about $62, limit $150, 43 promises` (the work tickets, what was spent plus their estimates, the limit, the promises). The 80% message and this one go to the chat when it is set up (`chat/notify.py`, `on_umbrella_notes`, with the switch of a stuck umbrella).
+- **The log** (`GET .../umbrella/{n}/log`) also answers `spent_usd` and `estimates` (`ticket`, `usd`, `spent_usd`).
+
+Not built yet: the gate and the owner's page.

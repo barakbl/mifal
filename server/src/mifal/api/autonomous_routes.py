@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .. import autonomous
 from ..runtime import origin
-from ..schemas import AutonomousStart, AutonomousStartRequest, UmbrellaLog
+from ..schemas import AutonomousStart, AutonomousStartRequest, RaiseLimitRequest, UmbrellaLog
 from ..settings import load_settings
 from ..tailscale import LOGIN_HEADER
 from .deps import ApiError, ctx_of, resolve_ctx
@@ -54,3 +54,30 @@ def umbrella_log(number: int, request: Request) -> UmbrellaLog:
     if ctx.runtime is None:
         raise HTTPException(503, "the runtime is disabled")
     return autonomous.log_view(ctx.runtime, number)
+
+
+@router.post("/umbrella/{number}/limit")
+async def raise_limit(number: int, body: RaiseLimitRequest, request: Request) -> UmbrellaLog:
+    """Raise the dollar limit of an autonomous umbrella. The owner only: a mifal agent gets 403. It works with the toggle off,
+    because an umbrella that started goes on. A value that is not higher is refused."""
+    from ..runtime import umbrella_money
+
+    if from_agent(request):  # the gate refuses an agent only when the owner key is on
+        raise ApiError(403, AGENT_REFUSED, "agent_refused")
+    if number < 1:
+        raise HTTPException(422, "the number must be 1 or more")
+    ctx = ctx_of(request)
+    rt = ctx.runtime
+    if rt is None:
+        raise ApiError(503, "error: the runtime is disabled. next: start mifal serve with the runtime on", "runtime_off")
+    if not umbrella_money.is_autonomous(rt.engine, number):
+        raise ApiError(409, f"error: #{number} is not an autonomous umbrella. next: give the number of one", "not_autonomous")
+    current = umbrella_money.limit_of(rt.engine, number) or 0.0
+    if body.limit_usd <= current:
+        raise ApiError(409, f"error: the limit is already ${current:g}. next: give a higher number", "limit_not_higher")
+    try:
+        umbrella_money.raise_limit(rt, number, body.limit_usd)
+    except LookupError as exc:
+        raise ApiError(409, f"error: the umbrella has no run to log to yet. next: move it to Ready first ({exc})", "not_started") from exc
+    rt.wake()
+    return autonomous.log_view(rt, number)

@@ -4148,7 +4148,9 @@ class RunExecutor(StepTimeMixin):
             issue_change=self._step_change.pop(step.id, ""), unfinished_tests=self._earlier_unfinished(step, role),
             findings=findings, feedback=self._feedback_brief(),
             umbrella_contract_section=(
-                await asyncio.to_thread(umbrella_contract.brief_section, env.engine, int(r.ticket)) if role == "coder" and r.ticket.isdigit() else ""),
+                await asyncio.to_thread(umbrella_contract.brief_section, env.engine, int(r.ticket)) if role == "coder" and r.ticket.isdigit()
+                else await asyncio.to_thread(umbrella_contract.reviewer_section, env.engine, int(r.ticket)) if role == "reviewer" and r.ticket.isdigit()
+                else ""),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
             autonomy=self._autonomy() if planner else 3, plan_md=self._latest_plan_md() if role == "reviewer" else "",
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
@@ -5081,6 +5083,8 @@ class RunExecutor(StepTimeMixin):
         ust = integration.state(env.engine, parent) if parent is not None else {}
         if parent is not None and ust.get("contract_ticket") == number:  # the contract ticket: the file and the two rules
             failed += await self._contract_file_errors(parent)
+            if not failed:
+                failed += await self._contract_start_errors(parent, notes)
         if parent is not None:
             await self._put_contract_back(step, self.paths.step_dir(self.record.ticket, self.record.seq, step.id))
             got = umbrella_contract.split(env.engine, number, lambda n: True)
@@ -5150,6 +5154,33 @@ class RunExecutor(StepTimeMixin):
             self._event("warning", f"The tickets of the contract were not checked: GitHub could not be read ({exc})")
             return []
         return umbrella_contract.check_rules(contract, [x.number for x in subs])
+
+    async def _contract_start_errors(self, umbrella: int, notes: list[str]) -> list[str]:
+        """#1529: the comparison at the start, run before the contract ticket is done: a `new` promise that is already green, a
+        `stays` promise that is red and a test file that is not there go back to the Coder like a failed check. A check that
+        can't run, and a `person` promise, are only named in `notes`."""
+        path = umbrella_contract.contract_path(umbrella)
+        try:
+            contract = umbrella_contract.parse((self.worktree / path).read_text(encoding="utf-8"))
+        except (OSError, umbrella_contract.ContractError):
+            return []  # `_contract_file_errors` said it already
+        out: list[str] = []
+        for p in contract.promises:
+            f = umbrella_contract.split_check(p.check)[0]
+            if not p.check.startswith("person:") and not (self.worktree / f).is_file():
+                out.append(f"{p.id}: the test file {f} is not in the branch. Write it")
+        if out:
+            return out
+        results = await umbrella_contract.run_contract(self.env, umbrella, contract, self.worktree, "", store=False)
+        found = umbrella_contract.compare(contract, results)
+        for pid in found["new_but_met"]:
+            out.append(f"{pid} is new but its check is already green. A new promise must be red until its ticket is done: "
+                       "write a check that fails today, or make it `kind: stays`")
+        for pid in found["stays_but_red"]:
+            out.append(f"{pid} should stay true but its check is red today. Fix the check, or make it `kind: new`\n{results[pid].reason[-800:]}")
+        notes += [f"{pid} could not be checked: {results[pid].reason[:150]}" for pid in found["not_checked"]]
+        notes += [f"{pid} is for a person" for pid in found["person"]]
+        return out
 
     def _design_ticket(self) -> bool:
         return self._issue is not None and spec_shots.is_design_ticket(self._issue.body)

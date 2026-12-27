@@ -22,7 +22,10 @@ from sqlmodel import Session
 
 from .. import yamlio
 from ..db import SettingRow
-from ..schemas.umbrella_contract import ContractRequest, Promise, PromiseResult, TestRule, UmbrellaContract
+from ..schemas.common import MAX_NEW_ISSUE_TITLE
+from ..schemas.umbrella_contract import (
+    ContractRequest, NewTicket, Promise, PromiseResult, TestRule, TicketEstimate, UmbrellaContract,
+)
 from . import integration, targeted_tests
 from .checks_runner import run_shell
 from .where_to_look import covers
@@ -36,6 +39,7 @@ KEEP_COMMITS = 20
 CHECK_TIMEOUT_S = 900
 _TAIL = 3000
 CONTRACT_NOTE = "contract_note"
+MAX_NEW_TICKETS = 20
 
 
 def contract_path(umbrella: int) -> str:
@@ -128,9 +132,115 @@ def parse(text: str, name: str = "contract.yaml") -> UmbrellaContract:
             errors.append(f'{at(row)}: a row of tests needs `paths: ["server/**"]` and `run: "<command>"`')
             continue
         rules.append(TestRule(paths=paths, run=run.strip()))
+    new_tickets = _parse_new_tickets(data.get("new_tickets", []), seen, errors, at, lines)
+    estimates = _parse_estimates(data.get("estimates", []), errors, at, lines)
     if errors:
         raise ContractError(errors)
-    return UmbrellaContract(promises=promises, tests=rules)
+    return UmbrellaContract(promises=promises, tests=rules, new_tickets=new_tickets, estimates=estimates)
+
+
+def _is_number(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _parse_new_tickets(raw: Any, promise_ids: set[str], errors: list[str], at: Callable[..., str], lines: dict[int, int]) -> list[NewTicket]:
+    """The `new_tickets:` rows (#1529): at most 20, each with a key, a title, a text, and optional blockers, promises, an estimate."""
+    if raw in (None, []):
+        return []
+    if not isinstance(raw, list):
+        errors.append(f"{at(raw)}: new_tickets must be a list of rows with key, title and text")
+        return []
+    if len(raw) > MAX_NEW_TICKETS:
+        errors.append(f"{at(raw)}: {len(raw)} new tickets, at most {MAX_NEW_TICKETS}. Join some of them")
+    out: list[NewTicket] = []
+    keys: set[str] = set()
+    for item in raw[:MAX_NEW_TICKETS]:
+        where = at(item)
+        if not isinstance(item, dict):
+            errors.append(f"{where}: a new ticket must be a mapping with key, title and text")
+            continue
+        key, title, text = item.get("key"), item.get("title"), item.get("text")
+        if not isinstance(key, str) or not key.strip():
+            errors.append(f"{where}: the new ticket has no key. Write `key: T1`")
+            continue
+        if key in keys:
+            errors.append(f"{where}: the key {key} is used twice. Give each new ticket its own key")
+        keys.add(key)
+        if not isinstance(title, str) or not title.strip():
+            errors.append(f"{where}: {key} has no title. Write `title:`")
+            continue
+        if len(" ".join(title.split())) > MAX_NEW_ISSUE_TITLE:
+            errors.append(f"{where}: the title of {key} is over {MAX_NEW_ISSUE_TITLE} characters. Shorten it")
+            continue
+        if not isinstance(text, str) or not text.strip():
+            errors.append(f"{where}: {key} has no text. Write what the ticket must do in `text:`")
+            continue
+        blocked = item.get("blocked_by", [])
+        proms = item.get("promises", [])
+        if not isinstance(blocked, list) or any(isinstance(b, bool) or not isinstance(b, (str, int)) for b in blocked):
+            errors.append(f"{where}: {key} blocked_by must be a list of keys or issue numbers like [T1, 72]")
+            continue
+        if not isinstance(proms, list) or any(not isinstance(x, str) for x in proms):
+            errors.append(f"{where}: {key} promises must be a list of promise ids like [C1]")
+            continue
+        for pid in proms:
+            if pid not in promise_ids:
+                errors.append(f"{where}: {key} names the promise {pid}, which is not in the file. Name one of its promises")
+        usd, why = item.get("estimate_usd"), item.get("why", "")
+        if usd is not None and (not _is_number(usd) or usd <= 0 or not isinstance(why, str) or not why.strip()):
+            errors.append(f"{where}: {key} estimate_usd must be a number above 0, with `why:` saying where it comes from")
+            continue
+        out.append(NewTicket(
+            key=key.strip(), title=" ".join(title.split()), text=text.strip(), blocked_by=list(blocked), promises=list(proms),
+            estimate_usd=float(usd) if usd is not None else None, why=why.strip() if isinstance(why, str) else "",
+            line=lines.get(id(item), 0),
+        ))
+    mine = {t.key: t for t in out}
+    for t in out:
+        for b in t.blocked_by:
+            if isinstance(b, str) and b not in mine and b not in keys:
+                errors.append(f"contract.yaml line {t.line}: {t.key} is blocked by {b}, which is not a new ticket. Use a key from new_tickets or an issue number")
+            elif b == t.key:
+                errors.append(f"contract.yaml line {t.line}: {t.key} cannot block itself")
+    if _cycle(out):
+        errors.append(f"contract.yaml line {raw and lines.get(id(raw[0]), 1) or 1}: the blocked_by links of new_tickets form a cycle. Remove one")
+    return out
+
+
+def _cycle(tickets: list[NewTicket]) -> bool:
+    edges = {t.key: {b for b in t.blocked_by if isinstance(b, str) and b != t.key} for t in tickets}
+    state: dict[str, int] = {}
+
+    def visit(k: str) -> bool:
+        if state.get(k) == 2:
+            return False
+        if state.get(k) == 1:
+            return True
+        state[k] = 1
+        if any(visit(n) for n in edges.get(k, ())):
+            return True
+        state[k] = 2
+        return False
+
+    return any(visit(k) for k in edges)
+
+
+def _parse_estimates(raw: Any, errors: list[str], at: Callable[..., str], lines: dict[int, int]) -> list[TicketEstimate]:
+    if raw in (None, []):
+        return []
+    if not isinstance(raw, list):
+        errors.append(f"{at(raw)}: estimates must be a list of rows with ticket, usd and why")
+        return []
+    out: list[TicketEstimate] = []
+    for item in raw:
+        t = item.get("ticket") if isinstance(item, dict) else None
+        usd = item.get("usd") if isinstance(item, dict) else None
+        why = item.get("why") if isinstance(item, dict) else None
+        if isinstance(t, bool) or not isinstance(t, int) or t <= 0 or not _is_number(usd) or usd <= 0 or not isinstance(why, str) or not why.strip():
+            errors.append(f"{at(item)}: an estimate needs `ticket: <number>`, `usd: <above 0>` and `why: <reason>`")
+            continue
+        out.append(TicketEstimate(ticket=t, usd=float(usd), why=why.strip(), line=lines.get(id(item), 0)))
+    return out
 
 
 def test_files(contract: UmbrellaContract) -> list[str]:
@@ -148,13 +258,22 @@ def test_files(contract: UmbrellaContract) -> list[str]:
 def check_rules(contract: UmbrellaContract, ticket_numbers: list[int]) -> list[str]:
     """Every promise has a ticket, and every ticket it names is a ticket of this umbrella. [] when both hold."""
     errors: list[str] = []
+    covered = {pid for t in contract.new_tickets for pid in t.promises}
     for p in contract.promises:
-        if not p.tickets:
-            errors.append(f"contract.yaml line {p.line}: {p.id} has no ticket. Write `tickets: [<number>]` with the ticket that makes it true")
+        if not p.tickets and p.id not in covered:
+            errors.append(f"contract.yaml line {p.line}: {p.id} has no ticket. Write `tickets: [<number>]` with the ticket that makes it true, "
+                          "or add it to the `promises:` of a row of `new_tickets:`")
         for t in p.tickets:
             if t not in ticket_numbers:
                 errors.append(f"contract.yaml line {p.line}: {p.id} names #{t}, which is not a ticket of this umbrella. Name one of "
                               + (", ".join(f"#{n}" for n in sorted(ticket_numbers)) or "its tickets"))
+    for t in contract.new_tickets:
+        for b in t.blocked_by:
+            if isinstance(b, int) and b not in ticket_numbers:
+                errors.append(f"contract.yaml line {t.line}: {t.key} is blocked by #{b}, which is not a ticket of this umbrella")
+    for e in contract.estimates:
+        if e.ticket not in ticket_numbers:
+            errors.append(f"contract.yaml line {e.line}: the estimate names #{e.ticket}, which is not a ticket of this umbrella")
     return errors
 
 
@@ -311,8 +430,21 @@ def _write(root: Path, rel: str, text: str) -> None:
 
 
 def contract_of(data: dict[str, Any]) -> UmbrellaContract | None:
+    """The locked contract. The numbers of the tickets mifal opened (`data["opened"]`, key -> number) are added to the `tickets`
+    of the promises their rows name: the file is not rewritten, and every reader sees the same contract (#1529)."""
     lock = data.get("lock")
-    return UmbrellaContract.model_validate(lock["contract"]) if isinstance(lock, dict) and "contract" in lock else None
+    if not (isinstance(lock, dict) and "contract" in lock):
+        return None
+    contract = UmbrellaContract.model_validate(lock["contract"])
+    opened = data.get("opened")
+    if isinstance(opened, dict) and opened:
+        for nt in contract.new_tickets:
+            number = opened.get(nt.key)
+            if isinstance(number, int):
+                for p in contract.promises:
+                    if p.id in nt.promises and number not in p.tickets:
+                        p.tickets.append(number)
+    return contract
 
 
 # ------------------------------------------------------------------ the lock
@@ -457,10 +589,36 @@ def brief_section(engine: Any, ticket: int) -> str:
              "tests it names back to their locked text before every commit: do not edit, delete or rename them."]
     lines += ["", "Promises of this ticket (their checks run in your tests step):"] + [f"- {p.id} ({p.kind}): {p.text} | check: {p.check}" for p in own] if own else []
     lines += ["", "Locked files: " + ", ".join(f"`{f}`" for f in files)] if files else []
+    lines += ["", "Which tests a change needs (from the contract, `tests:`):"] + [f"- `{', '.join(r.paths)}`: `{r.run}`" for r in contract.tests] if contract.tests else []
     lines += ["", "If a promise is wrong or can't be met as written, do not change its test. Ask for a change in your handover and go on "
               "(the flight inspector decides): add `\"contract_changes\": [{\"promise\": \"<id>\", \"new_text\": \"<the promise as it should read>\", "
               "\"why\": \"<why>\"}]` to the block. Never ask only to make a check pass."]
     return "\n".join(lines)
+
+
+REVIEW_QUESTIONS = (
+    "## The contract ticket: three questions",
+    "",
+    "This ticket writes the contract of an autonomous umbrella. Besides your usual review, answer these three, each as a finding "
+    "when the answer is yes:",
+    "",
+    "1. **What is missing?** A goal, a ticket or a part of the goal that no promise and no ticket covers.",
+    "2. **What can't really be checked?** A promise whose check can't tell done from not done (it needs a person, a real service, "
+    "a model, or it tests only that a file exists).",
+    "3. **What could be met without doing the work?** A promise whose check would pass if the ticket did nothing, or only the "
+    "easy part (an empty function, a skipped test, a check that is green today).",
+)
+
+
+def reviewer_section(engine: Any, ticket: int) -> str:
+    """The reviewers' brief in the contract ticket of an autonomous umbrella: the three questions ("" in any other ticket)."""
+    parent = integration.parent_of(engine, ticket)
+    if parent is None:
+        return ""
+    st = integration.state(engine, parent)
+    if st.get("mode") != integration.INTEGRATED or st.get("autonomous") is not True or st.get("contract_ticket") != ticket:
+        return ""
+    return "\n".join(REVIEW_QUESTIONS)
 
 
 def requests_of(engine: Any, umbrella: int, state: str | None = None) -> list[ContractRequest]:
@@ -654,8 +812,11 @@ def store_results(engine: Any, umbrella: int, commit: str, results: dict[str, Pr
     update(engine, umbrella, go)
 
 
-async def run_contract(rt: Any, umbrella: int, contract: UmbrellaContract, root: Path, commit: str) -> dict[str, PromiseResult]:
-    """Every promise's check once, in `root` (a tree at `commit`); the results are stored for that commit only."""
+async def run_contract(
+    rt: Any, umbrella: int, contract: UmbrellaContract, root: Path, commit: str, *, store: bool = True,
+) -> dict[str, PromiseResult]:
+    """Every promise's check once, in `root` (a tree at `commit`); the results are stored for that commit only (not with
+    `store=False`: the contract ticket's own tests step asks before there is a lock)."""
     from ..explorer import run_install
     from ..profile import load_profile
     from . import port_blocks
@@ -679,7 +840,8 @@ async def run_contract(rt: Any, umbrella: int, contract: UmbrellaContract, root:
                 results[p.id] = PromiseResult(state="not_checked", reason=install_failed)
             else:
                 results[p.id] = await run_check(p, contract, root, env, base)
-    store_results(rt.engine, umbrella, commit, results)
+    if store:
+        store_results(rt.engine, umbrella, commit, results)
     return results
 
 
@@ -701,6 +863,31 @@ def compare(contract: UmbrellaContract, results: dict[str, PromiseResult]) -> di
     return out
 
 
+def _report_no_lock(rt: Any, git: Any, umbrella: int, branch: str, worktree: Path) -> None:
+    """The contract ticket is merged but there is no lock: when the file is missing or does not parse, that is not going to
+    mend by itself, so say it once (log row and `blocked`, which the Inbox shows). A git error is a silent retry."""
+    st = integration.state(rt.engine, umbrella)
+    ticket = st.get("contract_ticket")
+    if not isinstance(ticket, int) or not integration.merged_into_branch(rt.index, ticket, branch):
+        return
+    try:
+        text = git.show_file(f"origin/{branch}", contract_path(umbrella), worktree)
+    except Exception as exc:  # noqa: BLE001 - a git error is tried again at the next pass
+        log.info("umbrella %s: could not read the contract: %s", umbrella, exc)
+        return
+    if text is None:
+        errors = [f"the shared branch has no {contract_path(umbrella)}"]
+    else:
+        try:
+            parse(text)
+            return
+        except Exception as exc:  # noqa: BLE001 - the parse errors are the reason
+            errors = [f"the contract does not parse: {exc}"]
+    from . import umbrella_tickets  # late: it imports this module
+
+    umbrella_tickets._blocked(rt, umbrella, errors)  # noqa: SLF001
+
+
 async def on_pass(rt: Any, umbrella: int, branch: str) -> None:
     """Called at every pass of the umbrella's flow: take the lock, write accepted changes, and once, compare."""
     from .. import autonomous  # late: it imports the runtime
@@ -710,8 +897,15 @@ async def on_pass(rt: Any, umbrella: int, branch: str) -> None:
     if git is None or not worktree.is_dir():
         return
     if not await asyncio.to_thread(ensure_lock, rt.engine, rt.index, git, umbrella, worktree):
+        await asyncio.to_thread(_report_no_lock, rt, git, umbrella, branch, worktree)
         return
     await write_accepted(rt, umbrella, branch)
+    from . import umbrella_tickets  # late: it imports this module
+
+    try:
+        await umbrella_tickets.open_missing(rt, umbrella)  # #1529: the tickets the contract says are missing
+    except Exception:  # noqa: BLE001 - tried again at the next pass; the comparison below must not wait for it
+        log.warning("umbrella %s: could not open the missing tickets", umbrella, exc_info=True)
     data = read(rt.engine, umbrella)
     if data.get("start"):
         return
