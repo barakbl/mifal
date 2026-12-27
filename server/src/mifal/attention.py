@@ -265,7 +265,7 @@ def _ticket_items(ctx: RepoContext, name: str, grouped: set[tuple[str, str, int]
 def _umbrella_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     """An integrated umbrella whose final stage is stuck waits for the owner (reset the fix rounds, or take over). So does an
     autonomous umbrella that reached its limit (#1529: nothing new starts) or whose contract can't open its tickets."""
-    from .runtime import umbrella_contract, umbrella_gate, umbrella_money
+    from .runtime import umbrella_contract, umbrella_gate
 
     why: dict[int, tuple[str, str]] = {}  # umbrella -> (what changes the id, the text)
     turn: set[int] = set()  # autonomous umbrellas whose gate ended: the owner's turn (#1532)
