@@ -60,6 +60,7 @@ class CiScan:
     flaked: list[str] = field(default_factory=list)  # tests that failed and then passed
     excerpt: str = ""
     source: str = "none"  # junit | log | none
+    unreadable: bool = False  # a failed job named no test, or GitHub could not be read: some failure is unexplained
 
 
 def run_id_in(url: str) -> int | None:
@@ -118,6 +119,17 @@ class ReportRead:
     error: str = ""  # the tail of the failed jobs' log: the guard looks for a full disk or a timeout in it (#880)
     step_tail: str = ""  # the failed steps' log (cut per job at its failed step), last ERROR_TAIL chars: tells two failures apart (#1481)
     unreadable_jobs: dict[str, str] = field(default_factory=dict)  # failed job -> last log lines, when no test can be read from it (#1481)
+
+
+def _left_out_promises(engine: Any, number: int, worktree: Any = None) -> list[Any]:
+    """The contract promises left out of this ticket's merge line. The contract ticket has no lock yet: its contract is read
+    from `worktree`, the checkout of its PR head."""
+    from .runtime import umbrella_contract as uc
+
+    try:
+        return uc.left_out_of(engine, number, worktree)
+    except Exception:  # noqa: BLE001 - never fails the merge line
+        return []
 
 
 async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None = None) -> ReportRead:
@@ -325,6 +337,7 @@ class CiRecovery:
             st = _state(self.engine, self.number, head)
             read = await read_report(self.hub, head, st["failed"])
             scan, failed_now, flakes, report, retried = read.scan, read.failed_now, read.flakes, read.report, read.retried
+            scan.unreadable = read.unreadable or bool(read.unreadable_jobs)
             if read.excerpts:
                 st["excerpts"] = read.excerpts
             if scan.run_id is None:
@@ -428,11 +441,71 @@ class CiRecovery:
 
     # ---- the failed checks ----------------------------------------------------------------
 
+    async def _excusable(self, head: str, scan: CiScan) -> frozenset[str] | None:
+        """#1527: a sub-PR into an umbrella branch (never the final PR) may merge when CI is red only on the contract tests of
+        other tickets. The names of the failed checks that are excused, or None. Needs: the tests came from a JUnit report,
+        no failed job is unexplained, and every failed check is a test job (or the aggregate `test` job) of that one run.
+        Checks still running or required and not started are not looked at here: the merge gate waits for them."""
+        from .runtime import integration  # late: it imports this package
+
+        if not integration.is_branch(getattr(self.s.req, "base", None)) or scan.source != "junit" or scan.run_id is None \
+                or scan.unreadable:
+            return None
+        try:
+            checks = await asyncio.to_thread(self.hub.list_checks, head)
+        except GitHubError:
+            return None
+        ok = {c.name for c in mm.test_jobs(checks)} | {"test"}
+        failed = [c for c in mm.counted(checks) if c.state == "failure"]
+        if not failed or any(c.name not in ok or run_id_in(c.url) != scan.run_id for c in failed):
+            return None
+        return frozenset(c.name for c in failed)
+
+    async def _report_pending(self, head: str) -> bool:
+        """#1527: in a sub-PR into an umbrella branch, a counted check still runs: the JUnit report is uploaded by the last job,
+        so a failed shard cannot be judged yet (sets `pending_names`). Never for the final PR."""
+        from .runtime import integration  # late: it imports this package
+
+        if not integration.is_branch(getattr(self.s.req, "base", None)):
+            return False
+        try:
+            checks = await asyncio.to_thread(self.hub.list_checks, head)
+        except GitHubError:
+            return False
+        pending = [c.name for c in mm.counted(checks) if c.state == "pending"]
+        if pending:
+            self.pending_names = pending
+        return bool(pending)
+
     async def on_failed(self, pr: GhPr, head: str, detail: str, auto: bool) -> str:
-        """The required checks failed on `head`. "rerun": failed jobs were rerun, keep waiting. "wait": other jobs of the
+        """The required checks failed on `head`. "excused" (#1527): only other tickets' contract tests failed in a sub-PR of an umbrella, which may merge. "rerun": failed jobs were rerun, keep waiting. "wait": other jobs of the
         run still run (or GitHub says the run is already running), nothing is rerun yet. Raises `CiFailure`."""
         scan = await self.scan(head)
         st = _state(self.engine, self.number, head)
+        left = await asyncio.to_thread(_left_out_promises, self.engine, self.number, getattr(self.s, "worktree", None)) if scan.failed else []
+        if left:  # #1527: the contract tests of other tickets are red until those tickets are done: never a Coder's task
+            from .runtime import umbrella_contract  # late: it imports the integration module
+
+            kept = umbrella_contract.drop_left_out(scan.failed, left)
+            if not kept:
+                self.s.ci = {"test_ids": scan.failed, "job": scan.job, "run_url": scan.run_url, "excerpt": scan.excerpt,
+                             "triage": "only the contract tests of other tickets failed"}
+                if any(umbrella_contract.collection_error_of(f, left) for f in scan.failed):
+                    # pytest stops at a collection error: no other test ran, so nothing here says the PR's own tests pass
+                    mm.CONTRACT_EXCUSED.pop((self.number, head), None)
+                    raise CiFailure("checks_unmapped", "CI could not collect a contract test of another ticket (it fails at "
+                                    "import, and pytest then runs no test at all): " + ", ".join(scan.failed[:10]))
+                names = await self._excusable(head, scan)
+                if names:
+                    mm.CONTRACT_EXCUSED[(self.number, head)] = names  # the next look at the PR lets these checks through the CI gate
+                    return "excused"
+                mm.CONTRACT_EXCUSED.pop((self.number, head), None)
+                if await self._report_pending(head):  # the JUnit report comes from the aggregate job, after the shards end
+                    self.s.ci["triage"] = "Waiting for the other CI jobs: the test report that tells whose tests failed comes last"
+                    return "wait"
+                raise CiFailure("checks_unmapped", "CI failed only on contract tests of other tickets, which are red until those "
+                                f"tickets are done: {', '.join(scan.failed[:10])}")
+            scan.failed = kept
         self.s.ci = {"test_ids": scan.failed, "job": scan.job, "run_url": scan.run_url, "excerpt": scan.excerpt,
                      "triage": ""}
         if not scan.failed:

@@ -1,0 +1,929 @@
+"""The contract file of an autonomous umbrella, its checks and a simple lock (docs/autonomous-umbrella.md, #1527).
+
+Not the API contract of a ticket (`contract_check.py`): this is `docs/contract/<umbrella>/contract.yaml` in the shared branch.
+
+State is one JSON row in `settings`, `umbrella_contract:<n>`, apart from `umbrella_mode:<n>` (which `integration` saves whole):
+the lock (the contract commit, the text and hash of the file and of every test it names), the requests for a change, the
+results per commit and the comparison at the start. Every write is one synchronous read-change-save with no `await`."""
+
+from __future__ import annotations
+
+import asyncio
+import difflib
+import hashlib
+import json
+import logging
+import re
+import uuid
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable
+
+from sqlmodel import Session
+
+from .. import yamlio
+from ..db import SettingRow
+from ..schemas.umbrella_contract import ContractRequest, Promise, PromiseResult, TestRule, UmbrellaContract
+from . import integration, targeted_tests
+from .checks_runner import run_shell
+from .where_to_look import covers
+
+log = logging.getLogger("mifal.runtime")
+
+KEY = "umbrella_contract:"
+KINDS = ("new", "stays")
+MAX_LOCKED_BYTES = 200_000
+KEEP_COMMITS = 20
+CHECK_TIMEOUT_S = 900
+_TAIL = 3000
+CONTRACT_NOTE = "contract_note"
+
+
+def contract_path(umbrella: int) -> str:
+    return f"docs/contract/{umbrella}/contract.yaml"
+
+
+class ContractError(Exception):
+    """The contract file is wrong: one line per mistake, each with the line and what to write."""
+
+    def __init__(self, errors: list[str]) -> None:
+        super().__init__("\n".join(errors))
+        self.errors = errors
+
+
+# ------------------------------------------------------------------ reading the file
+
+
+def split_check(check: str) -> tuple[str, str | None]:
+    """`path::name` -> (path, name)."""
+    path, _, name = check.partition("::")
+    return path, name or None
+
+
+def _bad_path(path: str) -> bool:
+    return not path or path.startswith(("/", "-")) or ".." in PurePosixPath(path).parts or "\\" in path
+
+
+def parse(text: str, name: str = "contract.yaml") -> UmbrellaContract:
+    """The contract from its text. Raises `ContractError` with every mistake found, each naming its line."""
+    try:
+        data, lines = yamlio.load_lines(text)
+    except yamlio.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        where = f" line {mark.line + 1}" if mark is not None else ""
+        raise ContractError([f"{name}{where}: not valid YAML ({getattr(exc, 'problem', None) or exc}). Fix the indentation or quotes"]) from exc
+    errors: list[str] = []
+
+    def at(obj: Any, key: str | None = None) -> str:
+        n = lines.get(id(key)) if key is not None and id(key) in lines else lines.get(id(obj), 1)
+        return f"{name} line {n}"
+
+    if not isinstance(data, dict) or not isinstance(data.get("promises"), list) or not data["promises"]:
+        raise ContractError([f"{name} line 1: no promises. Start the file with `promises:` and a list of promises"])
+    promises: list[Promise] = []
+    seen: set[str] = set()
+    for item in data["promises"]:
+        where = at(item)
+        if not isinstance(item, dict):
+            errors.append(f"{where}: a promise must be a mapping with id, text, kind, check and tickets")
+            continue
+        pid = item.get("id")
+        if not isinstance(pid, str) or not pid.strip():
+            errors.append(f"{where}: the promise has no id. Write `id: C1`")
+            continue
+        if pid in seen:
+            errors.append(f"{where}: the id {pid} is used twice. Give each promise its own id")
+        seen.add(pid)
+        text_v, kind, check, tickets = item.get("text"), item.get("kind"), item.get("check"), item.get("tickets", [])
+        ok = True
+        if not isinstance(text_v, str) or not text_v.strip():
+            errors.append(f"{where}: {pid} has no text. Write what must be true in `text:`")
+            ok = False
+        if kind not in KINDS:
+            errors.append(f'{where}: {pid} kind is "{kind}". Write kind: new or kind: stays')
+            ok = False
+        if not isinstance(check, str) or not check.strip():
+            errors.append(f"{where}: {pid} has no check. Write `check: <path of a test>` or `check: \"person: what to look at\"`")
+            ok = False
+        elif check.startswith("person:"):
+            if not check.removeprefix("person:").strip():
+                errors.append(f"{where}: {pid} says `person:` and not what to look at. Write what the owner should do")
+                ok = False
+        elif _bad_path(split_check(check)[0]):
+            errors.append(f"{where}: {pid} check `{check}` is not a path inside the repo. Write a relative path like server/tests/test_x.py")
+            ok = False
+        if not isinstance(tickets, list) or any(not isinstance(t, int) or isinstance(t, bool) or t <= 0 for t in tickets):
+            errors.append(f"{where}: {pid} tickets must be a list of issue numbers like [72, 73]")
+            ok = False
+        if ok:
+            promises.append(Promise(id=pid, text=text_v.strip(), kind=kind, check=check.strip(), tickets=list(tickets), line=lines.get(id(item), 0)))
+    rules: list[TestRule] = []
+    raw_rules = data.get("tests", [])
+    if not isinstance(raw_rules, list):
+        errors.append(f"{at(raw_rules)}: tests must be a list of rows with paths and run")
+        raw_rules = []
+    for row in raw_rules:
+        paths = row.get("paths") if isinstance(row, dict) else None
+        run = row.get("run") if isinstance(row, dict) else None
+        if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths) or not isinstance(run, str) or not run.strip():
+            errors.append(f'{at(row)}: a row of tests needs `paths: ["server/**"]` and `run: "<command>"`')
+            continue
+        rules.append(TestRule(paths=paths, run=run.strip()))
+    if errors:
+        raise ContractError(errors)
+    return UmbrellaContract(promises=promises, tests=rules)
+
+
+def test_files(contract: UmbrellaContract) -> list[str]:
+    """The test files the promises name, once each, in order."""
+    out: list[str] = []
+    for p in contract.promises:
+        if not p.check.startswith("person:") and (f := split_check(p.check)[0]) not in out:
+            out.append(f)
+    return out
+
+
+# ------------------------------------------------------------------ the rules by code
+
+
+def check_rules(contract: UmbrellaContract, ticket_numbers: list[int]) -> list[str]:
+    """Every promise has a ticket, and every ticket it names is a ticket of this umbrella. [] when both hold."""
+    errors: list[str] = []
+    for p in contract.promises:
+        if not p.tickets:
+            errors.append(f"contract.yaml line {p.line}: {p.id} has no ticket. Write `tickets: [<number>]` with the ticket that makes it true")
+        for t in p.tickets:
+            if t not in ticket_numbers:
+                errors.append(f"contract.yaml line {p.line}: {p.id} names #{t}, which is not a ticket of this umbrella. Name one of "
+                              + (", ".join(f"#{n}" for n in sorted(ticket_numbers)) or "its tickets"))
+    return errors
+
+
+# ------------------------------------------------------------------ running one check
+
+
+def _command_for(contract: UmbrellaContract, check: str, base_test_command: str | None) -> list[targeted_tests.ShellCommand]:
+    path, name = split_check(check)
+    bases = [r.run for r in contract.tests if covers(r.paths, path)]
+    if base_test_command:
+        bases.append(base_test_command)
+    for base in bases:
+        cmds = targeted_tests.build_node_commands(base, [check]) if name else targeted_tests.build_commands(base, [path])
+        if cmds:
+            return cmds
+    return []
+
+
+_SKIPPED = re.compile(r"\b\d+ (skipped|deselected|xfailed)\b")
+_PASSED = re.compile(r"\b\d+ passed\b")
+_NO_FILES = re.compile(r"no test files found|no tests found", re.I)
+
+
+def classify(command: str, code: int | None, output: str, *, timed_out: bool = False, error: str | None = None) -> PromiseResult:
+    """What a finished check says about its promise. Only a clean run is `met`; a check that could not run is never `met`."""
+    tail = output[-_TAIL:]
+    if timed_out:
+        return PromiseResult(state="not_checked", reason="the check timed out")
+    if code is None:
+        return PromiseResult(state="not_checked", reason=f"the check could not start: {error or 'unknown error'}")
+    pytest = bool(re.search(r"\bpytest\b", command))
+    if code == 0:
+        if _NO_FILES.search(output):
+            return PromiseResult(state="not_checked", reason="the runner found no test file")
+        if _SKIPPED.search(output) and not _PASSED.search(output):
+            return PromiseResult(state="not_checked", reason="every test was skipped, none passed")
+        return PromiseResult(state="met")
+    if code in (126, 127):
+        return PromiseResult(state="not_checked", reason=f"the command could not run (exit {code}): {tail[-300:]}")
+    if _NO_FILES.search(output) and not pytest:
+        return PromiseResult(state="not_checked", reason="the runner found no test file")
+    if pytest:
+        if code == 1:
+            return PromiseResult(state="not_met", reason=tail)
+        if code == 2 and re.search(r"error collecting|errors? during collection|Interrupted: \d+ errors?", output, re.I):
+            return PromiseResult(state="not_met", reason=tail)
+        return PromiseResult(state="not_checked", reason=f"pytest ended with exit {code}, which is not a test result: {tail[-300:]}")
+    if code == 1:
+        return PromiseResult(state="not_met", reason=tail)
+    return PromiseResult(state="not_checked", reason=f"the runner ended with exit {code}: {tail[-300:]}")
+
+
+async def run_check(
+    promise: Promise, contract: UmbrellaContract, root: Path, env: dict[str, str], base_test_command: str | None,
+    timeout_s: int = CHECK_TIMEOUT_S,
+) -> PromiseResult:
+    """The result of one promise, in the tree `root`. Nothing is run for a `person` promise."""
+    if promise.check.startswith("person:"):
+        return PromiseResult(state="person", reason=promise.check.removeprefix("person:").strip())
+    path = split_check(promise.check)[0]
+    if not (root / path).is_file():
+        return PromiseResult(state="not_checked", reason=f"the test file {path} is not in the branch")
+    cmds = _command_for(contract, promise.check, base_test_command)
+    if not cmds:
+        return PromiseResult(state="not_checked", reason="no test command is known that can run this file")
+    last = PromiseResult(state="met")
+    for c in cmds:
+        res = await run_shell(c.command, cwd=root / c.cwd if c.cwd else root, env=env, timeout_s=timeout_s)
+        last = classify(c.command, res.exit_code, res.output, timed_out=res.timed_out, error=res.error)
+        if last.state != "met":
+            return last
+    return last
+
+
+# ------------------------------------------------------------------ the stored state
+
+
+def read(engine: Any, umbrella: int) -> dict[str, Any]:
+    with Session(engine) as s:
+        row = s.get(SettingRow, f"{KEY}{umbrella}")
+    try:
+        data = json.loads(row.value_json) if row is not None else {}
+    except ValueError:
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def update(engine: Any, umbrella: int, fn: Callable[[dict[str, Any]], Any]) -> Any:
+    """Read, change and save in one go. `fn` is synchronous: nothing awaits between the read and the save."""
+    with Session(engine) as s:
+        row = s.get(SettingRow, f"{KEY}{umbrella}")
+        try:
+            data = json.loads(row.value_json) if row is not None else {}
+        except ValueError:
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        out = fn(data)
+        s.merge(SettingRow(key=f"{KEY}{umbrella}", value_json=json.dumps(data)))
+        s.commit()
+    return out
+
+
+def umbrella_for(engine: Any, ticket: int) -> int | None:
+    """The autonomous umbrella `ticket` belongs to (a sub-ticket), else None: then nothing here applies."""
+    parent = integration.umbrella_of_sub(engine, ticket)
+    if parent is None:
+        return None
+    return parent if integration.state(engine, parent).get("autonomous") is True else None
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _linked(root: Path, rel: str) -> bool:
+    """True when `rel` or a folder above it, under `root`, is a symlink, or the path leaves `root`. Such a path is never read
+    through or written through (a Coder could point it at a file outside the worktree)."""
+    p = root
+    for part in PurePosixPath(rel).parts:
+        p = p / part
+        if p.is_symlink():
+            return True
+    try:
+        return not p.resolve().is_relative_to(root.resolve())
+    except OSError:
+        return True
+
+
+def _disk(root: Path, rel: str) -> str | None:
+    """The text of `rel`, or None when it is missing or reached through a symlink (it then counts as changed)."""
+    if _linked(root, rel):
+        return None
+    try:
+        return (root / rel).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _write(root: Path, rel: str, text: str) -> None:
+    """Write `rel` as a regular file: a symlink at it, or on the way to it, is removed first (the link, never its target)."""
+    p = root
+    for part in PurePosixPath(rel).parts[:-1]:
+        p = p / part
+        if p.is_symlink():
+            p.unlink()
+    target = root / rel
+    if target.is_symlink():
+        target.unlink()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.parent.resolve().is_relative_to(root.resolve()):
+        raise ContractError([f"{rel} is outside the worktree"])
+    target.write_text(text, encoding="utf-8")
+
+
+def contract_of(data: dict[str, Any]) -> UmbrellaContract | None:
+    lock = data.get("lock")
+    return UmbrellaContract.model_validate(lock["contract"]) if isinstance(lock, dict) and "contract" in lock else None
+
+
+# ------------------------------------------------------------------ the lock
+
+
+def ensure_lock(engine: Any, index: Any, git: Any, umbrella: int, worktree: Path) -> bool:
+    """Take the lock once the contract ticket is in the shared branch: the commit, the contract, and the text and hash of
+    the file and of every test it names. True when there is a lock afterwards. A contract that can't be read leaves no
+    lock (the contract ticket's own tests step reports why); it is tried again at the next call."""
+    st = integration.state(engine, umbrella)
+    if read(engine, umbrella).get("lock"):
+        return True
+    ticket, branch = st.get("contract_ticket"), str(st.get("branch") or integration.branch_name(umbrella))
+    if not isinstance(ticket, int) or git is None or not integration.merged_into_branch(index, ticket, branch):
+        return False
+    try:
+        commit = git.rev_parse(f"origin/{branch}", worktree)
+        text = git.show_file(f"origin/{branch}", contract_path(umbrella), worktree)
+        if text is None:
+            return False
+        contract = parse(text)
+        files: dict[str, dict[str, str]] = {}
+        for rel in [contract_path(umbrella), *test_files(contract)]:
+            body = text if rel == contract_path(umbrella) else git.show_file(f"origin/{branch}", rel, worktree)
+            if body is not None and len(body) <= MAX_LOCKED_BYTES:
+                files[rel] = {"hash": _sha(body), "text": body}
+    except Exception as exc:  # noqa: BLE001 - a broken contract or git must not stop a commit
+        log.info("umbrella %s: the contract is not locked yet: %s", umbrella, exc)
+        return False
+    update(engine, umbrella, lambda d: d.setdefault("lock", {"commit": commit, "contract": contract.model_dump(mode="json"), "files": files}))
+    return True
+
+
+def put_back(engine: Any, index: Any, git: Any, ticket: int, worktree: Path, base_ref: str | None = None) -> list[str]:
+    """Before a commit of a work ticket: a locked file that is changed, deleted or renamed gets its original text back.
+    Returns the paths put back (empty without a lock or flag). The lock holds the accepted text of a change, so an accepted
+    change is not undone. `base_ref` is not used: a locked file always goes back to the lock's text, also when the base
+    branch changed it (a known gap, see docs/autonomous-umbrella.md)."""
+    umbrella = umbrella_for(engine, ticket)
+    if umbrella is None or not ensure_lock(engine, index, git, umbrella, worktree):
+        return []
+    files = read(engine, umbrella).get("lock", {}).get("files", {})
+    back: list[str] = []
+    for rel, info in files.items():
+        now = _disk(worktree, rel)
+        if now is not None and _sha(now) == info["hash"]:
+            continue
+        _write(worktree, rel, info["text"])
+        back.append(rel)
+    return back
+
+
+def _base_text(git: Any, base_ref: str | None, rel: str, worktree: Path) -> str | None:
+    if git is None or not base_ref:
+        return None
+    try:
+        return git.show_file(base_ref, rel, worktree)
+    except Exception:  # noqa: BLE001 - no base text: the file counts as changed
+        return None
+
+
+def proposals(engine: Any, ticket: int, changes: list[Any], worktree: Path, git: Any = None, base_ref: str | None = None,
+              ) -> list[tuple[Any, dict[str, str]]]:
+    """For the asks of a Coder's handover: the Coder's version of the tests each promise names, read before `put_back`. A
+    file the Coder did not change (it equals the lock, or the ticket's base) is not sent: the ask is the text only."""
+    umbrella = umbrella_for(engine, ticket)
+    contract = contract_of(read(engine, umbrella)) if umbrella is not None else None
+    out: list[tuple[Any, dict[str, str]]] = []
+    if contract is None:
+        return out
+    for ch in changes:
+        promise = next((p for p in contract.promises if p.id == ch.promise), None)
+        mine: dict[str, str] = {}
+        if promise is not None and not promise.check.startswith("person:"):
+            rel = split_check(promise.check)[0]
+            t = _disk(worktree, rel)
+            locked = read(engine, umbrella).get("lock", {}).get("files", {}).get(rel)
+            if t is not None and not (locked and locked["text"] == t) and t != _base_text(git, base_ref, rel, worktree):
+                mine[rel] = t
+        out.append((ch, mine))
+    return out
+
+
+# ------------------------------------------------------------------ requests for a change
+
+
+MAX_DIFF_CHARS = 6000
+
+
+def _diff_text(locked: dict[str, Any], files: dict[str, str]) -> str:
+    """The unified diff of each proposed test against its locked text."""
+    out: list[str] = []
+    for rel, body in files.items():
+        old = locked.get(rel, {}).get("text", "")
+        out += difflib.unified_diff(old.splitlines(), body.splitlines(), f"locked/{rel}", f"proposed/{rel}", lineterm="", n=2)
+    return "\n".join(out)
+
+
+def add_requests(engine: Any, ticket: int, asks: list[tuple[Any, dict[str, str]]]) -> list[str]:
+    """Store what a Coder asked for. Returns a line for each ask that was not taken (unknown promise, repeated refusal)."""
+    umbrella = umbrella_for(engine, ticket)
+    if umbrella is None:
+        return []
+    notes: list[str] = []
+
+    def go(d: dict[str, Any]) -> None:
+        contract = contract_of(d)
+        reqs = [ContractRequest.model_validate(r) for r in d.get("requests", [])]
+        for ch, files in asks:
+            promise = next((p for p in contract.promises if p.id == ch.promise), None) if contract else None
+            if promise is None:
+                notes.append(f"{ch.promise} is not a promise of the contract")
+                continue
+            if any(r.ticket == ticket and r.promise == ch.promise and r.state == "refused" and r.new_text == ch.new_text and r.why == ch.why for r in reqs):
+                notes.append(f"{ch.promise}: the same ask was refused already")
+                continue
+            reqs = [r for r in reqs if not (r.ticket == ticket and r.promise == ch.promise and r.state == "waiting")]
+            if len(_diff_text(d["lock"]["files"], files)) > MAX_DIFF_CHARS:
+                notes.append(f"{ch.promise}: the changed tests are too long to show the flight inspector; only the new text is asked")
+                files = {}
+            seen = {rel: d["lock"]["files"][rel]["hash"] for rel in files if rel in d["lock"]["files"]}
+            reqs.append(ContractRequest(
+                id=uuid.uuid4().hex[:8], ticket=ticket, promise=ch.promise, new_text=ch.new_text, why=ch.why,
+                old_text=promise.text, files=files, seen=seen))
+        d["requests"] = [r.model_dump(mode="json") for r in reqs]
+
+    update(engine, umbrella, go)
+    return notes
+
+
+def brief_section(engine: Any, ticket: int) -> str:
+    """The Coder's brief in a ticket of an autonomous umbrella: its promises, the files mifal keeps as locked, and how to ask for
+    a change ("" when no contract applies, so other briefs stay as they are)."""
+    contract, _ = _contract_and_red(engine, ticket, None)
+    umbrella = umbrella_for(engine, ticket)
+    if contract is None or umbrella is None:
+        return ""
+    own = [p for p in contract.promises if ticket in p.tickets]
+    files = sorted(read(engine, umbrella).get("lock", {}).get("files", {}))
+    lines = ["## The contract of this umbrella", "",
+             "This ticket is part of an autonomous umbrella. mifal checks its promises itself and puts the contract file and the "
+             "tests it names back to their locked text before every commit: do not edit, delete or rename them."]
+    lines += ["", "Promises of this ticket (their checks run in your tests step):"] + [f"- {p.id} ({p.kind}): {p.text} | check: {p.check}" for p in own] if own else []
+    lines += ["", "Locked files: " + ", ".join(f"`{f}`" for f in files)] if files else []
+    lines += ["", "If a promise is wrong or can't be met as written, do not change its test. Ask for a change in your handover and go on "
+              "(the flight inspector decides): add `\"contract_changes\": [{\"promise\": \"<id>\", \"new_text\": \"<the promise as it should read>\", "
+              "\"why\": \"<why>\"}]` to the block. Never ask only to make a check pass."]
+    return "\n".join(lines)
+
+
+def requests_of(engine: Any, umbrella: int, state: str | None = None) -> list[ContractRequest]:
+    out = [ContractRequest.model_validate(r) for r in read(engine, umbrella).get("requests", [])]
+    return [r for r in out if state is None or r.state == state]
+
+
+def waiting_for(engine: Any, ticket: int) -> set[str]:
+    """The promises with a request of this ticket that waits for the decision."""
+    umbrella = umbrella_for(engine, ticket)
+    return {r.promise for r in requests_of(engine, umbrella, "waiting") if r.ticket == ticket} if umbrella is not None else set()
+
+
+def request_section(engine: Any, umbrella: int) -> str:
+    """The text of the waiting requests for the flight inspector's prompt, built from the stored rows ("" when none)."""
+    waiting = requests_of(engine, umbrella, "waiting")
+    if not waiting:
+        return ""
+    lines = ["## Contract change requests",
+             "A Coder asks to change a promise. Accept only when the old text is wrong or can't be met as written, and the new text "
+             "still says what the owner wants. Never accept a change that only makes a check pass. Answer each in `contract_decisions`.", ""]
+    locked = read(engine, umbrella).get("lock", {}).get("files", {})
+    for r in waiting:
+        lines += [f"### Request {r.id}: #{r.ticket} on {r.promise}", f"Old text: {r.old_text}", f"New text: {r.new_text}", f"Why: {r.why}",
+                  f"Tests it sends: {', '.join(r.files) or 'none'}"]
+        if r.files:
+            lines += ["Change of the tests (accept only when it keeps what the promise checks):", "```diff", _diff_text(locked, r.files), "```"]
+        lines.append("")
+    return "\n".join(lines)
+
+
+def settle(engine: Any, umbrella: int, decisions: list[Any], asked: set[str] | None = None) -> list[ContractRequest]:
+    """Record the inspector's answers. A request of the prompt (`asked`; all waiting ones when None) with no answer is
+    refused: the contract stays. A request that came in after the prompt was built keeps waiting. Returns what was decided."""
+    answers = {d.request: d for d in decisions}
+    done: list[ContractRequest] = []
+
+    def go(d: dict[str, Any]) -> None:
+        reqs = [ContractRequest.model_validate(r) for r in d.get("requests", [])]
+        lock_files = d.get("lock", {}).get("files", {})
+        for r in reqs:
+            if r.state != "waiting" or (asked is not None and r.id not in asked):
+                continue
+            a = answers.get(r.id)
+            if a is None:
+                r.state, r.reason = "refused", "the flight inspector gave no answer"
+            elif not a.accept:
+                r.state, r.reason = "refused", a.why or "refused"
+            elif any(rel in lock_files and lock_files[rel]["hash"] != h for rel, h in r.seen.items()):
+                r.state, r.reason = "refused", "the test changed in the contract since the request"
+            else:
+                r.state, r.reason = "accepted", a.why or "accepted"
+            done.append(r.model_copy())
+        d["requests"] = [r.model_dump(mode="json") for r in reqs]
+
+    update(engine, umbrella, go)
+    return done
+
+
+def replace_text(yaml_text: str, promise_id: str, new_text: str) -> str:
+    """The contract text with only the `text` value of one promise replaced (comments and layout stay). Raises
+    `ContractError` when the result is not the same contract but for that text."""
+    before = parse(yaml_text)
+    promise = next((p for p in before.promises if p.id == promise_id), None)
+    if promise is None:
+        raise ContractError([f"{promise_id} is not a promise of the contract"])
+    lines = yaml_text.splitlines(keepends=True)
+    start = promise.line - 1
+    for i in range(start, len(lines)):
+        if i > start and re.match(r"\s*-\s", lines[i]) and lines[i].lstrip().startswith("- id:"):
+            break
+        m = re.match(r"^(\s*(?:-\s+)?text:\s*)(.*?)(\s+#.*)?(\r?\n)?$", lines[i])
+        if m:
+            lines[i] = f"{m.group(1)}{json.dumps(new_text, ensure_ascii=False)}{m.group(3) or ''}{m.group(4) or ''}"
+            break
+    else:
+        raise ContractError([f"{promise_id}: could not find its text line"])
+    out = "".join(lines)
+    after = parse(out)
+    expect = before.model_copy(deep=True)
+    for p in expect.promises:
+        if p.id == promise_id:
+            p.text = new_text.strip()
+    strip = lambda c: [(p.id, p.text, p.kind, p.check, p.tickets) for p in c.promises]  # noqa: E731
+    if strip(after) != strip(expect) or after.tests != before.tests:
+        raise ContractError([f"{promise_id}: the new text would change more than the text; the file was left alone"])
+    return out
+
+
+_WRITE_LOCKS: dict[int, asyncio.Lock] = {}
+
+
+async def write_accepted(rt: Any, umbrella: int, branch: str) -> list[str]:
+    """Write each accepted request that is not written: the new text in the contract, the proposed tests, one commit, a push,
+    the new lock and a line in the log. A request that can't be written now stays and is tried again at the next pass.
+    One write at a time per umbrella. Returns the log lines."""
+    async with _WRITE_LOCKS.setdefault(umbrella, asyncio.Lock()):
+        return await _write_accepted(rt, umbrella, branch)
+
+
+async def _write_accepted(rt: Any, umbrella: int, branch: str) -> list[str]:
+    from .. import autonomous  # late: it imports the runtime
+
+    pending = [r for r in requests_of(rt.engine, umbrella, "accepted") if not r.written]
+    if not pending:
+        return []
+    git, lines = rt.ports.git, []
+    worktree = rt.paths.worktree(str(umbrella))
+    await integration.refresh_worktree(rt, umbrella, branch)
+    path = contract_path(umbrella)
+    old_lock = read(rt.engine, umbrella).get("lock", {})
+    text = _disk(worktree, path)
+    if text is None:
+        raise ContractError([f"{path} is missing or a link in the umbrella worktree"])
+    changed_tests: list[str] = []
+    written: list[ContractRequest] = []
+    for r in pending:
+        try:
+            text = replace_text(text, r.promise, r.new_text)
+        except ContractError as exc:
+            _mark(rt.engine, umbrella, r.id, written=True, state="refused", reason=f"could not be written: {exc.errors[0]}")
+            autonomous.log_event(rt, umbrella, "contract", f"Change of {r.promise} from #{r.ticket} could not be written: {exc.errors[0]}", ticket=r.ticket)
+            continue
+        written.append(r)
+        for rel, body in r.files.items():
+            _write(worktree, rel, body)
+            changed_tests.append(rel)
+    if not written:
+        return []
+    _write(worktree, path, text)
+    contract = parse(text)
+    try:
+        async with rt.git("writing the contract change"):
+            await asyncio.to_thread(git.commit_all, worktree, f"Contract of #{umbrella}: " + ", ".join(f"{r.promise} (#{r.ticket})" for r in written))
+            await asyncio.to_thread(git.push, worktree, branch, False)  # also when the commit is there from a push that failed
+            sha = await asyncio.to_thread(git.rev_parse, "HEAD", worktree)
+    except Exception:
+        try:  # the next pass writes it again from the branch as it is, not on top of a commit that was never pushed
+            async with rt.git("resetting the umbrella worktree"):
+                await asyncio.to_thread(git.fetch, branch)
+                await asyncio.to_thread(git.reset_hard, worktree, f"origin/{branch}")
+        except Exception:  # noqa: BLE001
+            log.warning("umbrella %s: could not reset the worktree after a failed push", umbrella, exc_info=True)
+        raise
+    files = dict(old_lock.get("files", {}))
+    for rel in [path, *changed_tests]:
+        body = _disk(worktree, rel)
+        if body is not None:
+            files[rel] = {"hash": _sha(body), "text": body}
+    done = {r.id for r in written}
+
+    def go(d: dict[str, Any]) -> None:
+        d["lock"] = {"commit": sha, "contract": contract.model_dump(mode="json"), "files": files}
+        for r in d.get("requests", []):
+            if r["id"] in done and r["state"] == "accepted":
+                r["written"] = True
+
+    update(rt.engine, umbrella, go)
+    for r in written:
+        line = f"Change of {r.promise} from #{r.ticket} accepted. Old text: {r.old_text!r}. New text: {r.new_text!r}. Why: {r.why}. Decision: {r.reason}"
+        autonomous.log_event(rt, umbrella, "contract", line, ticket=r.ticket)
+        lines.append(line)
+    return lines
+
+
+def _mark(engine: Any, umbrella: int, rid: str, **fields: Any) -> None:
+    def go(d: dict[str, Any]) -> None:
+        for r in d.get("requests", []):
+            if r["id"] == rid:
+                r.update(fields)
+
+    update(engine, umbrella, go)
+
+
+# ------------------------------------------------------------------ running all checks, and the comparison
+
+
+def results_of(engine: Any, umbrella: int, commit: str) -> dict[str, PromiseResult] | None:
+    """The results stored for exactly this commit; a result of another commit is never returned."""
+    got = read(engine, umbrella).get("results", {}).get(commit)
+    return {k: PromiseResult.model_validate(v) for k, v in got.items()} if isinstance(got, dict) else None
+
+
+def store_results(engine: Any, umbrella: int, commit: str, results: dict[str, PromiseResult]) -> None:
+    def go(d: dict[str, Any]) -> None:
+        all_ = d.setdefault("results", {})
+        all_[commit] = {k: v.model_dump(mode="json") for k, v in results.items()}
+        for old in list(all_)[:-KEEP_COMMITS]:
+            del all_[old]
+
+    update(engine, umbrella, go)
+
+
+async def run_contract(rt: Any, umbrella: int, contract: UmbrellaContract, root: Path, commit: str) -> dict[str, PromiseResult]:
+    """Every promise's check once, in `root` (a tree at `commit`); the results are stored for that commit only."""
+    from ..explorer import run_install
+    from ..profile import load_profile
+    from . import port_blocks
+    from .check_slots import check_env
+    from .executor import load_allowed_env
+
+    prof = load_profile(rt.project)
+    cmd = prof.commands.get("test") if prof is not None else None
+    base = cmd.command if cmd is not None and cmd.command.strip() else None
+    env = check_env(dict(load_allowed_env(rt.project)), check_slots=1)
+    results: dict[str, PromiseResult] = {}
+    install_failed = ""
+    if prof is not None and prof.install is not None and prof.install.command.strip() and any(not p.check.startswith("person:") for p in contract.promises):
+        code, output, error = await run_install(prof.install.command.strip(), root, env, CHECK_TIMEOUT_S)
+        if code != 0 or error:
+            install_failed = f"the install command failed: {error or output[-300:]}"
+    async with port_blocks.held(rt.project.home, f"contract #{umbrella} checks") as ports:
+        env = {**env, **ports.env}
+        for p in contract.promises:
+            if install_failed and not p.check.startswith("person:"):
+                results[p.id] = PromiseResult(state="not_checked", reason=install_failed)
+            else:
+                results[p.id] = await run_check(p, contract, root, env, base)
+    store_results(rt.engine, umbrella, commit, results)
+    return results
+
+
+def compare(contract: UmbrellaContract, results: dict[str, PromiseResult]) -> dict[str, list[str]]:
+    """The start comparison: `new` promises that are already green, `stays` promises that are red, and what could not be checked."""
+    out: dict[str, list[str]] = {"new_but_met": [], "stays_but_red": [], "not_checked": [], "person": []}
+    for p in contract.promises:
+        r = results.get(p.id)
+        if r is None:
+            continue
+        if p.kind == "new" and r.state == "met":
+            out["new_but_met"].append(p.id)
+        elif p.kind == "stays" and r.state == "not_met":
+            out["stays_but_red"].append(p.id)
+        elif r.state == "not_checked":
+            out["not_checked"].append(p.id)
+        elif r.state == "person":
+            out["person"].append(p.id)
+    return out
+
+
+async def on_pass(rt: Any, umbrella: int, branch: str) -> None:
+    """Called at every pass of the umbrella's flow: take the lock, write accepted changes, and once, compare."""
+    from .. import autonomous  # late: it imports the runtime
+
+    git = rt.ports.git
+    worktree = rt.paths.worktree(str(umbrella))
+    if git is None or not worktree.is_dir():
+        return
+    if not await asyncio.to_thread(ensure_lock, rt.engine, rt.index, git, umbrella, worktree):
+        return
+    await write_accepted(rt, umbrella, branch)
+    data = read(rt.engine, umbrella)
+    if data.get("start"):
+        return
+    contract, commit = contract_of(data), data["lock"]["commit"]
+    if contract is None:
+        return
+    await integration.refresh_worktree(rt, umbrella, branch)
+    async with rt.git("preparing the contract checks"):
+        await asyncio.to_thread(git.ensure_detached_worktree, rt.paths.root / "contract" / str(umbrella), commit)
+    root = rt.paths.root / "contract" / str(umbrella)
+    try:
+        results = await run_contract(rt, umbrella, contract, root, commit)
+    finally:
+        try:
+            async with rt.git("removing the contract worktree"):
+                await asyncio.to_thread(git.remove_worktree, root)
+        except Exception:  # noqa: BLE001
+            log.warning("could not remove %s", root, exc_info=True)
+    found = compare(contract, results)
+    update(rt.engine, umbrella, lambda d: d.__setitem__("start", {"commit": commit, **found}))
+    for pid in found["new_but_met"]:
+        autonomous.log_event(rt, umbrella, "contract", f"{pid} is new but its check is already green at the start")
+    for pid in found["stays_but_red"]:
+        autonomous.log_event(rt, umbrella, "contract", f"{pid} should stay true but its check is red at the start")
+    for pid in found["not_checked"]:
+        autonomous.log_event(rt, umbrella, "contract", f"{pid} could not be checked: {results[pid].reason[:200]}")
+
+
+# ------------------------------------------------------------------ a work ticket's tests step
+
+
+def _contract_and_red(engine: Any, ticket: int, worktree: Path | None) -> tuple[UmbrellaContract | None, set[str]]:
+    """The contract of the ticket's umbrella and the `stays` promises red at the start. The contract ticket itself has no lock
+    yet: its contract is read from its worktree (when given)."""
+    umbrella = umbrella_for(engine, ticket)
+    if umbrella is None:
+        return None, set()
+    data = read(engine, umbrella)
+    contract = contract_of(data)
+    if contract is None and worktree is not None and integration.state(engine, umbrella).get("contract_ticket") == ticket:
+        text = _disk(worktree, contract_path(umbrella))
+        try:
+            contract = parse(text) if text is not None else None
+        except ContractError:
+            contract = None
+    return contract, set(data.get("start", {}).get("stays_but_red", []))
+
+
+def split(engine: Any, ticket: int, merged: Callable[[int], bool], worktree: Path | None = None) -> tuple[list[Promise], list[Promise]] | None:
+    """(the ticket's own promises, the promises left out of its tests) or None when no contract applies. Left out: the `new`
+    promises of other tickets (red until those are done) and `stays` promises that were red at the start. In the contract
+    ticket (no lock yet) every `new` promise is left out."""
+    contract, red = _contract_and_red(engine, ticket, worktree)
+    if contract is None:
+        return None
+    own = [p for p in contract.promises if ticket in p.tickets]
+    left = [p for p in contract.promises if ticket not in p.tickets and (p.kind == "new" or p.id in red) and not p.check.startswith("person:")]
+    return own, left
+
+
+def left_out_of(engine: Any, ticket: int, worktree: Path | None = None) -> list[Promise]:
+    """The promises left out of this ticket's tests (see `split`); [] without a contract or flag."""
+    got = split(engine, ticket, lambda n: True, worktree)
+    return got[1] if got is not None else []
+
+
+def runner_flags(engine: Any, ticket: int, worktree: Path | None = None) -> tuple[list[str], list[str]]:
+    """(`--ignore` paths, `--deselect` ids) for pytest. A file only left-out promises name is ignored, so it is never imported
+    (a test of code that is not written yet fails at collection, and one error stops the whole run). A file that another
+    promise (the ticket's own, or one that stays green) uses is only deselected."""
+    contract, _ = _contract_and_red(engine, ticket, worktree)
+    left = left_out_of(engine, ticket, worktree)
+    if contract is None or not left:
+        return [], []
+    left_ids = {p.id for p in left}
+    kept_files = {split_check(p.check)[0] for p in contract.promises if p.id not in left_ids and not p.check.startswith("person:")}
+    ignore, deselect = set(), set()
+    for c in left_out(left):
+        f = split_check(c)[0]
+        if f in kept_files:
+            deselect.add(c)
+        else:
+            ignore.add(f)
+    return sorted(ignore), sorted(deselect)
+
+
+def skip_options(ignore: list[str], deselect: list[str]) -> str:
+    """The pytest options that leave out `runner_flags`: each path also without its leading folders (pytest's rootdir may
+    be inside the repo)."""
+    def forms(path: str) -> list[str]:
+        parts = path.split("/")
+        return ["/".join(parts[i:]) for i in range(len(parts))]
+
+    import shlex  # noqa: PLC0415
+
+    return " ".join([f"--ignore {shlex.quote(v)}" for c in ignore for v in forms(c)]
+                    + [f"--deselect {shlex.quote(v)}" for c in deselect for v in forms(c)])
+
+
+def left_out(left: list[Promise]) -> list[str]:
+    """The checks (file or `file::name`) the tests of a work ticket leave out, for `--deselect`."""
+    return sorted({p.check for p in left})
+
+
+def _left_files(left: list[Promise]) -> list[tuple[str, str]]:
+    """(file, test name or "") of every left-out check."""
+    out = []
+    for c in left_out(left):
+        f, _, n = c.partition("::")
+        out.append((f, n))
+    return out
+
+
+def _mangled(path: str) -> str:
+    """How `junit.nodeid` writes the classname `src/a.test.ts` of a vitest report: `src/a/test/ts.py`."""
+    return "/".join(path.split(".")) + ".py"
+
+
+def _dotted(path: str) -> str:
+    """How pytest names a file it could not collect in a JUnit report: `tests/test_x.py` -> `tests.test_x`."""
+    return path.removesuffix(".py").replace("/", ".")
+
+
+def _same_dotted(a: str, b: str) -> bool:
+    return a == b or a.endswith("." + b) or b.endswith("." + a)
+
+
+def collection_error_of(failed_id: str, left: list[Promise]) -> bool:
+    """The id is a file of a left-out promise that could not be collected (`tests.test_x`): pytest stops at the first
+    collection error, so no other test ran in that report."""
+    return "::" not in failed_id and " > " not in failed_id and any(_same_dotted(failed_id, _dotted(f)) for f, _ in _left_files(left))
+
+
+def drop_left_out(failed: list[str], left: list[Promise]) -> list[str]:
+    """The failed test ids without those of the left-out promises. A failed id is relative to the folder the runner started
+    in, a promise's path to the repo: one is the end of the other. Also the forms a JUnit report gives: a vitest classname
+    `src/a.test.ts` read as `src/a/test/ts.py::name`, and the dotted module of a collection error (`tests.test_x`)."""
+    def same_file(a: str, b: str) -> bool:
+        return a == b or a.endswith("/" + b) or b.endswith("/" + a)
+
+    def is_left(f: str) -> bool:
+        if "::" in f:
+            ffile, _, fname = f.partition("::")
+        elif " > " in f:
+            ffile, _, fname = f.partition(" > ")
+        else:
+            return any(_same_dotted(f, _dotted(cfile)) for cfile, _ in _left_files(left))  # a collection error
+        for cfile, cname in _left_files(left):
+            if same_file(ffile, cfile) or same_file(ffile, _mangled(cfile)):
+                if not cname or fname == cname or fname.startswith(cname + "[") \
+                        or fname.endswith(("::" + cname, " > " + cname)):
+                    return True
+        return False
+
+    return [f for f in failed if not is_left(f)]
+
+
+def split_and(command: str) -> list[str] | None:
+    """A test command cut at its top-level `&&` (outside quotes and brackets); None when it has a top-level `||`, `;` or a
+    new line: then the segments are not all run in a row and nothing can be said about one of them."""
+    segs, cur, depth, quote, i = [], [], 0, "", 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            cur.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < len(command):
+                cur.append(command[i + 1])
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+            cur.append(ch)
+        elif ch in "({":
+            depth += 1
+            cur.append(ch)
+        elif ch in ")}":
+            depth -= 1
+            cur.append(ch)
+        elif depth == 0 and command.startswith("&&", i):
+            segs.append("".join(cur).strip())
+            cur = []
+            i += 1
+        elif depth == 0 and (ch in ";\n" or command.startswith("||", i)):
+            return None
+        else:
+            cur.append(ch)
+        i += 1
+    segs.append("".join(cur).strip())
+    return [s for s in segs if s]
+
+
+async def run_segments(command: str, cwd: Path, env: dict[str, str], timeout_s: int) -> tuple[bool, list[str]]:
+    """Run each top-level `&&` segment of a test command on its own, so a red first segment does not hide the rest.
+    (True, the failing test ids of every red segment), or (False, []) when one cannot be read: no test named in its output,
+    a timeout, a collection error. Then the failure is the ticket's."""
+    from . import junit  # late: not needed by the reader
+
+    segs = split_and(command)
+    if not segs:
+        return False, []
+    ids: list[str] = []
+    prefix: list[str] = []  # `cd web`, `export X=1`: each later segment runs after them, as in the one shell of the real command
+    for seg in segs:
+        if seg.split(None, 1)[0] in ("cd", "export", "source", "."):
+            prefix.append(seg)
+            continue
+        res = await run_shell(" && ".join([*prefix, seg]), cwd=cwd, env=env, timeout_s=timeout_s)
+        if res.exit_code == 0:
+            continue
+        found = junit.parse_log(res.output)
+        if res.timed_out or res.error or not found or "error during collection" in res.output or "Interrupted" in res.output:
+            return False, []
+        ids += found
+    return True, ids

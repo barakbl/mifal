@@ -212,7 +212,7 @@ from .ports import (
     Ports,
     WorktreeState,
 )
-from . import in_flight, inspector, integration, review_panel, stopped_step
+from . import in_flight, inspector, integration, review_panel, stopped_step, umbrella_contract
 from ..risk_diff import effective as risk_effective
 from .in_flight import overlap_line  # noqa: F401 - re-exported: the plan and the PR body use it
 from .issue_watch import criteria_of, diff_issue, overlap_choice, render_change_md
@@ -435,6 +435,12 @@ class BrainShown:
     #: why each injected note was picked (`failure`, `paths`, `text`, `filler`) and the bytes of the brain section
     reasons: dict[str, str] = field(default_factory=dict)
     pack_bytes: int = 0
+
+
+def _suffixes(path: str) -> list[str]:
+    """`a/b/c.py::t` -> itself and the forms with leading folders dropped (pytest's rootdir may be inside the repo)."""
+    parts = path.split("/")
+    return ["/".join(parts[i:]) for i in range(len(parts))]
 
 
 @dataclass
@@ -4081,6 +4087,8 @@ class RunExecutor(StepTimeMixin):
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             issue_change=self._step_change.pop(step.id, ""), unfinished_tests=self._earlier_unfinished(step, role),
             findings=findings, feedback=self._feedback_brief(),
+            umbrella_contract_section=(
+                await asyncio.to_thread(umbrella_contract.brief_section, env.engine, int(r.ticket)) if role == "coder" and r.ticket.isdigit() else ""),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
             autonomy=self._autonomy() if planner else 3, plan_md=self._latest_plan_md() if role == "reviewer" else "",
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
@@ -4831,10 +4839,53 @@ class RunExecutor(StepTimeMixin):
             detail += f" (round {earlier + 1}{': review fixes' if earlier else ''})"
         return branch_commit_message(issue.number, issue.title, detail)
 
+    async def contract_before_commit(self) -> None:
+        """#1527: a commit that no agent step made (a leftover change at the end of a run, a CI fix) puts the contract files
+        back first, too. Never raises."""
+        issue = self.record.issue
+        if issue is None or self.env.ports.git is None:
+            return
+        try:
+            back = await asyncio.to_thread(
+                umbrella_contract.put_back, self.env.engine, self.env.index, self.env.ports.git, issue.number, self.worktree,
+                self.record.base_sha)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("contract put-back failed for %s: %s", issue.number, exc, exc_info=True)
+            return
+        if back:
+            self._event("info", "Contract files put back: " + ", ".join(back), files=back)
+
+    async def _put_contract_back(self, step: StepRecord, step_dir: Path) -> None:
+        """#1527: in a ticket of an autonomous umbrella, the contract file and the tests it names go back to what the lock
+        holds before every commit. The Coder's asks for a change are stored with its version of the test."""
+        git, issue = self.env.ports.git, self.record.issue
+        assert issue is not None
+        engine = self.env.engine
+        if await asyncio.to_thread(umbrella_contract.umbrella_for, engine, issue.number) is None:
+            return
+        try:
+            asks = step.handoff.contract_changes if step.handoff is not None else []
+            kept = await asyncio.to_thread(
+                umbrella_contract.proposals, engine, issue.number, asks, self.worktree, git, self.record.base_sha) if asks else []
+            back = await asyncio.to_thread(
+                umbrella_contract.put_back, engine, self.env.index, git, issue.number, self.worktree, self.record.base_sha)
+            if kept:
+                for note in await asyncio.to_thread(umbrella_contract.add_requests, engine, issue.number, kept):
+                    self._event("warning", f"Contract change not taken: {note}", step=step.id)
+        except Exception as exc:  # noqa: BLE001 - a broken contract must not fail the commit
+            log.warning("contract put-back failed for %s: %s", issue.number, exc, exc_info=True)
+            self._event("warning", f"The contract files could not be checked before the commit: {exc}", step=step.id)
+            return
+        if back:
+            note = "Contract files put back: " + ", ".join(back)
+            step.summary = f"{step.summary} · {note}" if step.summary else note
+            self._event("info", note, step=step.id, files=back)
+
     async def _commit_step(self, step: StepRecord, step_dir: Path, before: str | None = None) -> None:
         git = self.env.ports.git
         assert git is not None and self.record.issue is not None
         msg = self._commit_message(step)
+        await self._put_contract_back(step, step_dir)
         sha = await self._git(git.commit_all, self.worktree, msg)
         self._diff_snap = None  # HEAD moved (or the agent committed on its own): read it again
         after, own = sha, False
@@ -4875,9 +4926,135 @@ class RunExecutor(StepTimeMixin):
             from . import fix_proof  # late: #1519, only a flaky-fix ticket uses it
 
             outcome = await fix_proof.run(self, step, outcome)  # never raises; "fail" is the one Coder round
+            outcome = await self._contract_checks(step, outcome)  # #1527: the ticket's own promises; never raises
         if isinstance(node, CheckNode) and node.check_kind == "test" and self._design_ticket():
             await self._take_spec_shots(step, outcome)  # #953
         return outcome
+
+    def _chained_test_command(self) -> bool:
+        """#1527: the repo's test command runs more than one command (`a && b`): when the first fails the rest never ran, so a
+        failure of the first is never turned into a pass."""
+        prof = self._profile()
+        cmd = prof.commands.get("test") if prof is not None else None
+        return cmd is not None and any(x in cmd.command for x in ("&&", "||", ";", "\n"))
+
+    def _left_out_promises(self) -> list[Any]:
+        """#1527: the promises whose tests this ticket's Run tests leaves out (other tickets' red ones); [] without a contract."""
+        issue = self.record.issue
+        try:
+            got = umbrella_contract.split(self.env.engine, issue.number, lambda n: True, self.worktree) if issue is not None else None
+        except Exception as exc:  # noqa: BLE001
+            log.warning("contract split failed: %s", exc)
+            return []
+        return got[1] if got is not None else []
+
+    async def _contract_checks(self, step: StepRecord, outcome: Outcome) -> Outcome:
+        """#1527: after a pass, run the checks of the ticket's own promises (and, in the contract ticket, the rules of the file).
+        A promise that is not met fails the step; one that can't be checked, or is for a person, is only named."""
+        issue = self.record.issue
+        if issue is None:
+            return outcome
+        if outcome != "pass":  # the contract ticket's own rules are named also when its tests are red
+            try:
+                parent = await asyncio.to_thread(integration.parent_of, self.env.engine, issue.number)
+                if parent is not None and integration.state(self.env.engine, parent).get("contract_ticket") == issue.number \
+                        and await asyncio.to_thread(umbrella_contract.umbrella_for, self.env.engine, issue.number) is not None:
+                    if errors := await self._contract_file_errors(parent):
+                        text = "Contract: " + "\n".join(errors)
+                        step.summary = f"{step.summary} · {text}" if step.summary else text
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                log.warning("contract rules failed for %s: %s", issue.number, exc, exc_info=True)
+            return outcome
+        try:
+            return await self._contract_checks_core(step, outcome, issue.number)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a broken contract setup must not hide the test result
+            log.warning("contract checks failed for %s: %s", issue.number, exc, exc_info=True)
+            self._event("warning", f"The contract checks could not run: {exc}", step=step.id)
+            return outcome
+
+    async def _contract_checks_core(self, step: StepRecord, outcome: Outcome, number: int) -> Outcome:
+        env = self.env
+        parent = await asyncio.to_thread(integration.parent_of, env.engine, number)
+        if parent is not None and await asyncio.to_thread(umbrella_contract.umbrella_for, env.engine, number) is None:
+            return outcome
+        notes: list[str] = []
+        failed: list[str] = []
+        ust = integration.state(env.engine, parent) if parent is not None else {}
+        if parent is not None and ust.get("contract_ticket") == number:  # the contract ticket: the file and the two rules
+            failed += await self._contract_file_errors(parent)
+        if parent is not None:
+            await self._put_contract_back(step, self.paths.step_dir(self.record.ticket, self.record.seq, step.id))
+            got = umbrella_contract.split(env.engine, number, lambda n: True)
+            contract = umbrella_contract.contract_of(umbrella_contract.read(env.engine, parent))
+            if got is not None and contract is not None:
+                own, _left = got
+                branch = str(ust.get("branch") or integration.branch_name(parent))
+                waiting = umbrella_contract.waiting_for(env.engine, number)
+                prof = self._profile()
+                cmd = prof.commands.get("test") if prof is not None else None
+                base = cmd.command if cmd is not None and cmd.command.strip() else None
+                from .check_slots import check_env as _check_env
+
+                cenv = _check_env(dict(load_allowed_env(env.project)), check_slots=1)
+                async with port_blocks.held(env.project.home, f"contract promises of #{number}") as ports:
+                    cenv = {**cenv, **ports.env}
+                    for p in own:
+                        others = [t for t in p.tickets if t != number and not integration.merged_into_branch(env.index, t, branch)]
+                        if p.id in waiting:
+                            notes.append(f"{p.id}: not run, a change of it is waiting for the decision")
+                            continue
+                        if others:
+                            notes.append(f"{p.id} also needs " + ", ".join(f"#{t}" for t in others))
+                            continue
+                        res = await umbrella_contract.run_check(p, contract, self.worktree, cenv, base, self.record.limits.check_timeout_s)
+                        if res.state == "not_met":
+                            failed.append(f"{p.id} is not met ({p.text}). Check: {p.check}\n{res.reason[-1500:]}")
+                        elif res.state == "met":
+                            notes.append(f"{p.id} met")
+                        else:
+                            notes.append(f"{p.id} {res.state.replace('_', ' ')}" + (f": {res.reason[:150]}" if res.reason else ""))
+        if failed:
+            text = "Contract: " + "\n".join(failed)
+            step.summary = f"{step.summary} · {text}" if step.summary else text
+            step.failure_category = "code"
+            self._event("error", text[:2000], step=step.id)
+            step_dir = self.paths.step_dir(self.record.ticket, self.record.seq, step.id)
+            try:
+                res_file = step_dir / RESULT_JSON
+                res = CheckRunResult.model_validate_json(res_file.read_text(encoding="utf-8"))
+                res = res.model_copy(update={"status": "fail", "summary": text[:4000], "category": "code"})
+                self.redactor.write_text(res_file, res.model_dump_json(indent=1))
+            except (OSError, ValueError) as exc:
+                log.info("could not rewrite the result of %s: %s", step.id, exc)
+            return "fail"
+        if notes:
+            step.summary = f"{step.summary} · Contract: " + "; ".join(notes) if step.summary else "Contract: " + "; ".join(notes)
+        return outcome
+
+    async def _contract_file_errors(self, umbrella: int) -> list[str]:
+        """The contract ticket's tests step: the file must be there and read, and every promise has a ticket that exists."""
+        path = umbrella_contract.contract_path(umbrella)
+        try:
+            text = (self.worktree / path).read_text(encoding="utf-8")
+        except OSError:
+            return [f"{path} is missing. Write the contract file there"]
+        try:
+            contract = umbrella_contract.parse(text)
+        except umbrella_contract.ContractError as exc:
+            return exc.errors
+        gh = self.env.ports.github
+        if gh is None:
+            return []
+        try:
+            subs = await asyncio.to_thread(gh.list_sub_issues, umbrella)
+        except Exception as exc:  # noqa: BLE001
+            self._event("warning", f"The tickets of the contract were not checked: GitHub could not be read ({exc})")
+            return []
+        return umbrella_contract.check_rules(contract, [x.number for x in subs])
 
     def _design_ticket(self) -> bool:
         return self._issue is not None and spec_shots.is_design_ticket(self._issue.body)
@@ -5045,6 +5222,13 @@ class RunExecutor(StepTimeMixin):
             self._save(step)  # #833: check_kind reaches run.json now, so the board and run API show the live progress
         if kind == "test":  # #606: where a design ticket's state tests save the screenshots the Spec review compares
             request.env = {**request.env, spec_review.SHOTS_ENV: str(self.run_dir / spec_review.SHOTS_DIR)}
+        left = self._left_out_promises() if kind == "test" else []
+        if left:  # #1527: other tickets' contract tests are red until those tickets are done
+            ignore, deselect = umbrella_contract.runner_flags(env.engine, r.issue.number, self.worktree) if r.issue is not None else ([], [])
+            skip = " ".join(
+                [f"--ignore {shlex.quote(v)}" for c in ignore for v in _suffixes(c)]  # never imported: no collection error
+                + [f"--deselect {shlex.quote(v)}" for c in deselect for v in _suffixes(c)])
+            request.env = {**request.env, "PYTEST_ADDOPTS": f"{request.env.get('PYTEST_ADDOPTS', '')} {skip}".strip()}
         started = datetime.now(timezone.utc)
         nothing_ran = ""  # #1498: why no test ran (pytest's exit code 5), "" when one did
         lead = ""  # #1498: the note about the first run, put before the summary
@@ -5075,6 +5259,27 @@ class RunExecutor(StepTimeMixin):
         result.workers = _worker_count(request.env)
         if kind == "test" and result.status == "fail" and result.failed_tests is None:
             result.failed_tests = failed_ids(result, step_dir)
+            if left and result.failed_tests:
+                kept = umbrella_contract.drop_left_out(result.failed_tests, left)
+                tail = str(result.details.get("output_tail") or "")
+                broken = "error during collection" in tail or "Interrupted" in tail
+                if not kept and not broken and self._chained_test_command():
+                    # `a && b`: when `a` failed `b` never ran. Run each segment on its own; pass only when every red one
+                    # names only left-out tests
+                    prof = self._profile()
+                    cmd = prof.commands.get("test") if prof is not None else None
+                    ok, ids = await umbrella_contract.run_segments(
+                        cmd.command, self.worktree, request.env, r.limits.check_timeout_s) if cmd is not None else (False, [])
+                    if ok:
+                        kept = umbrella_contract.drop_left_out(ids, left)
+                    else:
+                        broken = True
+                if not kept and not broken:  # only other tickets' contract tests failed: this ticket is not held by them
+                    result = result.model_copy(update={
+                        "status": "pass", "failed_tests": None, "category": None,
+                        "summary": "Only contract tests of other tickets failed; they are left out"})
+                else:
+                    result.failed_tests = kept
         self.redactor.write_text(step_dir / RESULT_JSON, result.model_dump_json(indent=1))
         step.files.result = RESULT_JSON
         for name, attr in ((STDOUT_LOG, "stdout"), (STDERR_LOG, "stderr")):
@@ -6322,7 +6527,7 @@ class RunExecutor(StepTimeMixin):
             return
         from .. import merge_manager  # late: the merge manager imports the runtime
 
-        denv = DeliverEnv(paths=self.paths, git=self.env.ports.git, github=self.env.ports.github, emit=self._event,
+        denv = DeliverEnv(paths=self.paths, git=self.env.ports.git, github=self.env.ports.github, emit=self._event, before_commit=self.contract_before_commit,
                           risk_rules=await asyncio.to_thread(merge_manager.get_risk_rules, self.env.engine),
                           autonomy=await asyncio.to_thread(self._autonomy))
         async with self.env.git("pushing a run"):
@@ -6379,6 +6584,7 @@ class RunExecutor(StepTimeMixin):
             return False
         if await self._git(git.rev_parse, "HEAD", self.worktree) == self._ci_pushed_head():
             return False  # a `ci` step moved the branch and passed on this very head
+        await self.contract_before_commit()
         sha = await self._git(git.commit_all, self.worktree, branch_commit_message(r.issue.number, r.issue.title, FINAL_DETAIL))
         if sha:
             self._event("git.commit", f"Committed leftover changes {sha[:7]}", sha=sha)
