@@ -682,6 +682,48 @@ def test_coder_that_changes_nothing_after_a_failed_check_is_an_environment_probl
     run(main())
 
 
+def test_a_coder_that_changes_nothing_in_the_flaky_fix_proof_round_does_not_start_a_repair(tmp_path, monkeypatch):
+    """#1519: the one proof round may end with no change: the run goes on (Fix not proven), no Repair, no review."""
+    from mifal import flaky
+    from mifal.runtime import fix_proof
+    from mifal.schemas import FixProof
+
+    real = fix_proof._run
+
+    async def fake_run(ex, step, issue):
+        if ex.record.fix_proof_rounds:
+            return "pass"
+        await fix_proof._store(ex, step, FixProof(state="not_proven", tests=["tests/t.py::test_x"], tried=["nothing"]))
+        coder, _edge = ex._fail_coder(step.node_id)
+        ex.record.fix_proof_rounds = 1
+        ex.record.fix_proof.round_step = step.id
+        ex._uncounted_fail = step.id
+        ex._skipped.discard(step.id)
+        ex._node_change[coder.id] = "prove it"
+        return "fail"
+
+    monkeypatch.setattr(fix_proof, "_run", fake_run)
+    assert real is not fake_run
+
+    async def main():
+        h = harness(tmp_path, {"run-tests.sh": ["pass", "pass"]}, responses=[
+            {"match": {"role": "coder", "attempt": 2}, "edits": [], "text": "I could not make a test for it."},
+        ])
+        await h.rt.start()
+        n = h.gh.add_issue("Fix flaky test `tests/t.py::test_x`", body=flaky.marker_of("tests/t.py::test_x") + "\nfix it",
+                           labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        coders = steps(rec, "Coder")
+        assert len(coders) == 2 and coders[1].commit is None
+        assert not steps(rec, "Repair Run tests") and not steps(rec, "Environment problem")
+        assert steps(rec, "Run tests")[0].failure_category != "environment"
+        assert rec.fix_proof.state == "not_proven" and rec.status != "waiting"
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_repair_leaves_no_changes_behind(tmp_path):
     async def main():
         h = harness(tmp_path, {"run-tests.sh": ["env"]})

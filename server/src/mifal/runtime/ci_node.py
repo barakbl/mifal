@@ -704,9 +704,10 @@ async def _judge_stability(
         text = report.text.get(tid, "").strip()
         lines.append(f"- `{tid}` failed in: {where}\n```\n{text[-1200:]}\n```")
         failing.append({"test": tid, "message": f"failed in: {where}\n{text}"})
-    replay = ""
+    replay = ("\n\nPlain run N draws its random numbers with `MIFAL_TEST_SEED=N`: replay a failed run with that variable set "
+              "to its number (`MIFAL_TEST_SEED=3 uv run pytest <test>`).")
     if report.seed is not None and report.chaos_delay:
-        replay = (f"\n\nThe round with delays used seed {report.seed}. Replay it from `server/`: "
+        replay += (f"\n\nThe round with delays used seed {report.seed}. Replay it from `server/`: "
                   f"`PYTHONPATH=\"tests${{PYTHONPATH:+:$PYTHONPATH}}\" uv run pytest -p chaos --chaos-delay {report.chaos_delay:g} "
                   f"--chaos-seed {report.seed} {' '.join(changed[:3])}`.")
     rules = await asyncio.to_thread(flaky_section.for_repo, env.project, env.engine)  # #1518; "" without a test command

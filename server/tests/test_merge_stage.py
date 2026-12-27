@@ -1706,6 +1706,7 @@ def test_the_merge_of_a_flaky_fix_stores_the_cause_line_of_its_coder(live):
     flaky.set_fix_ticket(engine, "tests/a.py::test_race", 61)
     first = coder_step(4, "Fixes the race.")
     first.flaky_cause = "Two runs raced to the same step."
+    flaky.set_fix_proof(engine, ["tests/a.py::test_race"], True)
     seed_with_steps(live, 61, [first, coder_step(9, "Review notes.")])
 
     assert merge(live) == {61: "merged"}
@@ -1720,6 +1721,7 @@ def test_the_merge_of_a_flaky_fix_without_the_cause_line_still_marks_it_fixed(li
     engine = ctx_of(live).engine
     flaky.record_flake(engine, "tests/a.py::test_race", pr=1, head="x", run_url="", source="retry")
     flaky.set_fix_ticket(engine, "tests/a.py::test_race", 62)
+    flaky.set_fix_proof(engine, ["tests/a.py::test_race"], True)
     seed_with_steps(live, 62, [coder_step(4, "Fixes the race.")])
 
     assert merge(live) == {62: "merged"}

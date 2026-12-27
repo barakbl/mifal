@@ -76,6 +76,8 @@ def comment_body(report: Report, head: str) -> str:
         if text:
             lines += ["  <details><summary>first failure</summary>", "", "  ```", *("  " + ln for ln in text.splitlines()[-12:]),
                       "  ```", "  </details>"]
+    lines += ["", "Plain run N draws its random numbers with `MIFAL_TEST_SEED=N`: replay a failed run with that variable "
+                  "set to its number."]
     if report.seed is not None and report.chaos_delay:
         lines += ["", f"Replay the round with delays: `-p chaos --chaos-delay {report.chaos_delay:g} --chaos-seed {report.seed}`."]
     lines += ["", "A race, a wait on the clock or a leak between tests usually causes this; docs/flaky-tests.md lists the "

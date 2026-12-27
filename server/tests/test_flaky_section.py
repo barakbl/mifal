@@ -47,6 +47,7 @@ def store(engine, test_id: str, cause: str, days: int) -> None:
     """A fixed flaky test with a stored cause, `days` after T0."""
     flaky.record_flake(engine, test_id, pr=1, head="a", run_url="", source="retry", now=T0)
     flaky.set_fix_ticket(engine, test_id, 100 + days)
+    flaky.set_fix_proof(engine, [test_id], True)
     flaky.mark_fixed(engine, 100 + days, cause=lambda: cause, now=T0 + timedelta(days=days))
 
 
@@ -201,6 +202,10 @@ def run(coro):
     return asyncio.run(coro)
 
 
+async def _no_proof(ex, step, outcome):
+    return outcome
+
+
 def _fix_issue(h: Harness, test_id: str = TID) -> int:
     flaky.record_flake(h.engine, test_id, pr=1, head="x", run_url="", source="retry")
     return h.gh.add_issue(f"Fix flaky test `{test_id}`", body=flaky.marker_of(test_id) + "\nFix it.", labels=("mifal:ready",)).number
@@ -232,7 +237,8 @@ def test_the_coder_prompt_has_the_section_when_the_brain_picks_no_note(tmp_path)
     run(main())
 
 
-def test_a_fix_ticket_cause_line_ends_in_the_registry_when_the_pr_merges(tmp_path):
+def test_a_fix_ticket_cause_line_ends_in_the_registry_when_the_pr_merges(tmp_path, monkeypatch):
+    monkeypatch.setattr("mifal.runtime.fix_proof.run", _no_proof)  # the proof has its own tests
     async def main():
         h = Harness(tmp_path, responses=[{"match": {"role": "coder"}, "text": f"Done.\n\nFlaky cause: {CAUSE}"}])
         give_profile(h.project)
@@ -246,6 +252,7 @@ def test_a_fix_ticket_cause_line_ends_in_the_registry_when_the_pr_merges(tmp_pat
         prompt = (h.paths.step_dir(str(n), 1, coder.id) / "prompt.md").read_text()
         assert "`Flaky cause: <what made the test fail now and then>`" in prompt
         assert flaky.get(h.engine, TID).cause == ""  # nothing is stored before the merge
+        flaky.set_fix_proof(h.engine, [TID], True)  # the merge reads the proof of the run
         await _merge_and_sync(h, n)
         row = flaky.get(h.engine, TID)
         assert row.state == "fixed" and row.cause == CAUSE and row.cause_at is not None
@@ -256,7 +263,8 @@ def test_a_fix_ticket_cause_line_ends_in_the_registry_when_the_pr_merges(tmp_pat
     run(main())
 
 
-def test_a_fix_ticket_without_the_cause_line_still_succeeds_and_the_section_leaves_the_test_out(tmp_path):
+def test_a_fix_ticket_without_the_cause_line_still_succeeds_and_the_section_leaves_the_test_out(tmp_path, monkeypatch):
+    monkeypatch.setattr("mifal.runtime.fix_proof.run", _no_proof)  # the proof has its own tests
     async def main():
         h = Harness(tmp_path, responses=[{"match": {"role": "coder"}, "text": "Done. Fixed the race."}])
         give_profile(h.project)
@@ -266,6 +274,7 @@ def test_a_fix_ticket_without_the_cause_line_still_succeeds_and_the_section_leav
         rec = h.record(n)
         assert rec.status == "succeeded", rec.error
         assert next(s for s in rec.steps if s.role == "coder").flaky_cause == ""
+        flaky.set_fix_proof(h.engine, [TID], True)  # the merge reads the proof of the run
         await _merge_and_sync(h, n)
         row = flaky.get(h.engine, TID)
         assert row.state == "fixed" and row.cause == "" and row.cause_at is None

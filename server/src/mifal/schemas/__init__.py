@@ -439,6 +439,7 @@ from .followups import CreateFollowUpTicketRequest as CreateFollowUpTicketReques
 from .followups import FixedFollowUp as FixedFollowUp
 from .followups import FlakyOccurrence as FlakyOccurrence
 from .followups import FlakyTestView as FlakyTestView
+from .fix_proof import FixProof as FixProof
 from .followups import TestTimeCheck as TestTimeCheck
 from .followups import TestTimeFile as TestTimeFile
 from .followups import TestTimePoint as TestTimePoint

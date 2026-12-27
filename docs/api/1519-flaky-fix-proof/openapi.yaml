@@ -1,0 +1,151 @@
+openapi: 3.1.0
+info:
+  title: Flaky-test registry and run record, the proof of a fix
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/flaky-tests:
+    get:
+      summary: The flaky-test registry; adds the state unproven, prior_ticket, fixed_at and the seed of an occurrence
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Every test of the registry. The other fields are unchanged.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/FlakyTestView'}
+              example:
+                - test_id: tests/test_lab.py::test_draw
+                  state: unproven
+                  count: 2
+                  runs: 0
+                  load_runs: 0
+                  first_seen: '2026-12-20T02:40:00Z'
+                  last_seen: '2026-12-24T02:41:00Z'
+                  quarantined_at: null
+                  days_quarantined: null
+                  overdue: false
+                  fix_ticket: 1509
+                  prior_ticket: null
+                  fixed_at: '2026-12-26T10:00:00Z'
+                  quarantine_passes: 0
+                  occurrences:
+                    - pr: null
+                      head: 49806141aa
+                      run_url: https://github.com/o/r/actions/runs/1
+                      date: '2026-12-24T02:41:00+00:00'
+                      source: nightly
+                      run: ''
+                      step: ''
+                      both_attempts_failed: false
+                      excerpt: '[new] assert 3 == 4'
+                      load: false
+                      seed: 17
+        '404':
+          description: Unknown repo
+          content:
+            application/json:
+              schema: {type: object}
+              example: {detail: unknown repo}
+  /api/repos/{repo}/runs/{ticket}/{seq}:
+    get:
+      summary: Run detail; the run record adds fix_proof and fix_proof_rounds
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: ticket, in: path, required: true, schema: {type: string}}
+        - {name: seq, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The run. Only the added fields of the record are described; the others are unchanged.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  record:
+                    type: object
+                    properties:
+                      fix_proof:
+                        oneOf:
+                          - {$ref: '#/components/schemas/FixProof'}
+                          - {type: 'null'}
+                      fix_proof_rounds: {type: integer}
+              examples:
+                not_proven:
+                  value:
+                    record:
+                      fix_proof_rounds: 1
+                      fix_proof:
+                        state: not_proven
+                        tests: ['tests/test_lab.py::test_draw']
+                        how: null
+                        proof_test: ''
+                        seed: null
+                        tried: ['200 seeds on the merge base: no failure', '2 changed tests on the old code: both passed']
+                        reason: ''
+                        seconds: 598.0
+                        tree: 1f2e3d
+        '404':
+          description: Unknown repo or run
+          content:
+            application/json:
+              schema: {type: object}
+              example: {detail: run not found}
+components:
+  schemas:
+    FlakyTestView:
+      type: object
+      required: [test_id, state, count, first_seen, last_seen, occurrences]
+      properties:
+        test_id: {type: string}
+        state: {type: string, enum: [active, quarantined, unproven, dormant, fixed]}
+        count: {type: integer}
+        runs: {type: integer}
+        load_runs: {type: integer}
+        first_seen: {type: string}
+        last_seen: {type: string}
+        quarantined_at: {type: [string, 'null']}
+        days_quarantined: {type: [integer, 'null']}
+        overdue: {type: boolean}
+        fix_ticket: {type: [integer, 'null']}
+        prior_ticket:
+          type: [integer, 'null']
+          description: The older fix ticket whose fix was not proven, when the test failed again.
+        fixed_at:
+          type: [string, 'null']
+          description: When the fix merged; an unproven row becomes fixed 14 quiet days later.
+        quarantine_passes: {type: integer}
+        occurrences:
+          type: array
+          items:
+            type: object
+            properties:
+              pr: {type: [integer, 'null']}
+              head: {type: string}
+              run_url: {type: string}
+              date: {type: string}
+              source: {type: string}
+              run: {type: string}
+              step: {type: string}
+              both_attempts_failed: {type: boolean}
+              excerpt: {type: string}
+              load: {type: boolean}
+              seed:
+                type: [integer, 'null']
+                description: The MIFAL_TEST_SEED the test failed with, when it is known.
+    FixProof:
+      type: object
+      required: [state, tests, tried]
+      properties:
+        state: {type: string, enum: [proven, not_proven]}
+        tests: {type: array, items: {type: string}}
+        how: {type: [string, 'null'], enum: [seed, chaos, changed_test, null]}
+        proof_test: {type: string}
+        seed: {type: [integer, 'null']}
+        tried: {type: array, items: {type: string}}
+        reason: {type: string}
+        seconds: {type: number}
+        tree: {type: string}
+        round_step: {type: string, description: "The Run tests step that caused the proof round; kept so a resume knows it."}

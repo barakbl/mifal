@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 from engine_stubs import Harness
@@ -87,5 +88,46 @@ def test_a_repo_without_the_workflow_gives_nothing_and_a_warning(tmp_path, caplo
         assert not [r for r in caplog.records if r.exc_info]
         assert any("cannot list" in r.getMessage() for r in caplog.records)
         assert mm.get_setting(h.engine, flake_hunt.STATE_KEY, None) is None
+
+    run(main())
+
+
+def new_report(*failures: dict) -> str:
+    return json.dumps({"base": "b" * 40, "tests": [f["nodeid"] for f in failures], "runs": 300, "planned": 300,
+                       "complete": True, "failures": list(failures)})
+
+
+def test_a_failure_of_the_new_tests_job_is_a_nightly_occurrence_with_its_seed(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path)
+        seed(h, 11, "a" * 40, plain=GREEN)
+        h.gh.set_run_report(11, flake_hunt.NEW_ARTIFACT,
+                            new_report({"nodeid": BAD, "seed": 17, "failed_runs": 3, "text": "assert 3 == 4"}))
+        assert await flake_hunt.ingest(h.rt) == [BAD]
+        [occ] = flaky.occurrences(flaky.get(h.engine, BAD))
+        assert occ["source"] == "nightly" and occ["seed"] == 17 and occ["excerpt"] == "[new] assert 3 == 4"
+
+    run(main())
+
+
+def test_a_test_found_by_both_the_suite_and_the_new_tests_job_keeps_the_entry_with_the_seed(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path)
+        seed(h, 11, "a" * 40, plain=FAILED)
+        h.gh.set_run_report(11, flake_hunt.NEW_ARTIFACT, new_report({"nodeid": BAD, "seed": 5, "failed_runs": 1, "text": "x"}))
+        assert await flake_hunt.ingest(h.rt) == [BAD]  # once
+        [occ] = flaky.occurrences(flaky.get(h.engine, BAD))
+        assert occ["seed"] == 5
+
+    run(main())
+
+
+def test_an_unreadable_new_tests_report_is_skipped_and_the_junit_passes_still_count(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path)
+        seed(h, 11, "a" * 40, plain=FAILED)
+        h.gh.set_run_report(11, flake_hunt.NEW_ARTIFACT, "not json")
+        assert await flake_hunt.ingest(h.rt) == [BAD]
+        assert flaky.occurrences(flaky.get(h.engine, BAD))[0].get("seed") is None
 
     run(main())

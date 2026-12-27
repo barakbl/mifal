@@ -365,3 +365,23 @@ def test_the_report_holds_the_seed_and_whether_every_round_ran_and_the_comment_s
     assert "-p chaos --chaos-delay 0.3 --chaos-seed 99" in stability.comment_body(report, "abcdef1234")
     old = stability.parse(json.dumps({"runs": 5, "failures": []}))  # a report of the script before seeds
     assert old is not None and old.seed is None and old.complete is False
+
+
+SEED_ECHO = '''
+import os
+
+def test_seed():
+    assert os.environ.get("MIFAL_TEST_SEED") != "3", "seed " + os.environ.get("MIFAL_TEST_SEED", "unset")
+'''
+
+
+def test_plain_run_n_gets_MIFAL_TEST_SEED_n_so_the_runs_do_not_draw_the_same_numbers(tmp_path: Path) -> None:
+    repo = pr_repo(tmp_path, SEED_ECHO)
+    _, report = run_script(repo)
+    assert [(f["run"], f["mode"]) for f in report["failures"]] == [(3, "plain")]  # only run 3 had seed 3
+    assert "seed 3" in report["failures"][0]["text"]
+
+
+def test_the_comment_says_how_to_replay_a_run_by_its_seed() -> None:
+    report = stability.Report(runs=5, chaos_delay=0.0, seed=None, failures={"tests/t.py::t": ["plain 3"]}, text={})
+    assert "MIFAL_TEST_SEED=N" in stability.comment_body(report, "a" * 40)

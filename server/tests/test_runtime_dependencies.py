@@ -18,7 +18,10 @@ SERVER = Path(__file__).resolve().parent.parent
 SRC = SERVER / "src" / "mifal"
 
 # A pytest plugin: it runs inside the target repos' own pytest, not in the mifal install.
-EXCLUDED = {Path("runtime/progress_plugin/mifal_progress.py")}
+EXCLUDED = {
+    Path("runtime/progress_plugin/mifal_progress.py"),
+    Path("runtime/seed_plugin/mifal_seed.py"),
+}
 
 
 def _norm(name: str) -> str:

@@ -405,6 +405,13 @@ docs/skills.md, "Built-ins on skills-hub.ai".
 see `docs/flaky-tests.md`. Server tests also upload `server-rerun-text-shard-N` (merged by `test` into `server-rerun-text`): the failure
 text of the retried attempts.
 
+The job `new-tests` of the same workflow runs the server tests added in the last 7 days up to 300 times each, with another
+`MIFAL_TEST_SEED` each time, in at most 30 minutes (`scripts/new_tests_hunt.py`; the report is `flake-hunt-new`). Every
+server test draws the same random numbers in every run: `MIFAL_TEST_SEED=N uv run pytest <test>` replays a failure (a failed
+test prints its seed). A pull request that fixes a flaky test (`mifal:flaky-fix`) must prove the fix after Run tests, or the
+pull request, the run page and the registry say **"Fix not proven"**: the test is then `unproven` for 14 quiet days instead
+of `fixed`. See `docs/flaky-tests.md`, "Seeds" and "A fix of a flaky test is proven".
+
 **Making `stability` required.** It starts non-required. After a week in which it reported nothing for a test that was
 actually stable (read the PR comments `mifal:stability`), add it to the `needs` of the `test` job in `ci.yml` and remove
 its `continue-on-error`; nothing else changes, because `test` is the required check (mifal still ignores the

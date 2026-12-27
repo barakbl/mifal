@@ -192,6 +192,22 @@ describe('FlakyTestsPanel', () => {
     expect(summary).toHaveTextContent(/Failure text · Nightly · Nov 26/)
   })
 
+  it('shows an unproven fix in its own tab, with the earlier attempt linked and the seed of an occurrence', async () => {
+    m.listFlakyTests.mockResolvedValue([
+      row({ test_id: 'tests/test_u.py::test_unproven', state: 'unproven', fix_ticket: 51, fixed_at: '2026-12-26T10:00:00Z',
+        occurrences: [{ pr: null, head: 'abc', run_url: '', date: '2026-12-25T02:00:00Z', source: 'nightly', both_attempts_failed: false, seed: 17 }] }),
+      row({ test_id: 'tests/test_r.py::test_again', prior_ticket: 40 }),
+    ])
+    renderPanel()
+    expect(await screen.findByTestId('flaky-tab-unproven')).toHaveTextContent('Fix not proven (1)')
+    expect((await screen.findAllByTestId('flaky-prior'))[0]).toHaveTextContent('earlier attempt (not proven): #40')
+    fireEvent.click(screen.getByTestId('flaky-tab-unproven'))
+    const rows = await screen.findAllByTestId('flaky-row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent('fix not proven')
+    expect(rows[0]).toHaveTextContent('seed 17 (MIFAL_TEST_SEED=17)')
+  })
+
   it('shows the cause in the row and in the card, "Last cause" on a test that is not fixed', async () => {
     m.listFlakyTests.mockResolvedValue([
       row({ test_id: 'tests/test_a.py::fixed_one', state: 'fixed', cause: 'Two runs raced to the same step.' }),

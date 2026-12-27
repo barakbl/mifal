@@ -73,3 +73,40 @@ jobs:
           path: server/rerun-text.jsonl
           if-no-files-found: ignore
           overwrite: true
+
+  new-tests:
+    # The server tests added in the last 7 days, each up to 300 times with another MIFAL_TEST_SEED each time, without the
+    # retry, in at most 30 minutes (scripts/new_tests_hunt.py; docs/flaky-tests.md, "New tests at night"). All new tests
+    # get the same number of runs; the report says how many. A failure becomes a `nightly` occurrence with its seed.
+    name: new tests (many seeds)
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the base of "the last 7 days" is a commit of the history
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+      - name: Configure git identity
+        run: |
+          echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"
+          git config --file "$RUNNER_TEMP/gitconfig" user.name "ci"
+          git config --file "$RUNNER_TEMP/gitconfig" user.email "ci@example.invalid"
+      - name: Install server dependencies
+        run: uv sync --frozen
+        working-directory: server
+      - name: Run the new tests with many seeds
+        run: |
+          env -u MIFAL_BIND_HOST uv run python ../scripts/new_tests_hunt.py --days 7 --runs 300 --budget-minutes 25 \
+            --runner "uv run pytest -n auto" --out new-tests.json --summary "$GITHUB_STEP_SUMMARY"
+        working-directory: server
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flake-hunt-new
+          path: server/new-tests.json
+          if-no-files-found: ignore
+          overwrite: true

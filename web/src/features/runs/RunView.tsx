@@ -21,6 +21,7 @@ import { RunHeader } from './RunHeader'
 import { StackStrip } from './StackStrip'
 import { WebAccessBanner } from './WebAccessBanner'
 import { StepTimeBanner } from './StepTimeBanner'
+import { FixProofNote } from './FixProofNote'
 import { WhereToLook } from './WhereToLook'
 import { Timeline } from './Timeline'
 
@@ -164,6 +165,7 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
       <StackStrip stack={detail.stack} ticket={ticket} />
       <ContextSummary ticket={ticket} seq={seq} onGotoStep={goto} />
       <WhereToLook block={r.where_to_look} onGotoStep={goto} />
+      <FixProofNote record={r} />
       {isResearch && <ResearchDocument ticket={ticket} seq={seq} />}
       {r.kind !== 'explore' && r.kind !== 'umbrella' && <RunChat ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} research={isResearch} />}
       {r.kind !== 'explore' && r.kind !== 'umbrella' && <DecisionsHold ticket={ticket} seq={seq} steps={r.steps} onSelectSeq={onSelectSeq} />}

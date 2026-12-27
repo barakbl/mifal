@@ -92,13 +92,14 @@ class FlakyOccurrence(BaseModel):
     both_attempts_failed: bool = False
     excerpt: str = ""  # the failure text of the failed attempt (at most 4,000 characters)
     load: bool = False  # a timeout recorded while 3 or more runs executed checks: shown, not counted (#726)
+    seed: int | None = None  # the MIFAL_TEST_SEED the test failed with, when it is known (`MIFAL_TEST_SEED=N` replays it)
 
 
 class FlakyTestView(BaseModel):
     """One row of the flaky-test registry (docs/flaky-tests.md)."""
 
     test_id: str
-    state: Literal["active", "quarantined", "dormant", "fixed"]
+    state: Literal["active", "quarantined", "unproven", "dormant", "fixed"]
     count: int
     runs: int = 0  # distinct runs (CI: heads) within 7 days that count towards a fix ticket
     load_runs: int = 0  # distinct runs within 7 days seen only under load (not counted)
@@ -108,6 +109,8 @@ class FlakyTestView(BaseModel):
     days_quarantined: int | None = None  # whole days in quarantine; None unless quarantined
     overdue: bool = False  # quarantined for over 7 days
     fix_ticket: int | None = None
+    prior_ticket: int | None = None  # the older fix ticket whose fix was not proven, when the test failed again
+    fixed_at: str | None = None  # when the fix merged; an unproven row becomes fixed 14 quiet days later
     quarantine_passes: int = 0  # quarantine runs in a row that passed
     cause: str = ""  # #1518: what made the test flaky, from the last merged fix ("" = none given)
     occurrences: list[FlakyOccurrence] = Field(default_factory=list)  # the last 10

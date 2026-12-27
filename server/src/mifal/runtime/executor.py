@@ -4871,6 +4871,10 @@ class RunExecutor(StepTimeMixin):
     async def _run_check(self, step: StepRecord) -> Outcome:
         outcome = await self._run_check_core(step)
         node = self.graph.nodes[step.node_id] if self.graph is not None else None
+        if isinstance(node, CheckNode) and node.check_kind == "test":
+            from . import fix_proof  # late: #1519, only a flaky-fix ticket uses it
+
+            outcome = await fix_proof.run(self, step, outcome)  # never raises; "fail" is the one Coder round
         if isinstance(node, CheckNode) and node.check_kind == "test" and self._design_ticket():
             await self._take_spec_shots(step, outcome)  # #953
         return outcome
@@ -5685,6 +5689,9 @@ class RunExecutor(StepTimeMixin):
             return None
         parent = self._parent_step(step)
         if parent is None or parent.node_type != "check" or parent.outcome != "fail" or step.node_id == parent.node_id:
+            return None
+        proof = self.record.fix_proof
+        if proof is not None and proof.round_step == parent.id:  # the proof round: no change is an answer, not a broken check
             return None
         if not isinstance(self.graph.nodes.get(parent.node_id) if self.graph else None, CheckNode):
             return None
