@@ -367,6 +367,70 @@ def test_the_view_gives_the_runs_and_the_runs_under_load(engine):
     assert [o.load for o in v.occurrences] == [True, False, False]
 
 
+def test_mark_fixed_stores_the_cause_once_and_a_second_call_keeps_it(engine):
+    rec(engine)
+    flaky.set_fix_ticket(engine, TID, 9)
+    asked: list[int] = []
+
+    def cause() -> str:
+        asked.append(1)
+        return "Two runs raced.  \n"
+
+    assert flaky.mark_fixed(engine, 9, cause=cause, now=T0) == [TID]
+    row = flaky.get(engine, TID)
+    assert row.cause == "Two runs raced." and row.cause_at is not None
+    assert flaky.mark_fixed(engine, 9, cause=lambda: "A later answer.") == []  # sync calls it on every pass
+    assert flaky.get(engine, TID).cause == "Two runs raced." and asked == [1]
+
+
+def test_mark_fixed_redacts_and_caps_the_cause(engine):
+    rec(engine)
+    flaky.set_fix_ticket(engine, TID, 9)
+    secret = "ghp_" + "A1b2C3d4" * 5
+    flaky.mark_fixed(engine, 9, cause=lambda: f"{secret} " + "k" * 500)
+    cause = flaky.get(engine, TID).cause
+    assert secret not in cause and len(cause) == flaky.CAUSE_CAP
+
+
+def test_a_new_fix_without_a_line_clears_the_cause_of_the_earlier_one(engine):
+    rec(engine)
+    flaky.set_fix_ticket(engine, TID, 9)
+    flaky.mark_fixed(engine, 9, cause=lambda: "First cause.", now=T0)
+    rec(engine, "z9", at=T0 + timedelta(days=30))  # it flakes again: the last cause stays until the next fix
+    assert flaky.get(engine, TID).state == "active" and flaky.get(engine, TID).cause == "First cause."
+    assert flaky.recent_causes(engine) == [(TID, "First cause.")]
+    flaky.set_fix_ticket(engine, TID, 10)
+    flaky.set_fix_proof(engine, [TID], True)
+    flaky.mark_fixed(engine, 10, cause=lambda: "")
+    row = flaky.get(engine, TID)
+    assert row.state == "fixed" and row.cause == "" and row.cause_at is None
+    assert flaky.recent_causes(engine) == []
+
+
+def test_a_cause_lookup_that_raises_still_marks_the_test_fixed(engine):
+    rec(engine)
+    flaky.set_fix_ticket(engine, TID, 9)
+
+    def broken() -> str:
+        raise OSError("run.json is gone")
+
+    flaky.set_fix_proof(engine, [TID], True)
+    assert flaky.mark_fixed(engine, 9, "abc", cause=broken) == [TID]
+    row = flaky.get(engine, TID)
+    assert row.state == "fixed" and row.fixed_sha == "abc" and row.cause == ""
+
+
+def test_recent_causes_are_newest_first_and_limited(engine):
+    for i in range(7):
+        test = f"tests/t.py::t{i}"
+        rec(engine, test=test)
+        flaky.set_fix_ticket(engine, test, 20 + i)
+        flaky.mark_fixed(engine, 20 + i, cause=lambda i=i: f"cause {i}", now=T0 + timedelta(days=i))
+    rec(engine, test="tests/t.py::none")  # no cause: left out
+    assert [c for _, c in flaky.recent_causes(engine)] == [f"cause {i}" for i in (6, 5, 4, 3, 2)]
+    assert len(flaky.recent_causes(engine, limit=3)) == 3
+
+
 # ---- a fix that is not proven (#1519) ---------------------------------------------------------------------------
 
 

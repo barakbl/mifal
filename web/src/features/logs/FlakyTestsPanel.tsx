@@ -63,6 +63,17 @@ function lastSeen(t: FlakyTest): string {
   return t.state === 'dormant' ? `not seen since ${day(t.last_seen)}` : day(t.last_seen)
 }
 
+/** What made the test flaky, from the Coder of its last merged fix. Plain visible text, so it reads on a phone too. "Last cause" on
+ * a row that is not fixed: the test flaked again after that fix. */
+function Cause({ t }: { t: FlakyTest }) {
+  if (!t.cause) return null
+  return (
+    <p data-testid="flaky-cause" className="mt-1 font-sans text-xs break-normal wrap-anywhere text-muted-foreground">
+      <span className="font-medium text-foreground">{t.state === 'fixed' ? 'Cause' : 'Last cause'}:</span> {t.cause}
+    </p>
+  )
+}
+
 /** The failure text of the newest occurrence that kept one (a retried test that passed on its retry still has it). */
 function FailureText({ t }: { t: FlakyTest }) {
   const occ = t.occurrences.find((o) => o.excerpt)
@@ -199,7 +210,7 @@ export function FlakyTestsPanel() {
           <tbody className="divide-y">
             {rows.map((t) => (
               <tr key={t.test_id} data-testid="flaky-row" className={dim(t)}>
-                <td className="max-w-[28rem] px-4 py-2 font-mono text-xs break-all">{t.test_id}<FailureText t={t} /><Occurrences t={t} /></td>
+                <td className="max-w-[28rem] px-4 py-2 font-mono text-xs break-all">{t.test_id}<Cause t={t} /><FailureText t={t} /><Occurrences t={t} /></td>
                 <td className="px-3 py-2"><State t={t} /></td>
                 <td className="px-3 py-2 whitespace-nowrap tabular-nums" data-testid="flaky-runs"><Hint text="Runs in the last 7 days">{seenRuns(t)}</Hint></td>
                 <td className="px-3 py-2 min-w-32 break-words" data-testid="flaky-source">{seenIn(t)}
@@ -217,6 +228,7 @@ export function FlakyTestsPanel() {
         {rows.map((t) => (
           <li key={t.test_id} data-testid="flaky-card" className={cn('flex flex-col gap-1.5 px-3 py-3', dim(t))}>
             <span className="font-mono text-xs break-all">{t.test_id}</span>
+            <Cause t={t} />
             <State t={t} />
             <FailureText t={t} />
             <Occurrences t={t} />

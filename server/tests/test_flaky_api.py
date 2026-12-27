@@ -70,6 +70,17 @@ def test_a_dormant_row_is_served_after_the_active_ones(live):
     assert rows[0]["occurrences"][0]["source"] == "rerun"
 
 
+def test_the_cause_of_the_last_fix_is_listed(live):
+    engine = ctx_of(live).engine
+    flaky.record_flake(engine, "tests/a.py::fixed", pr=1, head="x", run_url="", source="retry")
+    flaky.set_fix_ticket(engine, "tests/a.py::fixed", 7)
+    flaky.mark_fixed(engine, 7, cause=lambda: "Two runs raced to the same step.")
+    flaky.record_flake(engine, "tests/a.py::plain", pr=1, head="y", run_url="", source="retry")
+    rows = {r["test_id"]: r for r in live.get(f"{R}/flaky-tests").json()}
+    assert rows["tests/a.py::fixed"]["cause"] == "Two runs raced to the same step."
+    assert rows["tests/a.py::plain"]["cause"] == ""
+
+
 def test_an_unproven_row_is_served_with_its_dates_the_older_ticket_and_the_seed_of_an_occurrence(live):
     engine = ctx_of(live).engine
     flaky.record_flake(engine, "tests/a.py::one", pr=None, head="n1", run_url="", source="nightly", seed=17, excerpt="E boom")

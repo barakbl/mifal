@@ -155,6 +155,8 @@ export interface FlakyTest {
   /** When the fix merged; an unproven row becomes fixed 14 quiet days later. */
   fixed_at?: string | null
   quarantine_passes: number
+  /** What made the test flaky, from the last merged fix (absent or empty when none was given). */
+  cause?: string
   occurrences: FlakyOccurrence[]
 }
 

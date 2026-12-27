@@ -13,7 +13,8 @@ from api_helpers import R, ctx_of
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_merge_verified_sha import write_verified
 from test_merge_manager import (  # noqa: F401  (fixtures)
-    board_card, fake, merge, merge_all, merge_manager, merge_on, merge_started, seed, state_of, wait_for_stages,
+    board_card, coder_step, fake, merge, merge_all, merge_manager, merge_on, merge_started, seed, seed_with_steps, state_of,
+    wait_for_stages,
 )
 
 from mifal import merge_stage, merge_tests_default
@@ -1693,3 +1694,37 @@ def test_moved_by_reads_the_pr_named_by_the_tip_commit_without_listing_every_mer
     stage = SimpleNamespace(hub=hub, git=git, req=SimpleNamespace(pr=9))
     assert asyncio.run(MergeStage._moved_by(stage, SimpleNamespace(base="main"))) == "#57"
     assert listed == []
+
+
+def test_the_merge_of_a_flaky_fix_stores_the_cause_line_of_its_coder(live):
+    """#1518: the line the Coder ended with goes to the registry row in the write that marks the test fixed; a round that
+    came later without the line does not lose it."""
+    from mifal import flaky
+
+    engine = ctx_of(live).engine
+    flaky.record_flake(engine, "tests/a.py::test_race", pr=1, head="x", run_url="", source="retry")
+    flaky.set_fix_ticket(engine, "tests/a.py::test_race", 61)
+    first = coder_step(4, "Fixes the race.")
+    first.flaky_cause = "Two runs raced to the same step."
+    flaky.set_fix_proof(engine, ["tests/a.py::test_race"], True)
+    seed_with_steps(live, 61, [first, coder_step(9, "Review notes.")])
+
+    assert merge(live) == {61: "merged"}
+
+    row = flaky.get(engine, "tests/a.py::test_race")
+    assert row.state == "fixed" and row.cause == "Two runs raced to the same step." and row.cause_at is not None
+
+
+def test_the_merge_of_a_flaky_fix_without_the_cause_line_still_marks_it_fixed(live):
+    from mifal import flaky
+
+    engine = ctx_of(live).engine
+    flaky.record_flake(engine, "tests/a.py::test_race", pr=1, head="x", run_url="", source="retry")
+    flaky.set_fix_ticket(engine, "tests/a.py::test_race", 62)
+    flaky.set_fix_proof(engine, ["tests/a.py::test_race"], True)
+    seed_with_steps(live, 62, [coder_step(4, "Fixes the race.")])
+
+    assert merge(live) == {62: "merged"}
+
+    row = flaky.get(engine, "tests/a.py::test_race")
+    assert row.state == "fixed" and row.cause == ""

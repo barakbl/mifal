@@ -59,6 +59,9 @@ class FlakyTest(SQLModel, table=True):
     last_pass_head: str = ""
     ready_noted: bool = False  # the "ready to leave quarantine" comment was posted
     escalated: bool = False  # the fix ticket was moved to the top of Ready after the quarantine deadline
+    #: #1518: what made the test flaky, from the Coder's `Flaky cause:` line of the fix that merged ("" = none given)
+    cause: str = ""
+    cause_at: datetime | None = None
 
 
 class TestFileTime(SQLModel, table=True):

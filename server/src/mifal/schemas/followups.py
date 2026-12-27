@@ -112,6 +112,7 @@ class FlakyTestView(BaseModel):
     prior_ticket: int | None = None  # the older fix ticket whose fix was not proven, when the test failed again
     fixed_at: str | None = None  # when the fix merged; an unproven row becomes fixed 14 quiet days later
     quarantine_passes: int = 0  # quarantine runs in a row that passed
+    cause: str = ""  # #1518: what made the test flaky, from the last merged fix ("" = none given)
     occurrences: list[FlakyOccurrence] = Field(default_factory=list)  # the last 10
 
 

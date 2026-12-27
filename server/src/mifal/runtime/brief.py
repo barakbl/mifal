@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from .. import autonomy_plan, claude_memory, question_shape, ticket_questions
+from .. import autonomy_plan, claude_memory, flaky, question_shape, ticket_questions
 from ..config import Project
 from ..part_checks import says_not_checked
 from ..schemas.context import PromptSection
@@ -170,6 +170,8 @@ class BriefContext:
     #: issue #693: the safety net rules (Coder) or the behavior-change notes (reviewers); "" when the repo has no net
     net_section: str = ""
     web_section: str = ""  # #709: web_access rules for the planner and coder
+    #: #1518 (coder steps and the code reviewer): the rendered "Flaky tests: rules and recent causes" section ("" = none)
+    flaky_section: str = ""
 
 
 @dataclass
@@ -1835,6 +1837,24 @@ def _feedback_section(fb: FeedbackBrief | None) -> str:
     return "\n".join(parts)
 
 
+def _flaky_section(ctx: BriefContext) -> str:
+    """#1518: the flaky-test rules and causes for the Coder and the code reviewer. "" for other roles, and when the text of
+    the stability gate (`issue_change`) already holds this exact text."""
+    text = ctx.flaky_section.strip()
+    if not text or text in ctx.issue_change:
+        return ""
+    if ctx.role == "coder" or (ctx.role == "reviewer" and panel_name(ctx.node.agent) == "code"):
+        return text
+    return ""
+
+
+FLAKY_CAUSE_REQUEST = (
+    "This is a flaky-test fix ticket. End your final answer, after the hand-over block if there is one, with one line "
+    "`Flaky cause: <what made the test fail now and then>`: at most 200 characters, the cause and not the change. "
+    "It is kept with the test, so the next Coder hears it."
+)
+
+
 def _step_section(ctx: BriefContext) -> str:
     s = ctx.step
     attempt = f"attempt {s.attempt} of {s.max_attempts}" if s.max_attempts else f"attempt {s.attempt}"
@@ -1859,6 +1879,8 @@ def _step_section(ctx: BriefContext) -> str:
         contract = _STEP_CONTRACT[ctx.role].format(base=ctx.run.base_sha or "HEAD~1")
         if ctx.role == "coder":
             contract += "\n\n" + HANDOFF_REQUEST
+            if ctx.issue is not None and flaky.is_fix_ticket(ctx.issue.title, ctx.issue.body):
+                contract += "\n\n" + FLAKY_CAUSE_REQUEST
     return "\n".join(lines) + f"\n\n{contract}"
 
 
@@ -2094,6 +2116,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("coder_answer", "The Coder's answer", "runtime", _coder_answer_section(ctx)),
             ("missing_rows", "Missing rows", "runtime", _missing_rows_section(ctx)),
             ("missing_pictures", "Missing pictures", "runtime", _missing_pictures_section(ctx)),
+            ("flaky", "Flaky tests", "flaky registry", _flaky_section(ctx)),
             ("step", "Your step", "runtime", _step_section(ctx)),
         ]
         shared_t = [("diff", "Diff under review", "git diff", change)]
@@ -2120,6 +2143,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("flows_rule", "Flows rule", "runtime", _flows_rule_section(ctx)),
             ("spec_rule", "Spec rule", "runtime", _spec_rule_section(ctx)),
             ("layout_rule", "Layout rule", "runtime", _layout_rule_section(ctx)),
+            ("flaky", "Flaky tests", "flaky registry", _flaky_section(ctx)),
             ("step", "Your step", "runtime", _step_section(ctx)),
         ]
         shared_t = []
