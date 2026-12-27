@@ -1559,7 +1559,10 @@ class Runtime:
 
         gone = await asyncio.to_thread(flaky.retire_dormant, self.engine, ticket_open)
         log.info("flaky-test registry: %d tests went dormant", len(gone))
-        if gone:
+        settled = await asyncio.to_thread(flaky.settle_unproven, self.engine)
+        if settled:
+            log.info("flaky-test registry: %d unproven fixes were quiet for 14 days: fixed", len(settled))
+        if gone or settled:
             self.bus.board()
 
     async def flaky_tick(self) -> list[int]:

@@ -1,8 +1,9 @@
 """The flaky-test registry (docs/flaky-tests.md): every test seen to fail and then pass on the same commit.
 
 DB-only logic with no GitHub or git calls, so it is easy to test; `merge_ci.py` feeds it from the CI reports and acts on
-what it says (fix ticket, quarantine). The states: `active` -> `quarantined` -> `fixed` (the fix ticket's PR merged);
-`dormant`: an `active` row not seen for 7 days with no open fix ticket (a new flake makes it `active` again)."""
+what it says (fix ticket, quarantine). The states: `active` -> `quarantined` -> `fixed` (the fix ticket's PR merged and
+its fix was proven) or `unproven` (merged, not proven: `fixed` after 14 quiet days, `active` again with the older ticket
+linked on a new failure); `dormant`: an `active` row not seen for 7 days with no open fix ticket (a new flake makes it `active` again)."""
 
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from .db import FlakyTest, IssueRow
 log = logging.getLogger(__name__)
 
 WINDOW = timedelta(days=7)  # flakes this recent count towards a fix ticket or a quarantine
+UNPROVEN_QUIET = timedelta(days=14)  # an unproven fix is called fixed after this long without a failure
 DEADLINE = timedelta(days=7)  # a test may stay quarantined this long before the board warns
 FLAKES_FOR_TICKET = 2  # runs (or CI heads) within 7 days, from any source, that open a fix ticket
 FAILS_FOR_QUARANTINE = 2  # CI runs within 7 days where both attempts failed, then passed on a rerun
@@ -136,7 +138,7 @@ class Recorded:
 def record_flake(
     engine: Engine, test_id: str, *, pr: int | None, head: str, run_url: str, source: str,
     both_attempts_failed: bool = False, now: datetime | None = None, run: str = "", step: str = "", how: str = "", excerpt: str = "",
-    load: bool = False,
+    load: bool = False, seed: int | None = None,
 ) -> Recorded:
     """Record that `test_id` failed and then passed on `head` (the commit). Idempotent per (head, source). `source`: `retry`
     (the in-job retry), `rerun` (a whole-job rerun of the same head) or `quarantine-job` from CI; `check` (a local test
@@ -146,12 +148,17 @@ def record_flake(
     now = now or _now()
     with Session(engine, expire_on_commit=False) as s:
         row = s.get(FlakyTest, test_id)
-        new = row is None or row.state in ("fixed", "dormant")
+        reopen = row is not None and row.state == "unproven" and not load
+        new = row is None or row.state in ("fixed", "dormant") or reopen
         if row is None:
             row = FlakyTest(test_id=test_id, first_seen=now, last_seen=now)
+        elif reopen:  # it fails after a fix that was never proven: a new fix ticket, the older attempt linked
+            row.state, row.count, row.prior_ticket, row.fix_ticket, row.fix_proof = "active", 0, row.fix_ticket, None, ""
+            row.quarantine_passes, row.ready_noted, row.escalated = 0, False, False
         elif row.state in ("fixed", "dormant"):  # it flakes again after its fix, or after going quiet: a new episode
             row.state, row.count, row.fix_ticket, row.quarantined_at = "active", 0, None, None
             row.quarantine_passes, row.ready_noted, row.escalated = 0, False, False
+            row.fix_proof, row.prior_ticket = "", None
         occ = occurrences(row)
         same = next((o for o in occ if o.get("head") == head and o.get("source") == source
                       and (o.get("run") or "") == run), None)
@@ -173,6 +180,8 @@ def record_flake(
                     "excerpt": excerpt[-EXCERPT_CAP:]}
         if load:
             entry["load"] = True
+        if seed is not None:
+            entry["seed"] = int(seed)
         occ.append(entry)
         row.occurrences_json = json.dumps(occ[-MAX_OCCURRENCES:])
         if not load and occurrence_key(entry) not in before:
@@ -254,9 +263,13 @@ def has_text(row: FlakyTest) -> bool:
 
 
 def fix_ticket_due(row: FlakyTest, now: datetime | None = None) -> bool:
-    """Two runs within 7 days, from any source (one run counts once), no open fix ticket, and a failure text on one of them."""
-    return (row.state not in ("fixed", "dormant") and row.fix_ticket is None
-            and _recent(row, now or _now()) >= FLAKES_FOR_TICKET and has_text(row))
+    """Two runs within 7 days, from any source (one run counts once), no open fix ticket, and a failure text on one of them.
+    A test whose earlier fix was not proven needs one failure, with or without a text."""
+    if row.state in ("fixed", "dormant", "unproven") or row.fix_ticket is not None:
+        return False
+    if row.prior_ticket:
+        return _recent(row, now or _now()) >= 1
+    return _recent(row, now or _now()) >= FLAKES_FOR_TICKET and has_text(row)
 
 
 def quarantine_due(row: FlakyTest, now: datetime | None = None) -> bool:
@@ -420,14 +433,17 @@ def clean_cause(text: str, redact: Callable[[str], str]) -> str:
 def mark_fixed(
     engine: Engine, ticket: int, sha: str = "", cause: Callable[[], str] | None = None, now: datetime | None = None,
 ) -> list[str]:
-    """The fix ticket's PR merged (merge commit `sha`): its tests are `fixed`. Returns the ids that were not fixed yet.
+    """The fix ticket's PR merged (merge commit `sha`): its tests are `fixed` when the run proved the fix (`set_fix_proof`),
+    else `unproven` (`settle_unproven` makes them fixed after 14 quiet days); a row that is already one of them is left alone.
+    Returns the ids that were not fixed or unproven yet.
     `cause()` gives the Coder's `Flaky cause:` line; it is asked only when a row becomes fixed now (sync calls this on every
     pass), and a failing lookup counts as no cause. A newly fixed row gets the cause, or none: a fix without the line
     clears the cause of an earlier fix."""
+    stamp = now or _now()
     with Session(engine) as s:
         rows = s.exec(select(FlakyTest).where(FlakyTest.fix_ticket == ticket)).all()
         text = ""
-        if cause is not None and any(r.state != "fixed" for r in rows):
+        if cause is not None and any(r.state not in ("fixed", "unproven") for r in rows):
             from .runtime.redact import default_redactor
 
             try:
@@ -436,16 +452,64 @@ def mark_fixed(
                 log.warning("flaky: could not read the cause of the fix of #%s", ticket, exc_info=True)
         newly = []
         for row in rows:
-            if row.state != "fixed":
-                newly.append(row.test_id)
-                row.cause = text
-                row.cause_at = (now or _now()) if text else None
-            row.state = "fixed"
+            if row.state in ("fixed", "unproven"):
+                if sha and row.fixed_sha != sha:  # the sync pass corrects a merge sha that was a fallback or empty
+                    row.fixed_sha = sha
+                    s.add(row)
+                continue
+            newly.append(row.test_id)
+            row.cause = text
+            row.cause_at = stamp if text else None
+            row.state = "fixed" if row.fix_proof == "proven" else "unproven"
+            row.fixed_at, row.prior_ticket = stamp, None
             if sha:
                 row.fixed_sha = sha
             s.add(row)
         s.commit()
         return newly
+
+
+def set_fix_proof(engine: Engine, test_ids: list[str], proven: bool) -> None:
+    """The run of a fix ticket proved (or could not prove) the fix of these tests; a merge then reads it."""
+    with Session(engine) as s:
+        for tid in test_ids:
+            row = s.get(FlakyTest, tid)
+            if row is not None:
+                row.fix_proof = "proven" if proven else "not_proven"
+                s.add(row)
+        s.commit()
+
+
+def settle_unproven(engine: Engine, now: datetime | None = None) -> list[str]:
+    """An `unproven` row with no failure for 14 days since its merge becomes `fixed`. Returns the ids."""
+    now = now or _now()
+    done: list[str] = []
+    with Session(engine) as s:
+        for row in s.exec(select(FlakyTest).where(FlakyTest.state == "unproven")).all():
+            since = _aware(row.fixed_at) if row.fixed_at is not None else _aware(row.last_seen)
+            if now - since >= UNPROVEN_QUIET:
+                row.state = "fixed"
+                s.add(row)
+                done.append(row.test_id)
+        s.commit()
+    return done
+
+
+def fix_test_ids(engine: Engine, ticket: int, title: str, body: str) -> list[str]:
+    """The tests a fix ticket is about: the rows linked to it, else the id in its marker, else the one in its title."""
+    with Session(engine) as s:
+        ids = [r.test_id for r in s.exec(select(FlakyTest).where(FlakyTest.fix_ticket == ticket)).all()]
+    if ids:
+        return ids
+    prefix = MARKER.split("{}")[0]
+    if prefix in (body or ""):
+        raw = body.split(prefix, 1)[1].split(" -->", 1)[0]
+        return [clean_id(raw.replace("&gt;", ">").replace("- -", "--"))]
+    pre, suf = FIX_TITLE.split("{}")
+    t = (title or "").strip()
+    if t.startswith(pre) and t.endswith(suf) and len(t) > len(pre) + len(suf):
+        return [clean_id(t[len(pre):len(t) - len(suf)])]
+    return []
 
 
 def recent_causes(engine: Engine, limit: int = 5) -> list[tuple[str, str]]:
@@ -477,6 +541,8 @@ def drop_before_fix(engine: Engine, test_id: str, is_ancestor: Any) -> None:
         if len(keep) != len(occ):
             row.occurrences_json = json.dumps(keep)
             row.count = len(keep)  # the count restarts from what still counts (a reset keeps the old occurrences on file)
+            if not keep and row.state == "active" and row.prior_ticket:  # only failures on commits without the fix: as it was
+                row.state, row.fix_ticket, row.prior_ticket = "unproven", row.prior_ticket, None
             s.add(row)
             s.commit()
 
@@ -563,7 +629,8 @@ def occurrence_lines(row: FlakyTest) -> list[str]:
         source = SOURCE_TEXT.get(str(o.get("source")), o.get("source"))
         where = f" · run {o['run']}" + (f" step {o['step']}" if o.get("step") else "") if o.get("run") else ""
         load = " · under load" if o.get("load") else ""
-        lines.append(f"- {str(o.get('date'))[:10]} · {pr} · `{head}` · seen in {source}{where}{load}{link}")
+        seed = f" · seed {o['seed']} (`MIFAL_TEST_SEED={o['seed']}`)" if o.get("seed") is not None else ""
+        lines.append(f"- {str(o.get('date'))[:10]} · {pr} · `{head}` · seen in {source}{where}{load}{seed}{link}")
     return lines
 
 
@@ -576,6 +643,11 @@ def fix_ticket_body(row: FlakyTest, excerpts: dict[str, str] | None = None) -> s
         "## Occurrences", "",
     ]
     lines += occurrence_lines(row)
+    if row.prior_ticket:
+        sha = f" (merge commit `{row.fixed_sha[:7]}`)" if row.fixed_sha else ""
+        lines[2:2] = ["", "## Earlier attempt", "",
+                      f"#{row.prior_ticket}{sha} was merged as a fix of this test, but its fix was not proven: the test "
+                      "failed again. Look at what it changed before you try again."]
     ex = (excerpts or {}).get(row.test_id)
     if ex:
         lines += ["", "## Log excerpt", "", "```", ex.replace("```", "'''"), "```"]

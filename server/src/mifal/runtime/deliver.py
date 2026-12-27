@@ -403,6 +403,21 @@ def _base_failures_section(record: RunRecord, checks: list[StepRecord]) -> list[
     return out
 
 
+def fix_proof_section(record: RunRecord) -> list[str]:
+    """A flaky-test fix says whether its fix was proven (#1519): "Fix proven" or "Fix not proven" with what was tried."""
+    p = record.fix_proof
+    if p is None:
+        return []
+    if p.state == "proven":
+        how = {"seed": f"seed {p.seed}", "chaos": f"chaos seed {p.seed}"}.get(p.how or "", "a changed test")
+        return ["## Fix proven", "", f"`{p.proof_test}` fails on the merge base and passes on this branch ({how}).", ""]
+    out = ["## Fix not proven", "",
+           "mifal could not show that this fix works, so the test is not called fixed: it stays \"unproven\" until it was "
+           "quiet for 14 days, and a new failure opens a new ticket with this one linked."]
+    out += [f"- {_cell(p.reason)}"] if p.reason else [f"- {_cell(t)}" for t in p.tried]
+    return [*out, ""]
+
+
 def pr_body(env: DeliverEnv, record: RunRecord, stacked_on_pr: int | None = None) -> str:
     n = record.issue.number if record.issue else record.ticket
     if integration.is_branch(record.base_branch):  # a sub-ticket of an umbrella run as one: the final PR closes it
@@ -411,6 +426,7 @@ def pr_body(env: DeliverEnv, record: RunRecord, stacked_on_pr: int | None = None
         out = [f"{'Refs' if record.not_done == 'hold' else 'Closes'} #{n}", ""]  # #710: a parked run closes nothing
     if stacked_on_pr is not None:
         out += [f"Stacked on #{stacked_on_pr}", ""]
+    out += fix_proof_section(record)
     if record.where_to_look is not None:
         out.append(render_markdown(record.where_to_look))
     out += _open_findings(env, record)
@@ -466,6 +482,8 @@ def feedback_comment(env: DeliverEnv, record: RunRecord) -> str:
         out.append("**Changes**")
         out += [f"- {s.node_name} (`{s.commit[:7] if s.commit else ''}`): {s.summary}" for s in commits]
         out.append("")
+    if record.fix_proof is not None:
+        out += [f"**{'Fix proven' if record.fix_proof.state == 'proven' else 'Fix not proven'}**", ""]
     checks = [s for s in _latest_per_node(record) if s.node_type == "check"]
     if checks:
         out.append("**Checks**")

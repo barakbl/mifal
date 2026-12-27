@@ -116,7 +116,7 @@ export interface MergeStageCi {
   triage: string
 }
 
-export type FlakyState = 'active' | 'quarantined' | 'dormant' | 'fixed'
+export type FlakyState = 'active' | 'quarantined' | 'unproven' | 'dormant' | 'fixed'
 export interface FlakyOccurrence {
   pr: number | null
   head: string
@@ -132,6 +132,8 @@ export interface FlakyOccurrence {
   excerpt?: string
   /** A timeout recorded while 3 or more runs executed checks: shown, not counted towards a fix ticket. */
   load?: boolean
+  /** The MIFAL_TEST_SEED the test failed with, when it is known (`MIFAL_TEST_SEED=N` replays it). */
+  seed?: number | null
 }
 /** One row of the flaky-test registry (docs/flaky-tests.md). */
 export interface FlakyTest {
@@ -148,6 +150,10 @@ export interface FlakyTest {
   days_quarantined: number | null
   overdue: boolean
   fix_ticket: number | null
+  /** The older fix ticket whose fix was not proven, when the test failed again. */
+  prior_ticket?: number | null
+  /** When the fix merged; an unproven row becomes fixed 14 quiet days later. */
+  fixed_at?: string | null
   quarantine_passes: number
   /** What made the test flaky, from the last merged fix (absent or empty when none was given). */
   cause?: string
@@ -191,4 +197,18 @@ export interface TestTime {
   slowest: TestTimeFile[]
   growth: TestTimeFile[]
   check: TestTimeCheck | null
+}
+
+/** The proof that the fix of a flaky test works; `tried` says what was run when it was not. */
+export interface FixProof {
+  state: 'proven' | 'not_proven'
+  tests: string[]
+  how?: 'seed' | 'chaos' | 'changed_test' | null
+  proof_test?: string
+  seed?: number | null
+  tried: string[]
+  reason?: string
+  seconds?: number
+  tree?: string
+  round_step?: string
 }

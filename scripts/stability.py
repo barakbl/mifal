@@ -13,6 +13,9 @@ does not is listed as `unconfirmed`. `perf` and `quarantine` tests are left out 
 `seed` is there when the chaos round ran (replay it with `-p chaos --chaos-delay S --chaos-seed N`); `complete` is false when
 the budget stopped a planned round, the confirming one included.
 
+Plain run N sets `MIFAL_TEST_SEED=N` (docs/flaky-tests.md, "Seeds"): a test that draws random numbers draws other ones in each
+run, and a failed run replays with `MIFAL_TEST_SEED=N pytest <test>`.
+
 and the exit code is 0 whatever the tests do: the job is not required, mifal reads the report and comments on the PR
 (docs/flaky-tests.md). `--budget-minutes M` ends it in time on a PR that changes many files: a round starts only when it
 should fit, and `runs` and `chaos_delay` in the report say what really ran. Standard library only. Run it from the folder
@@ -121,7 +124,9 @@ def main(argv: list[str]) -> int:
                 if end is not None and end - started < longest:
                     return None
                 report = Path(tmp) / f"{name}.xml"
-                if not run_pytest(runner, files, extra, report, env, None if end is None else max(end - started, 0.0)):
+                # plain run N draws with MIFAL_TEST_SEED=N (tests/seed plugin): five runs with one seed would be one run
+                round_env = {**env, "MIFAL_TEST_SEED": str(run)} if mode == "plain" else env
+                if not run_pytest(runner, files, extra, report, round_env, None if end is None else max(end - started, 0.0)):
                     return None
                 longest = max(longest, time.monotonic() - started)
                 return failures_of(report, run, mode)

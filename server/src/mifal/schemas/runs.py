@@ -13,6 +13,7 @@ from .common import BoardColumn, ProdVerifyMode, RunKind, RunStatus, TokenUsage,
 from .merge import MergeStageRecord
 from .model_override import ModelChange, PlannerBoostRecord, TipEffortRecord, TipModelRecord
 from .risk import DiffRisk, EffectiveRisk
+from .fix_proof import FixProof
 from .run_origin import RunOriginFields
 from .stubs import Handoff, RoundNotes, Stub  # noqa: F401 - re-exported for `.runs.Stub`
 from .verify_sandbox import SandboxStage
@@ -121,6 +122,9 @@ class RunRecord(WebRunState, StepTimeRunState, RunOriginFields):
     seq: int
     kind: RunKind
     status: RunStatus = "queued"
+    #: a `mifal:flaky-fix` ticket: the proof that the fix works (None: not checked), and the Coder round it caused (0 or 1)
+    fix_proof: FixProof | None = None
+    fix_proof_rounds: int = 0
     #: `git` processes started while the run ran (issue #257); includes other runs of the repo that overlapped it
     git_calls: int | None = None
     #: phase 4: the workflow and version this run executes (None for explore runs)

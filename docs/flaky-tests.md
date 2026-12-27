@@ -351,6 +351,39 @@ replace the variable: in a mifal agent's shell `PYTHONPATH` already holds the te
 (`runtime/agent_tests.py`, `PYTEST_ADDOPTS=-p mifal_agent_tests`), and `PYTHONPATH=tests` alone stops pytest with
 "Error importing plugin mifal_agent_tests". It works with `-n auto`. A thread whose class overrides `run` is not delayed.
 
+### Seeds: the same random numbers in every run (#1519)
+
+The server suite seeds what a test draws, so two runs of one test draw the same numbers, also under `-n auto` and in random
+order. The plugin `mifal_seed` (`server/src/mifal/runtime/seed_plugin/`, loaded by `conftest.py`) seeds `random` (the
+module's functions), `secrets.randbelow` and `secrets.choice` before each test from `sha256("<seed>:<test id>")`, and puts
+them back afterwards. `MIFAL_TEST_SEED` is the seed (default 0). Tokens, keys and uuids (`secrets.token_*`, `os.urandom`,
+`uuid`) stay random, and a test that calls `random.seed(...)` or makes its own `random.Random(n)` keeps its own numbers.
+
+A failed test prints `MIFAL_TEST_SEED=N` and the command that replays it. **To replay a failure:**
+`cd server && MIFAL_TEST_SEED=N uv run pytest <test id>`. A failure from the nightly hunt, the stability job or the registry
+(an occurrence shows "seed N") replays the same way. `--mifal-seeds A-B` runs each selected test once per seed of the range
+in one process (the copies are named `t[mifalseed7]`; a copy draws what `MIFAL_TEST_SEED=7` draws). In the stability job,
+plain run N uses `MIFAL_TEST_SEED=N`, so its runs do not all draw the same numbers.
+
+### A fix of a flaky test is proven, or it says "Fix not proven" (#1519)
+
+A ticket with the `mifal:flaky-fix` marker gets a check after Run tests (`runtime/fix_proof.py`, limit 10 minutes). It holds
+when **one** of these is true:
+
+1. a test that the branch adds or changes fails with the source code of the merge base and passes on the branch (a failure
+   that only says the old code lacks a name, an import error or a collection error, does not count); or
+2. the flaky test fails on the merge base with a seed (or a chaos seed), fails again with the same one, and passes three
+   times with it on the branch. It tries the seeds the registry knows first, then batches of 25 seeds, with chaos rounds.
+
+No proof: the Coder gets one round, with what was tried. Still none: the run goes on, and the pull request, the run page
+and the registry say **"Fix not proven"**. That also holds when the check cannot run at all (the test is not a pytest test,
+the repo has no test command, the install of the merge base failed): the reason is shown and there is no Coder round.
+
+A fix that is not proven does not make the test `fixed`. The registry row gets the state **`unproven`** (the "Fix not
+proven" tab of the panel) until the test was quiet for 14 days, then it is `fixed`. One new failure of an `unproven` test
+opens a new fix ticket that links the older attempt (a failure under load only adds an occurrence). A failure that happened
+on a commit without the fix changes nothing. A fix ticket that merges without any check (by hand) is `unproven` too.
+
 ### Nightly flake hunt
 
 `.github/workflows/flake-hunt.yml` runs on a schedule (02:17 UTC) and by hand (`workflow_dispatch`), never for a pull
@@ -360,6 +393,14 @@ pass with `-p chaos --chaos-delay 0.3`. It left the schedule on 22 Dec 2026: it 
 causes of the flakes are fixed at the root ("What made the tests flaky").
 The normal runs keep random order off (`addopts = -p no:randomly`). Artifacts: `flake-hunt-plain`, `flake-hunt-chaos`,
 `flake-hunt-random` (the JUnit reports) and `flake-hunt-rerun-text-<mode>` (empty with no retries).
+
+**New tests at night (#1519).** The job `new-tests` runs only the server tests that were added in the last 7 days
+(`scripts/new_tests_hunt.py`: a test function or method that the version of its file at the last first-parent commit older
+than 7 days does not have), each up to 300 times with another `MIFAL_TEST_SEED` each time (`--mifal-seeds`, all new tests
+together in batches), without retries, in at most 30 minutes. When the time does not suffice, only finished batches count,
+so every new test gets the same number of runs; the report (`flake-hunt-new`, JSON) and the job summary say how many. A
+failure goes to the registry as `source: "nightly"` with its seed: `MIFAL_TEST_SEED=<seed> uv run pytest <test id>`
+replays it. The exit code is always 0.
 
 mifal reads each finished run (`flake_hunt.py`, from the merge loop, at most every 30 minutes): every test that failed in a
 pass becomes an occurrence with `source: "nightly"` and its failure text (`[chaos] ...`), and counts towards the fix ticket

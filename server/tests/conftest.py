@@ -45,6 +45,11 @@ os.environ["MIFAL_BRAIN_DIR"] = _scratch("mifal-test-brain-")
 # No owner key in the tests that are not about it (docs/security.md); the owner-key tests turn it on with `owner_key_on`.
 os.environ["MIFAL_OWNER_KEY"] = "off"
 
+import sys
+
+# the seeding plugin lives in the package (the nightly hunt and the proof of a fix load it too): bare name, so `-p mifal_seed` does not register it twice
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "mifal" / "runtime" / "seed_plugin"))
+
 import pytest
 import repo_template
 from api_helpers import app_client
@@ -58,7 +63,7 @@ from shard import parse_shard, shard_of
 
 
 #: the retried-attempt text and the leak check (tests/flakeguard.py; docs/flaky-tests.md)
-pytest_plugins = ["flakeguard"]
+pytest_plugins = ["flakeguard", "mifal_seed"]
 
 
 def _remove_scratch() -> None:

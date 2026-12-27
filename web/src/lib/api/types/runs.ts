@@ -1,3 +1,4 @@
+import type { FixProof } from './merge'
 import type { BaselineRef, CheckKind, CheckSource, RepairRecord, RetroRecord, SetupRecord, StepFailureCategory, StepNodeType } from './knowledge'
 import type { VerifyInfo } from './prod'
 import type { CoderTip, ModelChange, DecisionChange, EffectiveRisk, ExploreResult, ResearchAgentRecord, Risk, StepReview, WebHostRequest } from './review'
@@ -248,6 +249,9 @@ export interface RunRecord {
   verify?: VerifyInfo | null
   /** issue #249: absent or null in old records (no block is shown) */
   where_to_look?: WhereToLook | null
+  /** A flaky-fix ticket: did the run prove the fix (docs/flaky-tests.md, "Fix not proven")? Absent: not checked. */
+  fix_proof?: FixProof | null
+  fix_proof_rounds?: number
 }
 
 export type RunEventType =

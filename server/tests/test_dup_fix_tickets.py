@@ -153,12 +153,13 @@ def test_mark_fixed_stamps_the_sha_once(engine):
     assert flaky.mark_fixed(engine, 5, FIX) == [TID]
     assert flaky.mark_fixed(engine, 5, FIX) == []
     row = flaky.get(engine, TID)
-    assert row.state == "fixed" and row.fixed_sha == FIX
+    assert row.state == "unproven" and row.fixed_sha == FIX  # no proof of the fix: not "fixed" yet (#1519)
 
 
 def test_flakes_on_commits_older_than_the_merged_fix_do_not_count(engine, hub):
     add_flakes(engine, head="old")
     flaky.set_fix_ticket(engine, TID, 5)
+    flaky.set_fix_proof(engine, [TID], True)
     flaky.mark_fixed(engine, 5, FIX)
     for i in range(3):  # it flakes again: a new episode, but the two old ones are still on file
         flaky.record_flake(engine, TID, pr=None, head=f"new{i}", run_url="", source="base", now=NOW, excerpt="E   assert 1 == 2")
