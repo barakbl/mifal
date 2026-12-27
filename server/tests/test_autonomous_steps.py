@@ -74,6 +74,17 @@ def test_the_steps_kept_for_the_gate_of_the_dev_template(tmp_path):
     assert "UI review" not in [n.name for n in autonomous_steps.kept_for_gate(h.project, graph)]
 
 
+def test_every_reviewer_kept_for_the_gate_is_started_by_the_gates_review_run(tmp_path):
+    from mifal.runtime import executor
+
+    h = Harness(tmp_path)
+    graph = WorkflowStore(h.project).version("default", 1).graph
+    next(n for n in graph.nodes if n.name == "Code review").in_autonomous = "gate"  # type: ignore[union-attr]
+    kept = {n.id for n in autonomous_steps.kept_for_gate(h.project, graph) if isinstance(n, AgentNode)}
+    started = {a.node_id for a in executor.initial_frontier(graph, "review", h.project)}
+    assert kept and kept <= started
+
+
 def test_a_workflow_file_without_the_field_loads_with_the_default(tmp_path):
     h = Harness(tmp_path)
     graph = WorkflowStore(h.project).version("default", 1).graph

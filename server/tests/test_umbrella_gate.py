@@ -413,6 +413,26 @@ def test_a_kept_custom_check_script_is_run_at_the_gate(tmp_path, monkeypatch, st
     asyncio.run(main())
 
 
+def test_the_steps_the_real_workflow_keeps_reach_the_gate(tmp_path, monkeypatch):
+    """No `kept(...)` stand-in: the gate reads the umbrella's real workflow, and the contract step it keeps is run (#1547)."""
+    async def main():
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch, test=GREEN)
+        nodes, why = gate._kept_nodes(h.rt, out.umbrella)  # noqa: SLF001
+        assert why is None
+        assert [n.name for n in nodes] == ["Contract tests", "UI review", "UX review", "Docs review", "Spec review"]
+
+        async def api_check(rt: Any, number: int, root: Any) -> list[dict[str, Any]]:
+            return [gate._problem("api:contract", "api", "The contract tests fail")]  # noqa: SLF001
+
+        monkeypatch.setattr(gate, "_api_check", api_check)
+        assert await integration.advance(h.rt, out.umbrella) == "fixing"
+        [g] = gate.read(h.engine, out.umbrella)["plan"]["groups"]
+        assert g["keys"] == ["api:contract"]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_a_conflict_round_is_not_one_open_problem_to_beat(tmp_path, monkeypatch):
     async def main():
         h, out, t, merged = await gate_ready(tmp_path, monkeypatch, test=GREEN)
