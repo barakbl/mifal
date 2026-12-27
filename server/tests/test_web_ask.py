@@ -318,6 +318,7 @@ def test_the_executor_notes_plan_hosts_as_open_requests(tmp_path: Path) -> None:
     ex._event = lambda *a, **k: events.append(a)  # type: ignore[method-assign]
     ex._save = lambda *a, **k: None  # type: ignore[method-assign]
     ex._web_access = lambda role: wa.WebAccess()  # type: ignore[method-assign]
+    ex._autonomous_cache = False  # type: ignore[attr-defined]  # not an autonomous umbrella
 
     class Step:
         id, node_id, node_name = "01-planner", "p", "Planner"

@@ -153,7 +153,7 @@ from .first_sync import FirstSyncGate
 from .usage_limit import UsageLimit
 from .stack import Stacker, stack_wait_s, open_blockers, stackable_blocker
 from .status_comment import StatusComment
-from . import integration, leftovers, spec_shots, net_intake, replace_facts, web_requests as web_req
+from . import integration, leftovers, never_ask, spec_shots, net_intake, replace_facts, web_requests as web_req
 from ..net_service import NetError
 from . import inspector as inspector_mod
 from . import origin, port_blocks
@@ -1797,6 +1797,7 @@ class Runtime:
         """One scheduler step: take the control requests from disk, then start what can start."""
         await self._consume_requests()
         await self._usage_limit_tick()
+        await never_ask.sweep(self)  # an autonomous umbrella: the second try of a failed ticket, or set it aside
         self._schedule()
 
     async def _usage_limit_tick(self) -> None:
@@ -2323,13 +2324,19 @@ class Runtime:
             except Exception:  # noqa: BLE001 - never breaks the run's end
                 log.exception("could not settle the deploy group after %s/%s", key[0], key[1])
         if integration.integrated_umbrellas(self.engine):  # run as one: the next phase may be due
-            self._spawn_side_job(integration.advance_all(self))
+            self._spawn_side_job(self._after_run_as_one())
         self._score_premortem(key[0])
         self._build_scorecard(key)
         self._wake.set()
         self._run_finished.set()
         self.bus.runtime()
         self.stack.kick()  # the run pushed (restack what is stacked on it), or ended (pause what it blocks)
+
+    async def _after_run_as_one(self) -> None:
+        """A run of an umbrella's ticket ended: the second try of a failed ticket of an autonomous umbrella starts first
+        (the phases then see it), then the next phase of every umbrella."""
+        await never_ask.sweep(self)
+        await integration.advance_all(self)
 
     def _score_premortem(self, ticket: str) -> None:
         """A run of `ticket` ended: score its Premortem (#1051) in the background. Nothing is started for a ticket with

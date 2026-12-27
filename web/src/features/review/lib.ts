@@ -171,8 +171,8 @@ export function environmentTitle(target: string | null | undefined, checkName: s
 
 /** Who answered, how and when. */
 export function answeredLine(r: StepReview): string {
-  const who = r.answered_by ? `@${r.answered_by}` : r.answer_source === 'manager' ? 'the manager' : 'you'
-  const via = r.answer_source === 'github' ? 'on GitHub' : r.answer_source === 'manager' ? 'for you' : 'in mifal'
+  const who = r.answered_by ? `@${r.answered_by}` : r.answer_source === 'manager' ? 'the manager' : r.answer_source === 'autonomous' ? 'mifal' : 'you'
+  const via = r.answer_source === 'github' ? 'on GitHub' : r.answer_source === 'manager' ? 'for you' : r.answer_source === 'autonomous' ? '(autonomous umbrella)' : 'in mifal'
   return `${r.closed ? 'Closed' : 'Answered'} by ${who} ${via}${r.answered_at ? ` · ${formatRelative(r.answered_at)}` : ''}`
 }
 

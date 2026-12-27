@@ -172,6 +172,8 @@ class BriefContext:
     #: issue #693: the safety net rules (Coder) or the behavior-change notes (reviewers); "" when the repo has no net
     net_section: str = ""
     web_section: str = ""  # #709: web_access rules for the planner and coder
+    #: #1524 (planner and coder steps of an autonomous umbrella): why the first try failed, and the tickets set aside
+    autonomous_notes: str = ""
     #: #1518 (coder steps and the code reviewer): the rendered "Flaky tests: rules and recent causes" section ("" = none)
     flaky_section: str = ""
 
@@ -2136,6 +2138,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("diff", "Diff under review", "git diff", change),
             ("in_flight", "Work in flight", "runtime", render_in_flight(ctx.in_flight)),
             ("inspector", "From the umbrella inspector", "runtime", _inspector_section(ctx)),
+            ("autonomous", "Autonomous umbrella", "runtime", ctx.autonomous_notes.strip()),
             ("toggle", "Feature toggle", "runtime", _toggle_section(ctx)),
             ("cleanup", "Cleanup", "runtime", _cleanup_section(ctx)),
             ("migration", "Migration", "runtime", _migration_section(ctx)),

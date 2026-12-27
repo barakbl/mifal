@@ -15,7 +15,9 @@ OPEN_HEADING = "## Open questions"
 ID_PREFIX = "tq"
 CANNOT_ASK_NOTE = "this workflow cannot ask"
 State = Literal["answered", "coder_decides", "open"]
-_WHERE = {"ui": "mifal", "github": "github", "manager": "manager"}
+_WHERE = {"ui": "mifal", "github": "github", "manager": "manager", "autonomous": "autonomous"}
+#: the note of a decision nobody was asked about, in an autonomous umbrella (docs/autonomous-umbrella.md)
+AUTONOMOUS_NOTE = "autonomous umbrella: nobody was asked"
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,9 @@ def resolve(questions: list[TicketQuestion], reviews: list[Any]) -> list[TicketQ
             out.append(t)
             continue
         reply, rv = found
+        if rv.answer_source == "autonomous":  # nobody was asked: the ticket's question is handed over, with the pick as its limit
+            out.append(replace(t, state="coder_decides", constraint=reply.strip(), where="autonomous", at=rv.answered_at))
+            continue
         out.append(replace(
             t, answer=reply.strip(), asked="owner" if reply.strip() else "skipped",
             where=_WHERE.get(rv.answer_source or "ui", "mifal"), login=rv.answered_by, at=rv.answered_at,
@@ -130,6 +135,8 @@ def label(d: Decision) -> str:
         }.get(d.settled_where or "", "")
         return "You answered" + where
     if by == "coder_decides":
+        if d.note == AUTONOMOUS_NOTE:
+            return "Yours to decide: nobody was asked" + (f"; the pick was: {d.constraint}" if d.constraint else "")
         return "The Coder decided (you handed it over)" + (f": {d.constraint}" if d.constraint else "")
     if by == "skipped":
         return "Skipped: the Planner chose"
@@ -163,6 +170,8 @@ def _ticket_decision(t: TicketQuestion, d: Decision | None, decisions: list[Deci
             choice=base.choice or "The Coder decides", constraint=t.constraint, settled_by="coder_decides",
             settled_where=None, settled_at=stamp,
         )
+        if t.where == "autonomous":
+            upd["note"] = AUTONOMOUS_NOTE
     elif t.asked == "owner":
         upd.update(
             choice=t.answer, settled_by="owner", settled_where=t.where, settled_by_login=t.login, settled_at=t.at or stamp,
@@ -216,6 +225,11 @@ def _own_decision(d: Decision, reviews: list[Any], now: str) -> Decision:
             if is_ticket_id(item.id) or not same:
                 continue
             reply = reply_for(rv, i)
+            if rv.answer_source == "autonomous":  # the Planner's own pick, nobody was asked
+                return d.model_copy(update={
+                    "source": "plan", "settled_by": "planner", "settled_where": None, "note": AUTONOMOUS_NOTE,
+                    "settled_at": rv.answered_at or now,
+                })
             if reply:
                 return d.model_copy(update={
                     "source": "plan", "settled_by": "owner", "settled_where": _WHERE.get(rv.answer_source or "ui", "mifal"),

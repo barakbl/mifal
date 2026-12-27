@@ -52,6 +52,22 @@ The rest of this page is built by the later tickets of #1522. What is there now:
 - **The log.** Automatic decisions are `umbrella.log` events of the umbrella's own run, with a kind (`start`, `decided`, `set_aside`, `contract`, `estimate`, `gate`), the ticket and an amount in dollars when there is one. `autonomous.log_event` is the one writer; `GET /api/repos/{repo}/umbrella/{n}/log` reads them.
 - **The toggle** `mifal-1522-autonomous-umbrella` (off by default) stops new starts only. An umbrella that started goes on with it off.
 
+- **Never ask (#1524).** `runtime/never_ask.py` holds one table with an answer for each kind of stop (`ReviewKind`). `RunExecutor._wait_for_answer` asks it in an autonomous umbrella: the answer is stored like a person's, with `answer_source: "autonomous"`, one `decided` row goes to the log with the answer and the reason, and the run goes on in the same slot (it never becomes `waiting`, nothing is posted on GitHub). The board's autonomy level makes no difference. A guard test fails, with the name, for a kind that has no answer.
+
+  | It stops for | The answer |
+  |---|---|
+  | `questions` | the Planner's recommended answer (no recommendation: "yours to decide"). A question from the ticket's own text becomes "yours to decide", with the pick as its limit |
+  | `verify` | the Coder found nothing to change: the run ends as succeeded with no PR and the ticket is closed with a note (as "Close: nothing to do"; the log tells the gate). Going on would send it round the Planner and the Coder with no end |
+  | `approval`, `screenshots`, `environment` | go on; the gate checks it (an environment problem counts as passed) |
+  | `not_done`, `no_change` | deliver what is there; what is missing goes to the log for the gate |
+  | `overlap`, `ticket_changed`, `text_changed` | go on with the text from the start (the run no longer reads a changed ticket) |
+  | `web_access` | the host stays blocked, the agent goes on without it (a new host is denied at once, also on the plan) |
+  | `more_time` | yes, once for each step, as long as the step's own limit (the automatic extensions for progress do not count as the one yes). No comment asks for it on GitHub |
+  | `studio`, `net` | such a ticket is set aside |
+
+- **A run that failed** (a ticket of the umbrella, not the umbrella's own runs) gets one new run from scratch with a stronger Coder (Opus; one effort level up when it was on Opus), and its brief says why the first one failed. When that fails too, the ticket is **set aside**: the run ends `cancelled` with reason `set_aside`, the log gets a `set_aside` row, there is no `failed` label and no Inbox item, and the board shows it in Backlog. Tickets that wait for it go on as if it were done, and their Planner and Coder are told what is missing. A ticket that a person retries and that runs or merges again is not set aside any more. The final PR lists the set-aside tickets and does not close them. When no ticket merged at all, the umbrella is `stuck` with that reason. The tries and the set-aside tickets are one settings row (`autonomous_runs:<n>`); a restart between the two tries gives no extra try. The usage limit and a full disk stay as they were.
+- **Into the shared branch** a ticket's PR needs no review mark (also when its head was replaced by the second try) and no wait for a high-risk decision; each such decision is a log row.
+
 ## The contract file, its checks and the lock (#1527)
 
 Code: `server/src/mifal/runtime/umbrella_contract.py`. Not the API contract of a ticket (`contract_check.py`).
@@ -108,4 +124,4 @@ Code: `runtime/umbrella_tickets.py` (opening), `runtime/umbrella_money.py` (esti
 - **One message at the start,** once the tickets are open: `9 tickets, about $62, limit $150, 43 promises` (the work tickets, what was spent plus their estimates, the limit, the promises). The 80% message and this one go to the chat when it is set up (`chat/notify.py`, `on_umbrella_notes`, with the switch of a stuck umbrella).
 - **The log** (`GET .../umbrella/{n}/log`) also answers `spent_usd` and `estimates` (`ticket`, `usd`, `spent_usd`).
 
-Not built yet: "never ask", the gate and the owner's page.
+Not built yet: the gate and the owner's page.
