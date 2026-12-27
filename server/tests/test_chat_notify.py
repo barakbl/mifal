@@ -1051,3 +1051,30 @@ def test_every_switch_kind_has_an_emoji_and_a_label():
     missing = [k for k in notify.SWITCHES if k not in notify._EMOJI or k not in notify._LABEL]
     assert missing == []
     assert "lab" in notify._EMOJI and "lab" in notify._LABEL
+
+
+# ---- #1529: the start and 80% messages of an autonomous umbrella ---------------------------------------
+
+
+def test_the_notes_of_an_autonomous_umbrella_are_sent_once_each(env, ctx):  # noqa: F811
+    from mifal.runtime import umbrella_money as money
+
+    money._add_note(ctx.engine, 7, "start", "9 tickets, about $62, limit $150, 43 promises")  # noqa: SLF001
+    env.push()
+    env.push()  # a second pass: nothing new
+    assert sorted(p["chat_id"] for p in env.fake.sent()) == [ALLOWED, OTHER]
+    assert "💵 Umbrella #7: 9 tickets, about $62, limit $150, 43 promises" in env.fake.sent(ALLOWED)[0]["text"]
+    money._add_note(ctx.engine, 7, "p80:150", "$120 of $150 spent (80% of the limit). At 85% no new work ticket starts")  # noqa: SLF001
+    env.push()
+    env.push()
+    texts = [p["text"] for p in env.fake.sent(ALLOWED)]
+    assert len(texts) == 2 and "80% of the limit" in texts[1]
+
+
+def test_the_notes_follow_the_switch_of_the_stuck_umbrella(env, ctx):  # noqa: F811
+    from mifal.runtime import umbrella_money as money
+
+    env.settings(notify_run_failed=False)
+    money._add_note(ctx.engine, 8, "start", "1 ticket, about $5, limit $150, 1 promise")  # noqa: SLF001
+    env.push()
+    assert env.fake.sent() == []

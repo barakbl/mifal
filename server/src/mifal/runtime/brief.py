@@ -145,7 +145,7 @@ class BriefContext:
     issue_change: str = ""
     #: #1329 (coder steps): the Coder's earlier round ended while its tests still ran
     unfinished_tests: bool = False
-    #: #1527 (coder steps): the promises and locked files of a ticket of an autonomous umbrella, and how to ask for a change
+    #: #1527 (coder steps): the promises and locked files of a ticket of an autonomous umbrella, and how to ask for a change; #1529 (reviewer steps): the three questions of its contract ticket
     umbrella_contract_section: str = ""
     #: issue #218 (coder steps): the workflow has a `test` check after the Coder, which runs the full suite
     test_after_coder: bool = False
@@ -1887,6 +1887,8 @@ def _step_section(ctx: BriefContext) -> str:
                 contract += "\n\n" + ctx.umbrella_contract_section
             if ctx.issue is not None and flaky.is_fix_ticket(ctx.issue.title, ctx.issue.body):
                 contract += "\n\n" + FLAKY_CAUSE_REQUEST
+    if ctx.role == "reviewer" and ctx.umbrella_contract_section:  # #1529: the three questions of the contract ticket
+        contract += "\n\n" + ctx.umbrella_contract_section
     return "\n".join(lines) + f"\n\n{contract}"
 
 

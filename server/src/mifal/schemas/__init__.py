@@ -12,6 +12,8 @@ from .autonomous import CheckId as CheckId
 from .autonomous import LogKind as LogKind
 from .autonomous import StartCheck as StartCheck
 from .autonomous import TicketText as TicketText
+from .autonomous import RaiseLimitRequest as RaiseLimitRequest
+from .autonomous import UmbrellaEstimate as UmbrellaEstimate
 from .autonomous import UmbrellaLog as UmbrellaLog
 from .autonomous import UmbrellaLogEntry as UmbrellaLogEntry
 from .design_settings import DesignSettings as DesignSettings
@@ -723,9 +725,11 @@ from .contract import ContractFragment as ContractFragment
 from .stubs import Stub as Stub
 from .umbrella_contract import ContractChange as ContractChange
 from .umbrella_contract import ContractRequest as ContractRequest
+from .umbrella_contract import NewTicket as NewTicket
 from .umbrella_contract import Promise as Promise
 from .umbrella_contract import PromiseResult as PromiseResult
 from .umbrella_contract import TestRule as TestRule
+from .umbrella_contract import TicketEstimate as TicketEstimate
 from .umbrella_contract import UmbrellaContract as UmbrellaContract
 from .daily_recap import DailyRecap as DailyRecap
 from .daily_recap import RecapBrain as RecapBrain

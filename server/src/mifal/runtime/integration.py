@@ -407,6 +407,13 @@ async def _advance(rt: Runtime, number: int) -> str:
         return str(st.get("phase") or "")
     phase = str(st.get("phase") or "subs")
     branch = str(st.get("branch") or branch_name(number))
+    if st.get("autonomous") is True:
+        from . import umbrella_money  # late: it imports this module
+
+        try:
+            umbrella_money.pass_(rt, number)  # #1529: the estimates, the overruns and the notes
+        except Exception:  # noqa: BLE001 - bookkeeping: the next pass repeats it
+            log.warning("umbrella %s: the money pass failed", number, exc_info=True)
     if phase == "subs":
         phase = await _phase_subs(rt, number, st, branch)
     if phase == "pr":
@@ -458,6 +465,9 @@ async def _phase_subs(rt: Runtime, number: int, st: dict[str, Any], branch: str)
             await umbrella_contract.on_pass(rt, number, branch)  # #1527: the lock, accepted changes, the start comparison
         except Exception:  # noqa: BLE001 - the contract must not stop the flow of the umbrella
             log.warning("umbrella %s: the contract pass failed", number, exc_info=True)
+        open_subs = await _open_subs(rt, number)  # the pass may have opened tickets
+    if st.get("autonomous") is True and _contract_pending(rt, number, st, branch):
+        return "subs"  # #1529: the tickets the contract lists are not all open yet: no final PR in between
     from . import never_ask  # late: it imports this module
 
     if open_subs and all(merged_into_branch(rt.index, n, branch) or never_ask.is_set_aside(rt.engine, n) for n in open_subs):
@@ -465,6 +475,16 @@ async def _phase_subs(rt: Runtime, number: int, st: dict[str, Any], branch: str)
     if not open_subs and is_autonomous(rt.engine, number) and sub_numbers(rt.engine, number):
         return _set_phase(rt, number, st, "pr")  # every ticket was closed ("nothing to do"): the final phase looks at what merged
     return "subs"
+
+
+def _contract_pending(rt: Runtime, number: int, st: dict[str, Any], branch: str) -> bool:
+    """The contract ticket is in the shared branch but the missing tickets of its contract are not all opened (#1529)."""
+    from . import umbrella_contract  # late: it imports this module
+
+    ticket = st.get("contract_ticket")
+    if not isinstance(ticket, int) or not merged_into_branch(rt.index, ticket, branch):
+        return False
+    return not umbrella_contract.read(rt.engine, number).get("opened_done")
 
 
 def _pr_body(rt: Runtime, number: int, branch: str, subs: list[int], goal: str) -> str:

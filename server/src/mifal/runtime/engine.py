@@ -160,6 +160,7 @@ from . import origin, port_blocks
 from .parts_sync import PartsSync
 from ..schemas.run_origin import ActorAction, ReplanOf
 from . import umbrella as umbrella_mod
+from . import umbrella_money
 from .sync import Syncer, apply_issue, pick_default_workflow
 
 log = logging.getLogger("mifal.runtime")
@@ -1945,9 +1946,11 @@ class Runtime:
             stacking[(r.ticket, r.seq)] = blocker
             return False
 
+        money = umbrella_money.Gate(self, rows)  # #1529: an autonomous umbrella at its limit holds runs that have not started
+
         candidates = [
             r for r in active
-            if (r.ticket, r.seq) not in self._run_tasks and not gated(r)
+            if (r.ticket, r.seq) not in self._run_tasks and not gated(r) and not money.holds(r)
             and not (limited and r.kind != "verify" and (not r.started_at or r.kind == "umbrella"))
             and not (r.kind != "verify" and r.ticket.isdigit() and self.merge_stage_active(int(r.ticket)))  # the stage owns the worktree
             and not (r.kind == "verify" and deploys_paused and not any(s.status == "succeeded" and s.node_id == "deploy" for s in r.steps))

@@ -444,7 +444,7 @@ def test_the_log_route_answers_with_the_toggle_off(client):
     r = client.get("/api/repos/test/umbrella/5/log")
     assert r.status_code in (200, 503)
     if r.status_code == 200:
-        assert r.json() == {"autonomous": False, "limit_usd": None, "entries": []}
+        assert r.json() == {"autonomous": False, "limit_usd": None, "spent_usd": None, "estimates": [], "entries": []}
     assert client.get("/api/repos/nope/umbrella/5/log").status_code == 404
 
 
