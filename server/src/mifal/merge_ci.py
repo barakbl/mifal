@@ -437,8 +437,22 @@ class CiRecovery:
 
     # ---- the failed checks ----------------------------------------------------------------
 
+    async def _excusable(self, head: str, scan: CiScan) -> bool:
+        """#1527: a sub-PR into an umbrella branch (never the final PR) may merge when CI is red only on the contract tests of
+        other tickets: the tests came from a JUnit report, and every failing check is a test job of that one run."""
+        from .runtime import integration  # late: it imports this package
+
+        if not integration.is_branch(getattr(self.s.req, "base", None)) or scan.source != "junit" or scan.run_id is None:
+            return False
+        try:
+            checks = await asyncio.to_thread(self.hub.list_checks, head)
+        except GitHubError:
+            return False
+        tests = {c.name for c in mm.test_jobs(checks)}
+        return all(c.name in tests and run_id_in(c.url) == scan.run_id for c in checks if c.state == "failure")
+
     async def on_failed(self, pr: GhPr, head: str, detail: str, auto: bool) -> str:
-        """The required checks failed on `head`. "rerun": failed jobs were rerun, keep waiting. "wait": other jobs of the
+        """The required checks failed on `head`. "excused" (#1527): only other tickets' contract tests failed in a sub-PR of an umbrella, which may merge. "rerun": failed jobs were rerun, keep waiting. "wait": other jobs of the
         run still run (or GitHub says the run is already running), nothing is rerun yet. Raises `CiFailure`."""
         scan = await self.scan(head)
         st = _state(self.engine, self.number, head)
@@ -450,6 +464,9 @@ class CiRecovery:
             if not kept:
                 self.s.ci = {"test_ids": scan.failed, "job": scan.job, "run_url": scan.run_url, "excerpt": scan.excerpt,
                              "triage": "only the contract tests of other tickets failed"}
+                if await self._excusable(head, scan):
+                    mm.CONTRACT_EXCUSED.add((self.number, head))  # the next look at the PR lets it into the umbrella branch
+                    return "excused"
                 raise CiFailure("checks_unmapped", "CI failed only on contract tests of other tickets, which are red until those "
                                 f"tickets are done: {', '.join(scan.failed[:10])}")
             scan.failed = kept

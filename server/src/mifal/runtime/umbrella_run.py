@@ -240,6 +240,7 @@ class UmbrellaExecutor:
         number = int(r.ticket)
         subs = inspector.subs_of(self.rt, number, r)
         siblings = inspector.sibling_lines(self.rt, subs)
+        asked = {q.id for q in umbrella_contract.requests_of(self.env.engine, number, "waiting")}  # the ones the prompt shows
         prompt = inspector.wake_prompt(
             inspector.read_text(self.paths, r, inspector.MAP), inspector.read_text(self.paths, r, inspector.JOURNAL),
             events, siblings, umbrella_contract.request_section(self.env.engine, number),
@@ -251,7 +252,7 @@ class UmbrellaExecutor:
             self._event("info", f"Usage limit: the wake-up waits ({exc})")
             self._save()
             return  # the events stay unprocessed; `watch` wakes the run again once the limit is over
-        await self._settle_contract(number, out)
+        await self._settle_contract(number, out, asked)
         summary = f"{len(events)} event(s)"
         sent: list[str] = []
         skipped: list[str] = []
@@ -293,14 +294,14 @@ class UmbrellaExecutor:
         inspector.mark_processed(self.paths, r, len(events))
         self._end(step, "succeeded", f"{summary}; {len(sent)} thing(s) done")
 
-    async def _settle_contract(self, number: int, out: InspectorOutput | None) -> None:
+    async def _settle_contract(self, number: int, out: InspectorOutput | None, asked: set[str]) -> None:
         """#1527: record the answers to the waiting contract change requests (no answer, or a failed call, is a refusal: the
         contract stays), then write the accepted ones; each decision goes to the umbrella log with both texts and the reason."""
         from .. import autonomous  # late: it imports the runtime
 
-        if not umbrella_contract.requests_of(self.env.engine, number, "waiting"):
+        if not asked:
             return
-        done = umbrella_contract.settle(self.env.engine, number, out.contract_decisions if out is not None else [])
+        done = umbrella_contract.settle(self.env.engine, number, out.contract_decisions if out is not None else [], asked)
         for q in done:
             if q.state == "refused":
                 autonomous.log_event(

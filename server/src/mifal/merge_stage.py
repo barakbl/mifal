@@ -214,6 +214,19 @@ def _cap(text: str, limit: int = _DETAIL_CAP) -> str:
 
 
 class MergeStage:
+    async def _contract_back(self, wt: Any) -> None:
+        """#1527: a Coder's work in the merge stage of an autonomous umbrella's ticket keeps the contract files as locked."""
+        from .runtime import umbrella_contract  # late: it imports the integration module
+
+        try:
+            back = await asyncio.to_thread(
+                umbrella_contract.put_back, self.engine, self.rt.index, self.rt.ports.git, self.req.number, wt)
+        except Exception as exc:  # noqa: BLE001 - a broken contract must not stop the merge line
+            log.warning("contract put-back failed for #%s: %s", self.req.number, exc)
+            return
+        if back:
+            log.info("contract files put back for #%s: %s", self.req.number, ", ".join(back))
+
     def __init__(self, rt: Any, req: StageRequest) -> None:
         self.rt = rt
         self.req = req
@@ -595,6 +608,7 @@ class MergeStage:
                     conflicted = left
                     all_conflicted.update(left)
                     continue
+                await self._contract_back(wt)
                 if self.rebuilding:
                     await self._git(git.commit_all, wt, f"Merge origin/{base} (mifal merge stage)")
                     conflicted = []
@@ -984,6 +998,7 @@ class MergeStage:
             self._step(CHECKS_STEP, "running", f"Red: {_cap(failure.splitlines()[0], 160)}; the Coder fixes it.")
             files = await self._git(git.changed_files, wt, f"origin/{base}")
             await self._resolve(files, base, rounds + attempt + 1, n, fix=failure)
+            await self._contract_back(wt)
             await self._git(git.commit_all, wt, "Fix local checks after the conflict resolution (mifal merge stage)")
             fixed = True
         if fixed:
@@ -1127,6 +1142,7 @@ class MergeStage:
             self._step(step, "running", f"Round {round_no}: tests from {names} fail after the rebase.")
             try:
                 await self._fix_round(round_no, suffix, base, output, context)
+                await self._contract_back(wt)
                 await self._git(git.commit_all, wt, "Fix tests after rebase (mifal merge stage)")
                 self._record_own(await self._git(git.rev_parse, "HEAD", wt))
             except StageFailed as exc:
@@ -1604,6 +1620,10 @@ class MergeStage:
                                        "GitHub says the run is still running; the failed jobs are rerun when it completes.")
                         wait.idle_deadline = time.monotonic() + mm._CHECKS_IDLE_S  # the wait is progress
                         self._expire(wait, "Still waiting for the other CI jobs; merge again when CI finishes.")
+                        await asyncio.sleep(mm._WAIT_INTERVAL_S)
+                        continue
+                    if verdict == "excused":  # #1527: the next look lets the head through the CI gate
+                        self._step("Checks", "running", "CI is red only on the contract tests of other tickets; they are left out.")
                         await asyncio.sleep(mm._WAIT_INTERVAL_S)
                         continue
                     if verdict == "rerun":

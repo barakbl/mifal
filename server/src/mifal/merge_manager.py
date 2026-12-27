@@ -671,6 +671,11 @@ def _record_pr(project: Project, engine: Engine, number: int, pr: GhPr, bus: Any
             bus.run(r.ticket, r.seq)
 
 
+#: #1527: (ticket, head) of a sub-PR into an umbrella branch whose CI is red only on other tickets' contract tests (set by the
+#: merge stage's CI recovery after it read the report); `_decide` lets that head through the CI gate, nothing else.
+CONTRACT_EXCUSED: set[tuple[int, str]] = set()
+
+
 def _decide(
     gh: GitHub, engine: Engine, rules: MergeRules, number: int, pr_number: int, run_seq: int, level: str,
     author: str | None = None, project: Project | None = None, bus: Any = None, stage: bool = False,
@@ -770,9 +775,12 @@ def _decide(
         return out("needs_review", "The review mark was withdrawn."), False  # read again just before merging
     accepted = ""
     if (gate := _ci_gate(gh, engine, rules, pr.head_sha, known_heads)) is not None:
-        if gate[0] != "merged":
+        if gate[0] == "checks" and (number, pr.head_sha) in CONTRACT_EXCUSED and integration.is_branch(pr.base):
+            accepted = "CI is red only on contract tests of other tickets (#1527); they are red until those tickets are done"
+        elif gate[0] != "merged":
             return out(gate[0], gate[1]), False
-        accepted = gate[2]
+        else:
+            accepted = gate[2]
     from . import base_health  # imports this module
 
     red = base_health.paused(gh, engine, rules)  # the last gate: every path that merges comes here

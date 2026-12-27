@@ -294,3 +294,64 @@ def test_a_coder_that_edits_a_contract_test_gets_the_original_back_and_its_own_p
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+def test_a_symlink_in_place_of_a_locked_test_is_never_written_through(tmp_path, monkeypatch):
+    async def main():
+        h, out, (a, _), worktree = await started(tmp_path, monkeypatch)
+        assert take_lock(h, out, worktree)
+        secret = tmp_path / "outside.txt"
+        secret.write_text("keep me")
+        move = worktree / "tests/test_move.py"
+        move.unlink()
+        move.symlink_to(secret)
+        assert uc.put_back(h.engine, h.rt.index, h.rt.ports.git, a, worktree) == ["tests/test_move.py"]
+        assert secret.read_text() == "keep me" and not move.is_symlink() and move.read_text() == RED
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_other_tickets_new_tests_are_ignored_not_imported_and_the_contract_ticket_leaves_all_new_ones_out(tmp_path, monkeypatch):
+    async def main():
+        h, out, (a, b), worktree = await started(tmp_path, monkeypatch)
+        # before the lock: the contract ticket reads the contract from its worktree and leaves out every `new` promise
+        assert uc.runner_flags(h.engine, out.contract_ticket, worktree) == (["tests/test_move.py"], [])
+        assert take_lock(h, out, worktree)
+        assert uc.runner_flags(h.engine, b, worktree) == (["tests/test_move.py"], [])  # b does not own C1: never imported
+        assert uc.runner_flags(h.engine, a, worktree) == ([], [])  # a owns it; C2 stays green
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_request_that_came_in_after_the_prompt_keeps_waiting_and_unchanged_tests_are_not_sent(tmp_path, monkeypatch):
+    async def main():
+        h, out, (a, b), worktree = await started(tmp_path, monkeypatch)
+        assert take_lock(h, out, worktree)
+        ask(h, out, a, "A note can be moved to a folder", "wording", TEST)
+        asked = {q.id for q in uc.requests_of(h.engine, out.umbrella, "waiting")}
+        ask(h, out, b, "Notes still list, newest first", "wording", "def test_list():\n    assert 2 == 2\n")
+        done = uc.settle(h.engine, out.umbrella, [], asked)
+        assert [d.ticket for d in done] == [a]
+        assert [q.ticket for q in uc.requests_of(h.engine, out.umbrella, "waiting")] == [b]
+        # a ticket that left the locked tests as they are sends the text only
+        got = uc.proposals(h.engine, a, [ContractChange(promise="C1", new_text="x", why="y")], worktree)
+        (worktree / "tests/test_move.py").write_text(RED)
+        assert uc.proposals(h.engine, a, [ContractChange(promise="C1", new_text="x", why="y")], worktree)[0][1] == {}
+        assert got[0][1] == {}  # the worktree still held the locked text then, too
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_brief_of_a_work_ticket_names_its_promises_and_how_to_ask(tmp_path, monkeypatch):
+    async def main():
+        h, out, (a, _), worktree = await started(tmp_path, monkeypatch)
+        assert take_lock(h, out, worktree)
+        text = uc.brief_section(h.engine, a)
+        assert "C1" in text and "contract_changes" in text and "tests/test_move.py" in text
+        assert uc.brief_section(h.engine, 999_999) == ""
+        await h.rt.stop()
+
+    asyncio.run(main())

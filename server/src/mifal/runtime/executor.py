@@ -4087,6 +4087,8 @@ class RunExecutor(StepTimeMixin):
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             issue_change=self._step_change.pop(step.id, ""), unfinished_tests=self._earlier_unfinished(step, role),
             findings=findings, feedback=self._feedback_brief(),
+            umbrella_contract_section=(
+                await asyncio.to_thread(umbrella_contract.brief_section, env.engine, int(r.ticket)) if role == "coder" and r.ticket.isdigit() else ""),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
             autonomy=self._autonomy() if planner else 3, plan_md=self._latest_plan_md() if role == "reviewer" else "",
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
@@ -4863,7 +4865,8 @@ class RunExecutor(StepTimeMixin):
             return
         try:
             asks = step.handoff.contract_changes if step.handoff is not None else []
-            kept = await asyncio.to_thread(umbrella_contract.proposals, engine, issue.number, asks, self.worktree) if asks else []
+            kept = await asyncio.to_thread(
+                umbrella_contract.proposals, engine, issue.number, asks, self.worktree, git, self.record.base_sha) if asks else []
             back = await asyncio.to_thread(
                 umbrella_contract.put_back, engine, self.env.index, git, issue.number, self.worktree, self.record.base_sha)
             if kept:
@@ -4928,11 +4931,18 @@ class RunExecutor(StepTimeMixin):
             await self._take_spec_shots(step, outcome)  # #953
         return outcome
 
+    def _chained_test_command(self) -> bool:
+        """#1527: the repo's test command runs more than one command (`a && b`): when the first fails the rest never ran, so a
+        failure of the first is never turned into a pass."""
+        prof = self._profile()
+        cmd = prof.commands.get("test") if prof is not None else None
+        return cmd is not None and any(x in cmd.command for x in ("&&", "||", ";", "\n"))
+
     def _left_out_promises(self) -> list[Any]:
         """#1527: the promises whose tests this ticket's Run tests leaves out (other tickets' red ones); [] without a contract."""
         issue = self.record.issue
         try:
-            got = umbrella_contract.split(self.env.engine, issue.number, lambda n: True) if issue is not None else None
+            got = umbrella_contract.split(self.env.engine, issue.number, lambda n: True, self.worktree) if issue is not None else None
         except Exception as exc:  # noqa: BLE001
             log.warning("contract split failed: %s", exc)
             return []
@@ -4942,7 +4952,20 @@ class RunExecutor(StepTimeMixin):
         """#1527: after a pass, run the checks of the ticket's own promises (and, in the contract ticket, the rules of the file).
         A promise that is not met fails the step; one that can't be checked, or is for a person, is only named."""
         issue = self.record.issue
-        if outcome != "pass" or issue is None:
+        if issue is None:
+            return outcome
+        if outcome != "pass":  # the contract ticket's own rules are named also when its tests are red
+            try:
+                parent = await asyncio.to_thread(integration.parent_of, self.env.engine, issue.number)
+                if parent is not None and integration.state(self.env.engine, parent).get("contract_ticket") == issue.number \
+                        and await asyncio.to_thread(umbrella_contract.umbrella_for, self.env.engine, issue.number) is not None:
+                    if errors := await self._contract_file_errors(parent):
+                        text = "Contract: " + "\n".join(errors)
+                        step.summary = f"{step.summary} · {text}" if step.summary else text
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                log.warning("contract rules failed for %s: %s", issue.number, exc, exc_info=True)
             return outcome
         try:
             return await self._contract_checks_core(step, outcome, issue.number)
@@ -5201,7 +5224,10 @@ class RunExecutor(StepTimeMixin):
             request.env = {**request.env, spec_review.SHOTS_ENV: str(self.run_dir / spec_review.SHOTS_DIR)}
         left = self._left_out_promises() if kind == "test" else []
         if left:  # #1527: other tickets' contract tests are red until those tickets are done
-            skip = " ".join(f"--deselect {shlex.quote(v)}" for c in umbrella_contract.left_out(left) for v in _suffixes(c))
+            ignore, deselect = umbrella_contract.runner_flags(env.engine, r.issue.number, self.worktree) if r.issue is not None else ([], [])
+            skip = " ".join(
+                [f"--ignore {shlex.quote(v)}" for c in ignore for v in _suffixes(c)]  # never imported: no collection error
+                + [f"--deselect {shlex.quote(v)}" for c in deselect for v in _suffixes(c)])
             request.env = {**request.env, "PYTEST_ADDOPTS": f"{request.env.get('PYTEST_ADDOPTS', '')} {skip}".strip()}
         started = datetime.now(timezone.utc)
         nothing_ran = ""  # #1498: why no test ran (pytest's exit code 5), "" when one did
@@ -5235,7 +5261,9 @@ class RunExecutor(StepTimeMixin):
             result.failed_tests = failed_ids(result, step_dir)
             if left and result.failed_tests:
                 kept = umbrella_contract.drop_left_out(result.failed_tests, left)
-                if not kept:  # only other tickets' contract tests failed: this ticket is not held by them
+                tail = str(result.details.get("output_tail") or "")
+                broken = "error during collection" in tail or "Interrupted" in tail or self._chained_test_command()
+                if not kept and not broken:  # only other tickets' contract tests failed: this ticket is not held by them
                     result = result.model_copy(update={
                         "status": "pass", "failed_tests": None, "category": None,
                         "summary": "Only contract tests of other tickets failed; they are left out"})
