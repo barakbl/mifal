@@ -621,6 +621,7 @@ def _ci_seen(engine: Engine) -> bool:
 
 def _ci_gate(
     gh: GitHub, engine: Engine, rules: MergeRules, head: str, known_heads: Iterable[str] = (),
+    excused: frozenset[str] = frozenset(),
 ) -> tuple[str, str, str] | None:
     """A merge needs finished checks on the exact head when the repo has CI (docs/merge-stage.md). Returns None when
     there is no CI to wait for, else (kind, detail, accepted check names): `pending` and `checks` stop the merge, and
@@ -646,6 +647,8 @@ def _ci_gate(
     if not checks:
         return "pending", f"Waiting for CI to start on {short}.", ""
     failed = [c for c in checks if c.state == "failure"]
+    waived = [c for c in failed if c.name in excused]  # #1527: red only on other tickets' contract tests
+    failed = [c for c in failed if c.name not in excused]
     if failed:
         return "checks", f"CI failed: {_names(failed)}.", ""
     running = [c for c in checks if c.state == "pending"]
@@ -656,6 +659,9 @@ def _ci_gate(
     missing = [n for n in rules.required_checks if n in base_names and n not in have]
     if missing:
         return "pending", f"Waiting for required checks on {short}: {', '.join(missing)} (not started).", ""
+    if waived:
+        return "merged", "", (f"{_names([c for c in checks if c not in waived])} on {short}; {_names(waived)} red only on "
+                              "contract tests of other tickets (#1527), which are red until those tickets are done")
     return "merged", "", f"{_names(checks)} on {short}"
 
 
@@ -669,6 +675,11 @@ def _record_pr(project: Project, engine: Engine, number: int, pr: GhPr, bus: Any
     if bus is not None:
         for r in changed:
             bus.run(r.ticket, r.seq)
+
+
+#: #1527: (ticket, head) of a sub-PR into an umbrella branch whose CI is red only on other tickets' contract tests (set by the
+#: merge stage's CI recovery after it read the report); `_decide` lets that head through the CI gate, nothing else.
+CONTRACT_EXCUSED: dict[tuple[int, str], frozenset[str]] = {}  # (ticket, head) -> the failed checks that are only other tickets' contract tests (#1527)
 
 
 def _decide(
@@ -726,6 +737,7 @@ def _decide(
     if replaced is not None:
         auto = False  # a run replaced the PR's head: a person looks at it, whatever the risk
     into_branch = integration.is_branch(pr.base) and not integration.is_branch(pr.head)  # a sub-PR into `mifal/umbrella-N`
+    excused = CONTRACT_EXCUSED.get((number, pr.head_sha), frozenset()) if into_branch else frozenset()  # #1527
     if into_branch:
         auto = replaced is None  # its reviews passed (the run succeeded); the final PR gets the rules, the net and the mark
         trusted = True
@@ -761,7 +773,8 @@ def _decide(
         return out("needs_review", hold), False  # issue #622: autonomy 3, high-risk decisions the owner has not approved
     if stage:
         read = gh.list_checks(pr.head_sha) if pr.mergeable_state == "unstable" and not no_wait else None  # one read for both
-        if not conflicted and pr.mergeable_state not in ok_states and not (read and _only_optional_not_green(pr, read)):
+        if not conflicted and pr.mergeable_state not in ok_states and not (read and _only_optional_not_green(pr, read)) \
+                and not (excused and pr.mergeable_state == "unstable"):  # #1527: the CI gate below checks what is excused
             kind, detail = _blocker(gh, pr, read)
             if kind not in ("behind", "pending"):  # the stage rebases a branch that is behind and waits for CI
                 return out(kind, detail), False
@@ -770,13 +783,14 @@ def _decide(
                                   "(all tests run at the gate)."), False
         return out("merging", "Merging: rebases if needed, waits for the GitHub checks, then merges."), False
     read = gh.list_checks(pr.head_sha) if pr.mergeable_state == "unstable" and not no_wait else None
-    if pr.mergeable_state not in ok_states and not (read and _only_optional_not_green(pr, read)):
+    if pr.mergeable_state not in ok_states and not (read and _only_optional_not_green(pr, read)) \
+            and not (excused and pr.mergeable_state == "unstable"):  # #1527: the CI gate below checks what is excused
         kind, detail = _blocker(gh, pr, read)
         return out(kind, detail), False
     if needs_mark and not _mark_holds(review_marks(engine).get(number), pr, run_seq):
         return out("needs_review", "The review mark was withdrawn."), False  # read again just before merging
     accepted = ""
-    if not no_wait and (gate := _ci_gate(gh, engine, rules, pr.head_sha, known_heads)) is not None:
+    if not no_wait and (gate := _ci_gate(gh, engine, rules, pr.head_sha, known_heads, excused)) is not None:
         if gate[0] != "merged":
             return out(gate[0], gate[1]), False
         accepted = gate[2]

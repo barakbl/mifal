@@ -145,6 +145,8 @@ class BriefContext:
     issue_change: str = ""
     #: #1329 (coder steps): the Coder's earlier round ended while its tests still ran
     unfinished_tests: bool = False
+    #: #1527 (coder steps): the promises and locked files of a ticket of an autonomous umbrella, and how to ask for a change
+    umbrella_contract_section: str = ""
     #: issue #218 (coder steps): the workflow has a `test` check after the Coder, which runs the full suite
     test_after_coder: bool = False
     #: issue #206 (planner steps): the other mifal tickets in flight (open PRs and active runs), newest first
@@ -1879,6 +1881,8 @@ def _step_section(ctx: BriefContext) -> str:
         contract = _STEP_CONTRACT[ctx.role].format(base=ctx.run.base_sha or "HEAD~1")
         if ctx.role == "coder":
             contract += "\n\n" + HANDOFF_REQUEST
+            if ctx.umbrella_contract_section:
+                contract += "\n\n" + ctx.umbrella_contract_section
             if ctx.issue is not None and flaky.is_fix_ticket(ctx.issue.title, ctx.issue.body):
                 contract += "\n\n" + FLAKY_CAUSE_REQUEST
     return "\n".join(lines) + f"\n\n{contract}"

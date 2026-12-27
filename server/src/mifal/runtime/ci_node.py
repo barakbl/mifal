@@ -81,12 +81,13 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
     minutes = (node.wait_max_min if isinstance(node, CheckNode) else None) or rules.checks_max_wait_min
     worktree = env.project.root / r.worktree
     branch = r.branch or f"mifal/issue-{r.issue.number}"
-    denv = DeliverEnv(paths=ex.paths, git=git, github=gh, emit=ex._event)
+    denv = DeliverEnv(paths=ex.paths, git=git, github=gh, emit=ex._event, before_commit=ex.contract_before_commit)
 
     # ---- push, and open the PR as a draft --------------------------------------------------------
     moved = False
     await ci_failures.refresh(ex, final=True)  # #1481: failures of an early-ended CI step that came in while the Coder worked
     async with env.git("pushing a run"):
+        await ex.contract_before_commit()  # #1527
         sha = await _call(git.commit_all, worktree, branch_commit_message(r.issue.number, r.issue.title, FINAL_DETAIL))
         if sha:
             ex._event("git.commit", f"Committed leftover changes {sha[:7]}", sha=sha)
@@ -507,6 +508,8 @@ async def _wait(
             settle = None
             if all(c.state == "success" for c in sel):
                 return await _green(ex, step, number, head, local_head, failed_before, checks)
+            if await _only_other_contract_tests(ex, step, number, head, failed_before, sel):
+                return await _green(ex, step, number, head, local_head, failed_before, checks)
             outcome = await _red(ex, step, number, head, sel, rerun_flaky, failed_before, unread, flaky_, deadline)
             if outcome == "wait":
                 settle = (_snapshot(sel), _clock())
@@ -766,6 +769,36 @@ async def _changed_or_older(ex: "RunExecutor", worktree: Any, head_ref: str, bas
         before = await _call(git.show_file, base_ref, path, worktree) if base_ref else None
         return "changed" if before is None or stability.test_code(before, tid) != code else "older"
     return None
+
+
+async def _only_other_contract_tests(
+    ex: "RunExecutor", step: StepRecord, number: int, head: str, failed_before: dict[str, int], sel: list[GhCheck],
+) -> bool:
+    """#1527: CI is red only because of the contract tests of other tickets of an autonomous umbrella (red until those tickets
+    are done). True only when every failing test is one of them and no failed job is left unexplained (a lint job, a build)."""
+    from . import umbrella_contract
+
+    left = await asyncio.to_thread(umbrella_contract.left_out_of, ex.env.engine, number, ex.worktree)
+    if not left:
+        return False
+    read = await _read(ex, head, failed_before)
+    ids = list(read.failed_now)
+    if read.unreadable or read.unreadable_jobs or not ids or umbrella_contract.drop_left_out(ids, left):
+        return False
+    if any(umbrella_contract.collection_error_of(i, left) for i in ids):
+        # pytest stopped at the import error, so no other test ran and green cannot be said. It is not the Coder's to fix:
+        # stop without a Coder round until that ticket lands.
+        why = ("CI cannot run: a contract test of another ticket fails at collection (" + ", ".join(sorted(ids)[:5])
+               + "). It stops pytest, so nothing else was tested. Re-run CI after that ticket is in the branch.")
+        step.summary = why
+        ex._event("error", why, step=step.id)
+        ex._save(step)
+        raise RunFailure("step_error", why, step.id)
+    run_id = read.scan.run_id  # only the one Actions run was read: a failing check of another run or a status is unexplained
+    if run_id is None or any(merge_ci.run_id_in(c.url) != run_id for c in sel if c.state == "failure"):
+        return False
+    ex._event("info", "CI is red only on the contract tests of other tickets: " + ", ".join(sorted(ids)[:10]), step=step.id)
+    return True
 
 
 async def _red(

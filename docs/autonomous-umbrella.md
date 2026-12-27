@@ -56,4 +56,29 @@ The rest of this page is built by the later tickets of #1522. What is there now:
 - **Picked tests, always.** A work ticket runs only the tests near its change, also in a repo where GitHub does not run all tests later. First by the umbrella's `tests` list (`[{paths, run}]` in the stored state, `integration.test_list`; the contract fills it, empty until then), else with today's picking, else the repo's test command (docs/repo-knowledge.md, "Local tests").
 - **No wait for GitHub's checks** when a work ticket merges into the shared branch (docs/merge-stage.md, "Integration branches"). The final PR still waits for them.
 
-Not built yet: "never ask", the contract file and its checks, the estimates and the limit, the gate (which runs the kept steps and all tests) and the owner's page. Until the gate is built, nothing runs the steps that wait for it.
+## The contract file, its checks and the lock (#1527)
+
+Code: `server/src/mifal/runtime/umbrella_contract.py`. Not the API contract of a ticket (`contract_check.py`).
+
+- **Reading.** `docs/contract/<umbrella>/contract.yaml`. A mistake is named with its line and what to write (`contract.yaml line 7: C2 kind is "old". Write kind: new or kind: stays`); all mistakes come at once.
+- **Results.** mifal runs each check on a commit of the shared branch and stores one result per promise, for that commit only:
+
+  | Result | When |
+  |---|---|
+  | `met` | the check passed and at least one test ran |
+  | `not_met` | the test failed, or the code it imports is not there yet |
+  | `not_checked` (with the reason) | the file is missing, no command fits, no test ran or all were skipped, a timeout, exit code 5, the install failed |
+  | `person` | the check is `person: ...`; nothing runs and it never counts as met |
+
+- **The comparison, once at the start** (when the lock is taken): each `new` promise that is already green and each `stays` promise that is red go to the log (kind `contract`), with what could not be checked.
+- **Two rules by code**, in the tests step of the contract ticket: every promise has a ticket, and every ticket it names is a ticket of this umbrella. A missing or unreadable file fails that step, and its Coder gets the errors.
+- **The lock.** When the contract ticket is in the shared branch, mifal keeps the text and hash of the contract file and of every test it names. Before each commit of a work ticket (the step commit, a leftover commit at the end of a run, a CI fix) it writes changed or deleted ones back, and the step says "Contract files put back: ...". A renamed test: the original comes back, the renamed copy stays as the Coder's own file. Helpers and fixtures a contract test uses are **not** locked.
+- **Asking for a change.** A Coder puts `contract_changes: [{promise, new_text, why}]` in its handover and goes on. The flight inspector answers in `contract_decisions` (a request with no answer is refused). When accepted, mifal changes only the `text` value, copies the Coder's version of the test, commits, pushes, and takes a new lock; the log gets the old text, the new text and the reason. A push that fails is finished at the next pass. A change is refused when the test changed in the contract since the request.
+- **In a work ticket,** the tests step also runs the checks of the ticket's own promises (`not_met` fails the step; `not_checked` and `person` are only named). The contract tests of other tickets are left out of the tests step and of the CI step, because they are red until those tickets are done.
+- **Where it is left out.** pytest gets `--ignore` for a file only other tickets' promises name (so it is never imported: a test of code that is not written yet would stop the whole run at collection) and `--deselect` for a test in a file that the ticket's own or a green promise also uses. The contract ticket has no lock yet: its tests step leaves out every `new` promise, read from its own worktree, and the two rules run also when its tests are red. A chained command (`a && b`) is run one `&&` segment at a time, with a leading `cd`/`export` carried onto the later segments; the failure is turned into a pass only when every red segment names only left-out tests. A timeout, an interruption or a red segment that names no test stays the ticket's failure.
+- **The merge line.** A sub-PR into the umbrella branch (never the final PR) whose CI is red only on other tickets' contract tests, read from the JUnit report of one run with every failing check a test job of it, may merge (`CiRecovery.on_failed` answers `excused`; `mm.CONTRACT_EXCUSED`). Otherwise two tickets with `new` promises would hold each other. A red shard is not judged while other jobs still run: the JUnit report comes from the last job, so the stage waits for it. **A collection error is never excused**: pytest then runs no test at all, so the CI step stops without a Coder round (`step_error`) and the merge line fails with `checks_unmapped` until that ticket is in the branch. So a contract test imports the code under test inside the test function, not at module level; this is a rule for whoever writes the contract (not yet checked by code). This works only when the umbrella branch does not require the check on GitHub.
+- **Commits.** The put-back also runs before the CI step's leftover commit and the merge stage's Coder commits (conflict fix, local-check fix, test fix). A link (a symlink) in place of a locked file, or above it, is removed and never written through.
+- **The brief.** A Coder of a work ticket gets a section with the ticket's promises, the locked files and the `contract_changes` shape. The inspector sees the diff of each proposed test against the locked one; a diff over 6000 characters is not sent (the ask is the text only).
+- **Known gaps:** a locked file that the base branch changed legitimately is put back to the lock's text; the Planner's brief has no contract section.
+
+Not built yet: "never ask", the estimates and the limit, the gate (which runs the kept steps and all tests) and the owner's page. Until the gate is built, nothing runs the steps that wait for it.

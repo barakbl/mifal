@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,6 +47,7 @@ class DeliverEnv:
     github: GitHub | None
     emit: Callable[..., None]  # (type, message, **data)
     risk_rules: RiskRules | None = None  # the repo's rules for the risk from the diff; None or mode off: not scored
+    before_commit: Callable[[], Awaitable[None]] | None = None  # #1527: the contract files go back before a leftover commit
     autonomy: int = 3  # issue #622: at 3 the PR lists the high-risk decisions as "needs your approval before merge"
 
 
@@ -595,6 +596,8 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str, pushed_h
     worktree = env.paths.project.root / record.worktree
     branch = record.branch or issue_branch(n)
 
+    if env.before_commit is not None:
+        await env.before_commit()
     sha = await _call(git.commit_all, worktree, branch_commit_message(n, issue_title, FINAL_DETAIL))
     if sha:
         env.emit("git.commit", f"Committed leftover changes {sha[:7]}", sha=sha)

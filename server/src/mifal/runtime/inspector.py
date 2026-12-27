@@ -219,6 +219,10 @@ def sub_facts(rt: Runtime, number: int) -> dict[str, Any]:
     outside = run.where_to_look.outside_plan if run.where_to_look is not None else None
     if outside:
         facts["outside"] = sorted(outside)
+    from . import umbrella_contract  # late: it imports the integration module
+
+    if umbrella_contract.umbrella_for(rt.engine, number) is not None and (waiting := umbrella_contract.waiting_for(rt.engine, number)):
+        facts["contract_change"] = {"promises": sorted(waiting)}  # #1527: a Coder asks to change a promise
     if run.pr is not None and run.pr.state == "merged":
         facts["end"] = {"state": "merged", "pr": run.pr.number}
     elif run.status == "failed":
@@ -285,6 +289,8 @@ def _candidates(n: int, f: dict[str, Any], facts: dict[int, dict[str, Any]]) -> 
     hit = {k: v for k, v in hit.items() if v}
     if hit:
         out.append(("outside_plan", {"files": outside, "siblings": hit}))
+    if f.get("contract_change") is not None:
+        out.append(("contract_change", f["contract_change"]))
     if f.get("end") is not None:
         out.append((f["end"]["state"], f["end"]))
     return out
@@ -366,10 +372,11 @@ def map_prompt(subs: list[tuple[int, str, str, list[str], int]]) -> str:
     return "\n".join(lines)
 
 
-def wake_prompt(map_md: str, journal: str, events: list[dict[str, Any]], siblings: list[str]) -> str:
+def wake_prompt(map_md: str, journal: str, events: list[dict[str, Any]], siblings: list[str], contract: str = "") -> str:
     return "\n".join([
         "## Map", map_md or "(none yet)", "", "## Journal (latest entries)", journal[-4000:] or "(empty)", "",
         "## Siblings now", *siblings, "", "## New events", render_events(events), "",
+        *([contract, ""] if contract else []),
         "Decide what, if anything, a sibling needs to hear. Fill `journal` either way.",
     ])
 

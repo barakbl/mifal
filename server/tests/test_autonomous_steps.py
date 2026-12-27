@@ -85,16 +85,21 @@ def test_a_workflow_file_without_the_field_loads_with_the_default(tmp_path):
 # ---- the umbrella's state (pure) -------------------------------------------------------------------------------
 
 
+def locked(tests):
+    """The state of an umbrella whose contract is locked (#1527): the `tests` list sits in the locked contract."""
+    return {"lock": {"commit": "abc", "contract": {"promises": [], "tests": tests}, "files": {}}}
+
+
 def test_the_test_list_drops_what_is_not_a_path_list_and_a_command(tmp_path):
     h = Harness(tmp_path)
-    assert integration.test_list(h.engine, 7) == []  # nothing stored: empty until the contract fills it
-    integration.save_state(h.engine, 7, {"mode": "integrated", "autonomous": True, "tests": [
+    assert integration.test_list(h.engine, 7) == []  # nothing stored: empty until the contract is locked
+    integration.save_state(h.engine, 7, {"mode": "integrated", "autonomous": True, **locked([
         {"paths": ["server/**"], "run": " cd server && uv run pytest "},
         {"paths": [], "run": "x"}, {"paths": ["a"], "run": ""}, {"paths": "a", "run": "x"}, {"run": "x"}, "text",
         {"paths": ["web/**", 3], "run": "y"},
-    ]})
+    ])})
     assert integration.test_list(h.engine, 7) == [(["server/**"], "cd server && uv run pytest")]
-    integration.save_state(h.engine, 8, {"mode": "integrated", "autonomous": True, "tests": "all of them"})
+    integration.save_state(h.engine, 8, {"mode": "integrated", "autonomous": True, **locked("all of them")})
     assert integration.test_list(h.engine, 8) == []
 
 
@@ -317,14 +322,14 @@ def test_an_own_test_command_in_the_repo_env_still_wins(tmp_path, monkeypatch):
         monkeypatch.setattr("mifal.runtime.executor.load_allowed_env", lambda project: {"MIFAL_TEST_CMD": "make mine"})
         h.rt = h.make_runtime()
         h.rt._baseline = tl.StubBaseline()
-        await work_ticket(h, {"tests": [{"paths": ["server/**"], "run": "make listed"}]})
+        await work_ticket(h, locked([{"paths": ["server/**"], "run": "make listed"}]))
         assert check_calls(h)[0].env["MIFAL_TEST_CMD"] == "make mine"
         await h.rt.stop()
 
     asyncio.run(main())
 
 
-LISTED = {"tests": [{"paths": ["server/**"], "run": "cd server && uv run pytest -q tests/test_x.py"}]}
+LISTED = locked([{"paths": ["server/**"], "run": "cd server && uv run pytest -q tests/test_x.py"}])
 
 
 def test_a_file_that_matches_the_list_runs_that_command(tmp_path):
@@ -354,7 +359,7 @@ def test_the_files_the_list_does_not_match_are_picked(tmp_path):
 
 def test_an_empty_or_malformed_list_changes_nothing(tmp_path):
     async def main() -> None:
-        bad = {"tests": [{"paths": "server/**", "run": "x"}, {"run": "y"}, 7]}
+        bad = locked([{"paths": "server/**", "run": "x"}, {"run": "y"}, 7])
         h, sub = await picked(tmp_path, [("server/src/app/mod.py", "X = 2\n")], bad)
         assert check_calls(h)[0].env["MIFAL_TEST_CMD"] == f"(cd server && {tl.PYTEST} tests/test_mod.py -m \"not perf\")"
         await h.rt.stop()
