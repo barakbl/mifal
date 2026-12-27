@@ -200,6 +200,8 @@ class RunRecord(WebRunState, StepTimeRunState, RunOriginFields):
     ci_signatures: dict[str, list[str]] = Field(default_factory=dict)
     ci_rerun_notes: dict[str, CiRerunNote] = Field(default_factory=dict)
     ci_refreshed: list[str] = Field(default_factory=list)  # heads of an early-ended CI step whose late failures were read
+    ci_main_wait_s: float = 0  # #1507: seconds the `ci` steps of this run waited for main to lose a failure it has too (2 h at most)
+    ci_main_merges: list[str] = Field(default_factory=list)  # #1507: main shas merged in while waiting for main
     main_merges: list[str] = Field(default_factory=list)  # #370: main shas merged in because the failing tests pass on main
     clean_merges: list[str] = Field(default_factory=list)  # #1314: main shas merged in cleanly before CI
     conflict_rounds: dict[str, int] = Field(default_factory=dict)  # #579: branch head + conflicted files -> times sent to the Coder

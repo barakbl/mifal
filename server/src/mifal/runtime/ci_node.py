@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -20,7 +20,7 @@ from .. import flaky, flaky_guard, stability
 from .. import merge_ci
 from .. import merge_manager as mm
 from ..schemas import CheckNode, CheckRunResult, CiOpenFailure, CiRerunNote, JoinNode, PrRef, RunRecord, StepRecord
-from . import ci_failures, ci_triggers, finding_merge, flaky_section, junit
+from . import ci_failures, ci_main, ci_triggers, finding_merge, flaky_section, junit
 from .deliver import DeliverEnv, RunFailure, _call, _retry, _transient, note_replaced, open_pr, push_branch
 from .ports import GhCheck, GitError, GitHubError, GitHubRateLimited, is_transient
 from .commit_msg import FINAL_DETAIL, branch_commit_message
@@ -69,7 +69,15 @@ def pr_number_of(record: RunRecord) -> int | None:
 
 
 async def run(ex: "RunExecutor", step: StepRecord) -> str:
-    """Push, wait and judge. Returns `pass` or `fail`; raises RunFailure when GitHub or git cannot be used at all."""
+    """Push, wait and judge. Returns `pass` or `fail`; raises RunFailure when GitHub or git cannot be used at all. Main was
+    brought in while the step waited for it to lose a failure it has too (#1507): the new head is pushed and waited for."""
+    while True:
+        outcome = await _push_and_wait(ex, step)
+        if outcome != "moved":
+            return outcome
+
+
+async def _push_and_wait(ex: "RunExecutor", step: StepRecord) -> str:
     env, r = ex.env, ex.record
     git, gh = env.ports.git, env.ports.github
     node = ex.graph.nodes[step.node_id] if ex.graph is not None else None
@@ -510,7 +518,9 @@ async def _wait(
                 return await _green(ex, step, number, head, local_head, failed_before, checks)
             if await _only_other_contract_tests(ex, step, number, head, failed_before, sel):
                 return await _green(ex, step, number, head, local_head, failed_before, checks)
+            waited_before = r.ci_main_wait_s
             outcome = await _red(ex, step, number, head, sel, rerun_flaky, failed_before, unread, flaky_, deadline)
+            deadline += r.ci_main_wait_s - waited_before  # #1507: the time spent waiting for main is not CI's
             if outcome == "wait":
                 settle = (_snapshot(sel), _clock())
             elif outcome != "again":
@@ -827,13 +837,29 @@ async def _red(
     run_id = read.scan.run_id
     already_red = head in r.ci_red_heads  # #520: judged red before and the Coder left the head as it was
     used = r.ci_reruns.get(head, 0)
+    # #1507: a failure main has too is not the ticket's: wait for main, or re-run once; the Coder gets only the own ones
+    main = ci_main.MainView()
+    main_why = ""
+    if not already_red and (ids or sig) and not (ids and len(known) == len(ids)):
+        main = await ci_main.look(ex, read, sel)
+    own = [i for i in main.own if i not in known]
+    ours = bool(own) or main.unexplained
+    split = main if main.found and ours else None  # the Coder gets the own failures; main's are listed apart
+    if main.found and not ours:
+        if main.now and r.ci_main_wait_s < ci_main.WAIT_MAX_S:
+            out = await ci_main.wait_for_main(ex, step, number, head, main, sel, failed_before)
+            if out != "limit":
+                return out
+        elif main.had and not main.now and rerun_flaky and (repeated_on is None or repeated_on not in r.ci_red_heads):
+            main_why = f"main had the same failure at {main.sha()[:7]}: {ci_main.labels(list(main.had))}"
+    rerun_main = bool(main_why)
     if already_red and run_id is not None and used >= merge_ci.RERUN_LIMIT:
         why = f"CI failed on {head[:7]} and the Coder found nothing to change twice: re-run CI or look at it"
         step.summary = why
         ex._event("error", why, step=step.id)
         ex._save(step)
         raise RunFailure("step_error", why, step.id)
-    if ((rerun_flaky and only_flaky) or already_red) and run_id is not None and used < merge_ci.RERUN_LIMIT:
+    if ((rerun_flaky and only_flaky) or already_red or rerun_main) and run_id is not None and used < merge_ci.RERUN_LIMIT:
         try:
             await asyncio.to_thread(gh.rerun_failed_jobs, run_id)
             flaky_.errors_in_row = 0
@@ -853,6 +879,8 @@ async def _red(
         jobs = ci_failures.failed_jobs(read)
         if already_red:
             why = "the Coder changed nothing since the last failure"
+        elif rerun_main:
+            why = main_why
         elif ids:
             why = "the known flaky tests " + ", ".join(sorted(known))
         else:
@@ -862,16 +890,31 @@ async def _red(
         ex._event("info", f"Re-running the failed jobs of {head[:7]}: {why}" + (f". Last lines of the log:\n{tail}" if tail else ""), step=step.id)
         ex._save(step)
         return "wait"
-    return _fail(ex, step, None, head, ids, read.excerpts, read, repeated_on)
+    return _fail(ex, step, None, head, ids, read.excerpts, read, repeated_on, main if main.found else None, split is not None)
 
 
 def _fail(
     ex: "RunExecutor", step: StepRecord, why: str | None, head: str, ids: list[str], excerpts: dict[str, str],
-    read: merge_ci.ReportRead | None = None, repeated_on: str | None = None,
+    read: merge_ci.ReportRead | None = None, repeated_on: str | None = None, main: ci_main.MainView | None = None,
+    split: bool = False,
 ) -> str:
     short = head[:7]
     r = ex.record
     tail = ""
+    main_line = ""
+    main_has: list[dict[str, Any]] = []
+    if why is None and main is not None and main.found:  # #1507: what main has too
+        main_has = [{"test": t, "sha": sha, "now": True} for t, sha in main.now.items()] \
+            + [{"test": t, "sha": sha, "now": False} for t, sha in main.had.items()]
+        if split and not main.whole:  # the Coder gets only the failures main did not have
+            theirs = main.main_ids()
+            main_line = f"Main has these too, not from this ticket: {ci_main.labels(sorted(theirs))} (at {main.sha()[:7]})"
+            ids = [t for t in ids if t not in theirs]
+            if read is not None:
+                read = replace(read, failed_now={t: n for t, n in read.failed_now.items() if t not in theirs})
+        else:
+            waited = f"; CI waited {int(r.ci_main_wait_s // 60)} min for it to go" if main.now and r.ci_main_wait_s >= ci_main.WAIT_MAX_S else ""
+            main_line = f"Main {'has' if main.now else 'had'} it too at {main.sha()[:7]}: {ci_main.labels(sorted(main.main_ids()))}" + waited
     if why is None:  # a red run
         if head not in r.ci_red_heads:
             r.ci_red_heads.append(head)
@@ -882,6 +925,8 @@ def _fail(
         why = f"CI failed on {short}: {listing}"
         if repeated_on is not None:
             why += f". The same failure as on {repeated_on[:7]}: it is not flaky and not a runner problem, so CI was not re-run"
+        if main_line:
+            why += ". " + main_line
         if read is not None and read.unreadable_jobs:  # a failed job that names no test, next to jobs that do (#1481)
             why += ". " + ci_failures.unreadable_text(read)
         elif not ids and read is not None:
@@ -894,6 +939,8 @@ def _fail(
         "head": head, "reran": step.ci_reran, "known_flaky": step.ci_flaky,
         "failing": [{"test": t, "message": excerpts.get(t, ""), "command": ci_failures.command_for(t)} for t in ids],
     }
+    if main_has:
+        details["main_has"] = main_has
     if read is not None:
         details.update(run_url=read.scan.run_url, failed_jobs=read.scan.job, excerpt=read.scan.excerpt or tail)
         if repeated_on is not None:
@@ -991,9 +1038,11 @@ async def _end_early(
     r = ex.record
     if any(c.state == "failure" for c in sel):
         read = await _read(ex, head, failed_before)
+        sig = ci_failures.signature(read)
+        read = await ci_main.without_main_now(ex, read, sel)  # #1507: main's own failures do not reach the Coder
         flaky_now = await asyncio.to_thread(flaky.known_flaky, ex.env.engine, list(read.failed_now)) if read.failed_now else {}
         ci_failures.record(r, ci_failures.entries(head, read, {t: "known flaky test" for t in flaky_now}), replace=False)
-        if sig := ci_failures.signature(read):
+        if sig:
             r.ci_signatures.setdefault(head, sig)  # so the next version with this failure is "the same failure"
     done, total = step.ci_checks[:2] if len(step.ci_checks) >= 2 else (0, len(sel))
     step.ci_early = True

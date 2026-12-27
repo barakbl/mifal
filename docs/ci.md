@@ -487,3 +487,15 @@ GitHub starts no `pull_request` workflow for a PR it cannot merge, so a conflict
   the old CI run is cancelled when the new version is pushed, as before. A failure that appears later is read once before the next push. Open failures stay on the run until CI passes on a newer version, or a newer red verdict replaces them.
   Only should-fix and nice-to-have findings: the step waits for CI as before. If the join then passes anyway (the findings check did not confirm the blocking ones), CI is queued again
   and waited for before the PR is marked done; `merge_manager.ci_passed_on` never counts an early step as a passed CI.
+
+## A failure main has too (#1507)
+
+A failure of a PR that main has too is not the ticket's, so it does not send the ticket back to the Coder. On 26 Dec 2026 two bars of the dashboard overlapped on main, and #1497 went to the Coder twice for it.
+
+- **What is kept.** For each base branch mifal keeps the failures of the last 5 commits whose CI finished (`main_failures`), in the form `ci_failures.signature()` gives, with the ones a re-run erased (`had`). A failure can show only sometimes, so the newest commit alone is not enough. A push to main runs no phone audit, so the browser findings of the nightly and manual runs count too (nothing else of them: the Flake hunt is red on purpose), and the newest commit with such a run is kept even when it is older than 5 commits.
+- **Same failure.** The same test id, one by one (the same page and rule at another size is another failure). With no test named, the whole signature.
+- **Main is red with it:** the step says "main has the same failure at 7aec988: /dashboard, overlap. Waiting for main" and starts no Coder round. When main moves it is merged into the branch (at most 3 times per run, never while a reviewer works) and the checks run again; a conflict goes to the Coder. The wait ends after **2 hours per run**, then the step goes on as before.
+- **Main is green now but had it** in those 5 commits: the failed jobs run once (the `rerun_flaky` setting). Red again goes to the Coder with one line: "Main had it too at 7aec988".
+- **Mixed:** the Coder gets only the failures main did not have; the others are listed as "Main has these too, not from this ticket".
+- **A ticket that repairs main** is not stuck: a failure whose test (id, file or name) or page (as a whole path) is named in the ticket's title or body works as before. An unexplained failed job counts as the ticket's own.
+- A blocking review ends the wait like it ends the wait for CI. How main itself is watched and re-run is in `merge-stage.md`.
