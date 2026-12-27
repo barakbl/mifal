@@ -5088,8 +5088,7 @@ class RunExecutor(StepTimeMixin):
         list, the picking; #1526) is the command that ran; without one it is the repo's profile command. None: not chained."""
         built = request.env.get("MIFAL_TEST_CMD")
         if built and "MIFAL_TEST_CMD" not in self._allowed:
-            segs = umbrella_contract.split_and(built)
-            return built if segs is None or len(segs) > 1 else None  # None: `||`, `;`: unreadable, so it stays red
+            return built if umbrella_contract.chained(built) else None  # unreadable (`||`, `;`) counts as chained: stays red
         prof = self._profile()
         cmd = prof.commands.get("test") if prof is not None else None
         return cmd.command if cmd is not None and any(x in cmd.command for x in ("&&", "||", ";", "\n")) else None
