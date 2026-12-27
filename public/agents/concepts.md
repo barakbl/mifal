@@ -76,6 +76,8 @@ The board manager (off until the owner turns it on in Settings) watches the boar
 
 An umbrella is a ticket that groups child tickets (for example a design that is split into parts). A design umbrella can be accepted as it is: `mifal issue accept-design <n>`, which needs a person. Its design check (the repo's own screenshot tests compared with the design) can be run again on an open or a closed umbrella with `mifal issue check-design <n>`; a closed umbrella stays closed, and a failed check makes one fix ticket. A check that could not run is an Inbox item (`design_check`) with the reason.
 
+An autonomous umbrella is "Run as one" with a flag (`autonomous`, a dollar limit): the owner starts it with a goal (`POST /api/repos/{repo}/umbrella/autonomous`, behind the toggle `mifal-1522-autonomous-umbrella`), a first "Contract" ticket runs before the others, and its decisions go to a log (`GET /api/repos/{repo}/umbrella/{n}/log`). A mifal agent may not start one.
+
 ## The brain
 
 The brain is a local, Obsidian-style vault of notes about the repos: what earlier runs learned. A librarian agent proposes changes, and a person approves them as one diff. Steps get the notes that match their files.

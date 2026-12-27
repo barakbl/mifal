@@ -1,0 +1,55 @@
+"""Start an autonomous umbrella and read its log (docs/autonomous-umbrella.md). Behind `mifal-1522-autonomous-umbrella`."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from .. import autonomous
+from ..runtime import origin
+from ..schemas import AutonomousStart, AutonomousStartRequest, UmbrellaLog
+from ..settings import load_settings
+from ..tailscale import LOGIN_HEADER
+from .deps import ApiError, ctx_of, resolve_ctx
+from .gates import AGENT_REFUSED, from_agent
+from .runtime_routes import _runtime, issue_error_response
+
+router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
+
+
+@router.post("/umbrella/autonomous")
+async def start_autonomous(body: AutonomousStartRequest, request: Request) -> AutonomousStart:
+    """Create the umbrella and its contract ticket, put them on one shared branch and move the umbrella to Ready. The owner
+    only, and safe to repeat: the same goal and tickets go on where an earlier try stopped."""
+    if from_agent(request):  # the gate refuses an agent only when the owner key is on
+        raise ApiError(403, AGENT_REFUSED, "agent_refused")
+    ctx = ctx_of(request)
+    if not autonomous.toggle_on(ctx):
+        raise ApiError(
+            404, "error: autonomous umbrellas are off. next: turn on mifal-1522-autonomous-umbrella on the Toggles page",
+            "feature_off",
+        )
+    if not load_settings(ctx.project).umbrellas:
+        raise ApiError(409, "error: umbrellas are off. next: turn on mifal-167-umbrellas on the Toggles page", "umbrellas_off")
+    _runtime(request)  # 503 without a runtime
+    try:
+        with origin.acting("owner", request.headers.get(LOGIN_HEADER, "").strip().lower() or "owner"):
+            return await autonomous.start(ctx, body)
+    except autonomous.StartError as exc:
+        raise ApiError(exc.status, exc.detail, exc.reason, **exc.extra) from exc
+    except Exception as exc:  # noqa: BLE001 - mapped below, re-raised when unknown
+        resp = issue_error_response(exc, 0)
+        if resp is None:
+            raise
+        raise resp from exc
+
+
+@router.get("/umbrella/{number}/log")
+def umbrella_log(number: int, request: Request) -> UmbrellaLog:
+    """The flag, the limit and the automatic decisions of an umbrella, oldest first. It answers with the toggle off too:
+    an umbrella that started goes on."""
+    if number < 1:
+        raise HTTPException(422, "the number must be 1 or more")
+    ctx = ctx_of(request)
+    if ctx.runtime is None:
+        raise HTTPException(503, "the runtime is disabled")
+    return autonomous.log_view(ctx.runtime, number)

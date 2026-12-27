@@ -103,6 +103,16 @@ def integrated_umbrellas(engine: Any) -> list[int]:
     return sorted(out)
 
 
+def is_autonomous(engine: Any, number: int) -> bool:
+    """`number` is an autonomous umbrella (docs/autonomous-umbrella.md), or a ticket of one: "Run as one" with the flag."""
+    for n in (number, parent_of(engine, number)):
+        if n is not None:
+            st = state(engine, n)
+            if st.get("mode") == INTEGRATED and st.get("autonomous") is True:
+                return True
+    return False
+
+
 def parent_of(engine: Any, ticket: int) -> int | None:
     with Session(engine) as s:
         row = s.get(IssueRow, ticket)
@@ -229,13 +239,15 @@ async def sync_with_main(rt: Runtime, number: int) -> str:
 # ------------------------------------------------------------------ approval
 
 
-async def switch(rt: Runtime, number: int, reason: str) -> str:
-    """The owner approved "run as one": create the branch, switch the mode and move the sub-tickets that are open onto it."""
+async def switch(rt: Runtime, number: int, reason: str, *, extra: dict[str, Any] | None = None) -> str:
+    """The owner approved "run as one": create the branch, switch the mode and move the sub-tickets that are open onto it.
+    `extra` is saved in the same write (the autonomous umbrella's flag, docs/autonomous-umbrella.md)."""
     if mode_of(rt.engine, number) == INTEGRATED:
         return f"#{number} runs as one already"
     branch = await ensure_branch(rt, number)
     save_state(rt.engine, number, {
         "mode": INTEGRATED, "branch": branch, "approved_at": now_iso(), "reason": reason, "phase": "subs", "rounds": 0,
+        **(extra or {}),
     })
     gh = rt.ports.github
     moved: list[int] = []

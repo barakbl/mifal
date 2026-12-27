@@ -287,6 +287,7 @@ OWNER: frozenset[str] = frozenset({
     "POST /api/repos/{repo}/triage/{number}",
     "POST /api/repos/{repo}/triage/{number}/close",
     "POST /api/repos/{repo}/triage/{number}/undo",
+    "POST /api/repos/{repo}/umbrella/autonomous",
     "POST /api/repos/{repo}/umbrella/{number}/inspector/notes/{note_id}/send",
     "POST /api/repos/{repo}/umbrella/{number}/integration/retry",
     "POST /api/repos/{repo}/workflows",

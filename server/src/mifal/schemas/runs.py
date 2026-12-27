@@ -250,7 +250,7 @@ class RunEvent(BaseModel):
         "pr.replied", "git.commit", "git.push", "limit.hit", "error", "warning", "info",
         "stack.restacked", "stack.retargeted", "stack.paused", "stack.resumed", "run.held", "run.released", "usage_limit.hit", "usage_limit.paused",
         "usage_limit.resumed", "label.request", "label.reverted", "model.changed", "model.applied", "tip.effort", "tip.model", "planner.boost",
-        "inspector.note", "inspector.note_hidden",
+        "inspector.note", "inspector.note_hidden", "umbrella.log",
         "step.extended", "step.time_asked", "step.time_paused",  # #1405
     ]
     message: str
