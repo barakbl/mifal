@@ -249,6 +249,19 @@ class RunIndex:
             changed.append(record)
         return changed
 
+    def flaky_cause(self, ticket: int, pr: int) -> str:
+        """#1518: the `Flaky cause:` line of the latest Coder step with one, over the runs of `ticket` that opened PR `pr`
+        (newest run first); "" when there is none. A later round without the line does not lose an earlier one."""
+        with Session(self.engine) as s:
+            rows = list(s.exec(
+                select(RunRow).where(RunRow.ticket == str(ticket), RunRow.pr_number == pr).order_by(col(RunRow.seq).desc())
+            ).all())
+        for record in self._load_rows(rows):
+            for step in reversed(record.steps):
+                if step.role == "coder" and step.flaky_cause:
+                    return step.flaky_cause
+        return ""
+
     def set_verified_sha(self, ticket: str, seq: int, sha: str) -> None:
         """Record the commit the run's checks now vouch for (after the merge stage rebased and re-tested it)."""
         record = self.load(ticket, seq)

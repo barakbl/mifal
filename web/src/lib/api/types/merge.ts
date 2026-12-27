@@ -149,6 +149,8 @@ export interface FlakyTest {
   overdue: boolean
   fix_ticket: number | null
   quarantine_passes: number
+  /** What made the test flaky, from the last merged fix (absent or empty when none was given). */
+  cause?: string
   occurrences: FlakyOccurrence[]
 }
 

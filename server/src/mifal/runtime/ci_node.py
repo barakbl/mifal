@@ -20,7 +20,7 @@ from .. import flaky, flaky_guard, stability
 from .. import merge_ci
 from .. import merge_manager as mm
 from ..schemas import CheckNode, CheckRunResult, CiOpenFailure, CiRerunNote, JoinNode, PrRef, RunRecord, StepRecord
-from . import ci_failures, ci_triggers, finding_merge, junit
+from . import ci_failures, ci_triggers, finding_merge, flaky_section, junit
 from .deliver import DeliverEnv, RunFailure, _call, _retry, _transient, note_replaced, open_pr, push_branch
 from .ports import GhCheck, GitError, GitHubError, GitHubRateLimited, is_transient
 from .commit_msg import FINAL_DETAIL, branch_commit_message
@@ -709,11 +709,13 @@ async def _judge_stability(
         replay = (f"\n\nThe round with delays used seed {report.seed}. Replay it from `server/`: "
                   f"`PYTHONPATH=\"tests${{PYTHONPATH:+:$PYTHONPATH}}\" uv run pytest -p chaos --chaos-delay {report.chaos_delay:g} "
                   f"--chaos-seed {report.seed} {' '.join(changed[:3])}`.")
+    rules = await asyncio.to_thread(flaky_section.for_repo, env.project, env.engine)  # #1518; "" without a test command
     ex._node_change[coder[0].id] = (
         "**A test this PR added or changed is not stable.** The stability job ran the changed test files "
         f"{report.runs} times without a retry and once with random delays, and these tests failed:\n\n" + "\n".join(lines) + replay
         + "\n\nFind the cause and fix it (docs/flaky-tests.md, \"What made the tests flaky\"): wait for the event, not for a "
-        "while; use `timing.StillClock`; check the field that matters, not a whole dump. Do not skip, retry or loosen the test.")
+        "while; use `timing.StillClock`; check the field that matters, not a whole dump. Do not skip, retry or loosen the test."
+        + (f"\n\n{rules}" if rules else ""))
     step.summary = f"{len(changed)} changed test{'s' if len(changed) != 1 else ''} not stable: {', '.join(changed[:5])}"
     _write(ex, step, CheckRunResult(
         status="fail", summary=step.summary, failed_tests=changed,

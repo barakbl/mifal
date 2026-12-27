@@ -97,7 +97,7 @@ from ..schemas import (
     WorkflowEdge,
     WorkflowGraph,
 )
-from .. import brain, brain_index, brain_pack
+from .. import brain, brain_index, brain_pack, flaky
 from .. import shutdown as shutdown_mod
 from . import (
     agent_tests,
@@ -107,6 +107,7 @@ from . import (
     context_report,
     finding_merge,
     finding_outcomes,
+    flaky_section,
     guard_tests,
     junit,
     killed_outside,
@@ -4084,6 +4085,9 @@ class RunExecutor(StepTimeMixin):
             autonomy=self._autonomy() if planner else 3, plan_md=self._latest_plan_md() if role == "reviewer" else "",
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
             ci_failures=await self._ci_failures_text(role),
+            flaky_section=(
+                await asyncio.to_thread(flaky_section.for_repo, env.project, env.engine) if role in ("coder", "reviewer") else ""
+            ),
             coder_answer=self._coder_answer(step) if role == "reviewer" else "",
             failure_notes=failure_notes, branch_stat=branch_stat, worktree_state=worktree_state, stopped=stopped,
             coder_timeout_s=self._coder_timeout_s() if planner else 0,
@@ -4186,6 +4190,8 @@ class RunExecutor(StepTimeMixin):
                 step.summary = f"{step.summary} · {UNFINISHED_TESTS_SUMMARY}"
             if role == "coder":
                 step.handoff = parse_handoff(result.text)  # never raises: a broken block stays plain text
+                if self._issue is not None and flaky.is_fix_ticket(self._issue.title, self._issue.body):  # #1518
+                    step.flaky_cause = flaky.clean_cause(flaky.parse_cause(result.text), self.redactor.text)
                 await asyncio.to_thread(  # every round: a stub the Coder dropped is removed
                     stubs_mod.record, self.env, r.ticket, r.seq, step.id,
                     step.handoff.stubs if step.handoff is not None else [],
