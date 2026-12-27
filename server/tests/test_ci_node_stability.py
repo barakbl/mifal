@@ -123,6 +123,28 @@ def test_a_changed_test_that_is_not_stable_goes_to_the_coder_with_its_text_and_s
     run(main())
 
 
+def test_the_coders_text_has_the_flaky_section_when_the_repo_has_a_test_command(tmp_path, monkeypatch):
+    from mifal import flaky
+    from mifal.profile import save_profile
+    from mifal.runtime import flaky_section
+    from mifal.schemas import RepoProfile, VerifiedCommand
+
+    async def main():
+        h = Harness(tmp_path)
+        out = await gate(h, monkeypatch, tmp_path, artifact=report(CHANGED))  # no profile: no test command, no section
+        assert flaky_section.TITLE not in out.ex._node_change["coder"]
+        save_profile(h.project, RepoProfile(status="verified", commands={"test": VerifiedCommand(kind="test", command="pytest -q")}))
+        flaky.record_flake(h.engine, "tests/a.py::test_old", pr=1, head="a", run_url="", source="retry")
+        flaky.set_fix_ticket(h.engine, "tests/a.py::test_old", 9)
+        flaky.mark_fixed(h.engine, 9, cause=lambda: "A random pick was unlucky.")
+        out = await gate(h, monkeypatch, tmp_path, artifact=report(CHANGED))
+        change = out.ex._node_change["coder"]
+        assert change.endswith(flaky_section.for_repo(h.project, h.engine))
+        assert flaky_section.TITLE in change and "A random pick was unlucky." in change and "Do not skip, retry or loosen" in change
+
+    run(main())
+
+
 def test_an_older_test_in_a_changed_file_goes_to_the_registry_and_the_step_goes_on(tmp_path, monkeypatch):
     async def main():
         h = Harness(tmp_path)

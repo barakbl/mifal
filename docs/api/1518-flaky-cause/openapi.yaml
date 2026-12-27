@@ -1,0 +1,66 @@
+openapi: 3.1.0
+info: {title: Flaky test causes, version: 1.0.0}
+paths:
+  /api/repos/{repo}/flaky-tests:
+    get:
+      summary: The flaky-test registry, quarantined tests first; each row now has the cause its last fix found
+      parameters: [{name: repo, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/FlakyTestView'}
+              example:
+                - test_id: tests/test_a.py::test_race
+                  state: fixed
+                  count: 2
+                  runs: 2
+                  load_runs: 0
+                  first_seen: '2026-12-20T10:00:00Z'
+                  last_seen: '2026-12-26T10:00:00Z'
+                  quarantined_at: null
+                  days_quarantined: null
+                  overdue: false
+                  fix_ticket: 1509
+                  quarantine_passes: 0
+                  cause: Two runs raced to the same step and the test expected the first one to win.
+                  occurrences: []
+        '404':
+          description: repo not found
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: repo not found}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {}
+    FlakyTestView:
+      type: object
+      required: [test_id, state, count, first_seen, last_seen, cause, occurrences]
+      properties:
+        test_id: {type: string}
+        state: {type: string, enum: [active, quarantined, dormant, fixed]}
+        count: {type: integer}
+        runs: {type: integer}
+        load_runs: {type: integer}
+        first_seen: {type: string}
+        last_seen: {type: string}
+        quarantined_at: {type: [string, 'null']}
+        days_quarantined: {type: [integer, 'null']}
+        overdue: {type: boolean}
+        fix_ticket: {type: [integer, 'null']}
+        quarantine_passes: {type: integer}
+        cause:
+          type: string
+          maxLength: 200
+          description: What made the test flaky, from the last merged fix; empty when no cause was given
+        occurrences:
+          type: array
+          items: {type: object}

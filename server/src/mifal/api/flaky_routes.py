@@ -28,7 +28,7 @@ def view(row: FlakyTest, now: datetime) -> FlakyTestView:
         count=row.count, runs=flaky.runs_seen(row, now), load_runs=flaky.load_runs(row, now),
         first_seen=_iso(row.first_seen) or "", last_seen=_iso(row.last_seen) or "",
         quarantined_at=_iso(row.quarantined_at), days_quarantined=flaky.days_quarantined(row, now), overdue=overdue,
-        fix_ticket=row.fix_ticket or None, quarantine_passes=row.quarantine_passes,
+        fix_ticket=row.fix_ticket or None, quarantine_passes=row.quarantine_passes, cause=row.cause or "",
         occurrences=[FlakyOccurrence.model_validate(o) for o in reversed(flaky.occurrences(row))],
     )
 

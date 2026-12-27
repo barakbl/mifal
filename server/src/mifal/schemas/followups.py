@@ -109,6 +109,7 @@ class FlakyTestView(BaseModel):
     overdue: bool = False  # quarantined for over 7 days
     fix_ticket: int | None = None
     quarantine_passes: int = 0  # quarantine runs in a row that passed
+    cause: str = ""  # #1518: what made the test flaky, from the last merged fix ("" = none given)
     occurrences: list[FlakyOccurrence] = Field(default_factory=list)  # the last 10
 
 

@@ -191,4 +191,26 @@ describe('FlakyTestsPanel', () => {
     const summary = rows[0].querySelector('[data-testid="flaky-excerpt"] summary')
     expect(summary).toHaveTextContent(/Failure text · Nightly · Nov 26/)
   })
+
+  it('shows the cause in the row and in the card, "Last cause" on a test that is not fixed', async () => {
+    m.listFlakyTests.mockResolvedValue([
+      row({ test_id: 'tests/test_a.py::fixed_one', state: 'fixed', cause: 'Two runs raced to the same step.' }),
+      row({ test_id: 'tests/test_a.py::again', state: 'active', cause: 'A random pick was unlucky.' }),
+    ])
+    renderPanel()
+    const rows = await screen.findAllByTestId('flaky-row')
+    expect(rows[0]).toHaveTextContent('Last cause: A random pick was unlucky.')
+    expect(screen.getAllByTestId('flaky-card')[0]).toHaveTextContent('Last cause: A random pick was unlucky.')
+    fireEvent.click(screen.getByTestId('flaky-tab-fixed'))
+    const fixed = await screen.findAllByTestId('flaky-row')
+    expect(fixed[0]).toHaveTextContent('Cause: Two runs raced to the same step.')
+    expect(screen.getAllByTestId('flaky-card')[0]).toHaveTextContent('Cause: Two runs raced to the same step.')
+  })
+
+  it('shows no cause when it is empty or missing', async () => {
+    m.listFlakyTests.mockResolvedValue([row({ cause: '' }), row({ test_id: 'tests/test_b.py::b' })])
+    renderPanel()
+    await screen.findAllByTestId('flaky-row')
+    expect(screen.queryByTestId('flaky-cause')).toBeNull()
+  })
 })

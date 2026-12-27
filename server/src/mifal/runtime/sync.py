@@ -798,7 +798,10 @@ class Syncer:
 
                 ticket = int(m.group(1))
                 base_red.note_merged(self.rt.engine, ticket, pr.merge_commit_sha)
-                ids = flaky.mark_fixed(self.rt.engine, ticket, pr.merge_commit_sha)
+                ids = flaky.mark_fixed(
+                    self.rt.engine, ticket, pr.merge_commit_sha,
+                    lambda t=ticket, n=pr.number: self.rt.index.flaky_cause(t, n),  # #1518
+                )
                 if ids:
                     fixed.append((ticket, ids, pr.merge_commit_sha))
         return fixed
