@@ -17,6 +17,7 @@ const REASONS: Record<string, string> = {
   killed_outside: 'An agent was stopped from outside, twice',
   invalid_output: 'An agent returned no usable output',
   cancelled: 'Cancelled',
+  set_aside: 'Set aside',
   no_changes: 'No changes to deliver',
   verify_failed: 'Prod verify failed',
   sandbox_failed: 'Sandbox check failed',

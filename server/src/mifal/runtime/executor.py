@@ -212,7 +212,9 @@ from .ports import (
     Ports,
     WorktreeState,
 )
-from . import autonomous_steps, in_flight, inspector, integration, review_panel, stopped_step, umbrella_contract
+from . import (
+    autonomous_steps, in_flight, inspector, integration, never_ask, review_panel, stopped_step, umbrella_contract,
+)
 from ..risk_diff import effective as risk_effective
 from .in_flight import overlap_line  # noqa: F401 - re-exported: the plan and the PR body use it
 from .issue_watch import criteria_of, diff_issue, overlap_choice, render_change_md
@@ -278,6 +280,7 @@ log = logging.getLogger("mifal.runtime")
 
 #: the failure reason of each hold kind (a hold ends the run `waiting`, see `pause_with_hold`)
 HOLD_REASONS = {"stack": "stack_paused", "inspector": "run_held"}
+_MIFAL_AUTONOMOUS = "mifal (autonomous)"
 
 #: cap on a saved follow-up's summary and detail (reviewer text is untrusted and ends up in an issue body)
 _FOLLOW_UP_MAX = 2000
@@ -689,6 +692,7 @@ class RunExecutor(StepTimeMixin):
         #: check node id -> the known flaky test ids its rerun is narrowed to
         self._rerun_ids: dict[str, list[str]] = {}
         self._force_setup = False
+        self._autonomous_cache: bool | None = None  # `_autonomous`: an autonomous umbrella's run never asks
         #: stacked umbrellas: set when the blocker failed; the run then ends `waiting` instead of cancelled
         self._stack_pause: StackHold | None = None
         self._replan = False
@@ -784,8 +788,12 @@ class RunExecutor(StepTimeMixin):
             self._drop_stale_web_holds()
             await self._finish_answered()
             if r.kind not in ("explore", "review") and await self._run_inline(self._setup_phase()):
-                await self._park()
-                return
+                await self._answer_autonomous_waits()  # never ask: a setup problem is answered at once, the walk goes on
+                if self._abort is not None:
+                    raise self._abort
+                if self._waiting_unanswered():
+                    await self._park()
+                    return
             if await self._walk():
                 await self._park()
                 return
@@ -1120,7 +1128,8 @@ class RunExecutor(StepTimeMixin):
             step.outcome = "answered"
             step.summary = (
                 f"Answered by @{review.answered_by}" if review.answered_by
-                else "Answered by the manager" if review.answer_source == "manager" else "Answered in mifal"
+                else "Answered by the manager" if review.answer_source == "manager"
+                else "Answered by mifal (autonomous umbrella)" if review.answer_source == "autonomous" else "Answered in mifal"
             )
             started = _parse_iso(step.started_at)
             if started is not None:  # the wait counts: the step ran from its start until the answer
@@ -1156,6 +1165,9 @@ class RunExecutor(StepTimeMixin):
             if review.kind == "not_done":  # merge anyway, or back to the Coder / the Planner with the note
                 await self._answer_not_done(step, review)
                 continue
+            if review.kind == "environment" and review.answer_source == "autonomous":  # never run it again: go on, the gate checks
+                await self._go_on_after_environment(review, step)
+                continue
             if review.kind == "environment":  # run the target again; never traverse an edge
                 if review.target == SETUP_TARGET:
                     self._force_setup = True
@@ -1173,7 +1185,50 @@ class RunExecutor(StepTimeMixin):
                         r.frontier.append(Activation(node_id=review.target, parents=[step.id]))
                     self._save()
                 continue
+            if review.kind == "verify" and review.answer_source == "autonomous":  # the Coder found nothing: close, never loop
+                await self._close_nothing_to_do(step)
+                continue
             await self._traverse(step, "answered")
+
+    async def _close_nothing_to_do(self, step: StepRecord) -> None:
+        """Never ask: the Coder changed nothing and the Verify review was answered by the table. Where "Run as one" waits for
+        a person's "Close: nothing to do", the run ends as succeeded without a PR and the ticket is closed with a note (as
+        `Runtime.close_review` does): following the `answered` edge would send it round Planner, Coder, Verify again with no
+        end. The ticket leaves the open ones of the umbrella and its dependants go on. The umbrella's own runs are not closed
+        here: they fail as today."""
+        r = self.record
+        number = int(r.ticket) if r.ticket.isdigit() else 0
+        if r.kind != "issue" or r.issue is None or integration.umbrella_of_sub(self.env.engine, number) is None:
+            raise RunFailure("step_error", "The Coder found nothing to change, and nobody can be asked in an autonomous umbrella", step.id)
+        source = next((s for s in r.steps if s.id == step.review.source_step), None) if step.review is not None else None
+        why = self.redactor.text((source.summary if source is not None else "") or "the Coder found nothing to change")
+        note = f"Closed by mifal (autonomous umbrella): nothing to do. {why.strip()[:500]}"
+        gh = self.env.ports.github
+        if gh is not None:
+            await self._gh(gh.close_issue, number, note, "completed")
+        with Session(self.env.engine) as s:
+            row = s.get(IssueRow, number)
+            if row is not None:
+                row.state = "closed"
+                s.add(row)
+                s.commit()
+        step.summary = "Closed: nothing to do (autonomous umbrella)"
+        never_ask.log_row(self.env, number, "decided", f"#{number} is closed: nothing to do. {why.strip()[:300]} The gate checks it.")
+        r.frontier = []
+        self._finished = True
+        self._save(step)
+
+    async def _go_on_after_environment(self, review: StepReview, step: StepRecord) -> None:
+        """Never ask: the check or step that had an environment problem counts as passed (`pass` for a check, `done` for
+        an agent) and the walk follows that edge; a setup problem just goes on. The gate checks the result."""
+        failed = next((s for s in self.record.steps if s.id == review.source_step), None)
+        if review.target == SETUP_TARGET or failed is None:
+            self._save()
+            return
+        await self._traverse(failed, "pass" if failed.node_type == "check" else "done")
+
+    def _waiting_unanswered(self) -> bool:
+        return any(s.status == "waiting" and not (s.review is not None and s.review.answered_at) for s in self.record.steps)
 
     def _waiting_steps(self) -> list[StepRecord]:
         return sorted((s for s in self.record.steps if s.status == "waiting"), key=lambda s: s.index)
@@ -1294,12 +1349,16 @@ class RunExecutor(StepTimeMixin):
         """Run the graph until nothing is left. True = parked: no task, no frontier and a User review is waiting."""
         r, env = self.record, self.env
         while self._abort is None:
+            await self._answer_autonomous_waits()
+            if self._abort is not None:
+                break
             if self._replan and not self._tasks:  # the inspector's re-plan: the step boundary (nothing in flight)
                 self.replanned = True  # the run stopped at the replan boundary, not by a cancel or a failure
                 self._abort_run(RunFailure("replan", "Sent back to the Planner by the umbrella inspector"))
                 break
             if r.frontier and not env.is_paused() and not self._replan:
                 await self._admit_all()
+                await self._answer_autonomous_waits()
             if not self._tasks:
                 if not r.frontier:
                     break
@@ -1512,6 +1571,8 @@ class RunExecutor(StepTimeMixin):
         r, env, hub = self.record, self.env, self.env.ports.github
         if hub is None or r.issue is None or r.kind in ("explore", "review") or self._issue is None:
             return ""
+        if self._autonomous:  # never ask: the run goes on with the text it started with (docs/autonomous-umbrella.md)
+            return ""
         now = env.issue_clock()
         if self._issue_checked_at is not None and now - self._issue_checked_at < env.issue_check_s:
             return ""
@@ -1692,7 +1753,7 @@ class RunExecutor(StepTimeMixin):
         r = self.record
         answer = spec_shots.screenshots_choice(review.answers[0] if review.answers else "")
         if answer == "accept":
-            who = f"@{review.answered_by}" if review.answered_by else "manager" if review.answer_source == "manager" else "ui"
+            who = f"@{review.answered_by}" if review.answered_by else "manager" if review.answer_source == "manager" else _MIFAL_AUTONOMOUS if review.answer_source == "autonomous" else "ui"
             why = review.note.strip()
             r.shots_waived = ShotsWaiver(by=who, why=why, at=now_iso())
             self._event("info", f"Accepted without screenshots by {who}: {why}", step=step.id)
@@ -1859,7 +1920,7 @@ class RunExecutor(StepTimeMixin):
         if answer == "accept" and not note and review.answer_source != "github":
             answer = "again"  # a reason is required; the engine refuses the answer, this is the safety net
         if answer == "accept":
-            who = f"@{review.answered_by}" if review.answered_by else "manager" if review.answer_source == "manager" else "ui"
+            who = f"@{review.answered_by}" if review.answered_by else "manager" if review.answer_source == "manager" else _MIFAL_AUTONOMOUS if review.answer_source == "autonomous" else "ui"
             for g in groups:
                 item, kind, _ = finding_merge.item_of(g.finding.summary)
                 r.accepted_findings.append(AcceptedFinding(
@@ -3432,6 +3493,7 @@ class RunExecutor(StepTimeMixin):
             broker = web_req.WebBroker(
                 lambda: self.record, self._save, self._event, web, role=role, step_id=step.id, node_id=step.node_id,
                 node_name=node_name, config_path=self.env.project.config_path,
+                never_ask=self._web_denied_at_once if self._autonomous else None,
             )
             self._web_brokers.append(broker)
         resume_id = r.web_sessions.pop(step.node_id, None) if broker is not None else None  # the step parked on a host
@@ -4145,6 +4207,7 @@ class RunExecutor(StepTimeMixin):
             accepted=finding_merge.accepted_lines(r.accepted_findings) if role == "reviewer" else "",
             phone_audit=await self._phone_audit_result(step) if spec_review.is_spec_agent(node.agent) else None,
             web_section=web_access_mod.brief_section(role, web, self.paths.step_dir(r.ticket, r.seq, step.id)),
+            autonomous_notes=never_ask.brief_notes(env.engine, int(r.ticket), r.seq) if role in ("planner", "coder") and self._autonomous else "",
             carried_plan=self._carried_plan() if role in ("coder", "reviewer", "planner") else None,
             **plan_ctx, **brain_ctx,
         )
@@ -4810,6 +4873,9 @@ class RunExecutor(StepTimeMixin):
         step.files.review = REVIEW_JSON
         step.review = review
         step.summary = "Waiting for your answer"
+        if self._autonomous:  # docs/autonomous-umbrella.md: nobody is asked, the answer is stored at once
+            self._answer_at_once(step, review)
+            return
         gh = env.ports.github
         if gh is not None and r.issue is not None and r.kind != "explore" and review.kind not in ("studio", "net", "web_access"):  # no reply thread
             posted_at = now_iso()
@@ -4828,6 +4894,37 @@ class RunExecutor(StepTimeMixin):
         self._event("info", f"{step.node_name} waits for an answer", step=step.id, kind=review.kind)
         await self._apply_labels(lambda held: on_wait(held))
         self._save(step)
+
+    @property
+    def _autonomous(self) -> bool:
+        """The run belongs to an autonomous umbrella (read once: the flag is set at the start and never changes)."""
+        if self._autonomous_cache is None:
+            self._autonomous_cache = never_ask.applies(self.env.engine, self.record)
+        return self._autonomous_cache
+
+    def _answer_at_once(self, step: StepRecord, review: StepReview) -> None:
+        """Never ask (`runtime/never_ask.py`): the table answers like a person, the answer and its reason go to the log, the
+        step waits `answered` and the walk finishes it (`_finish_answered`). No comment, no label, no parked run."""
+        r = self.record
+        answer = never_ask.decide(review, r)
+        number = int(r.ticket)
+        if answer.set_aside:
+            self._event("info", f"{step.node_name}: {answer.text}", step=step.id, kind=review.kind)
+            raise RunFailure("set_aside", f"{step.node_name} needs a person: {answer.text}", step.id)
+        never_ask.store(review, answer)
+        step.status = "waiting"
+        self.redactor.write_text(self.paths.step_dir(r.ticket, r.seq, step.id) / REVIEW_JSON, review.model_dump_json(indent=1))
+        self._event("info", f"{step.node_name} was answered by mifal (autonomous umbrella): {answer.text}", step=step.id, kind=review.kind)
+        never_ask.log_row(self.env, number, "decided", f"#{number} {step.node_name} ({review.kind}): {answer.text}")
+        self._save(step)
+
+    async def _answer_autonomous_waits(self) -> None:
+        """A review answered at once while the run walks: finish it now, so the walk goes on in the same slot."""
+        if self._autonomous and any(s.status == "waiting" and s.review is not None and s.review.answered_at for s in self.record.steps):
+            try:
+                await self._finish_answered()
+            except RunFailure as f:
+                self._abort_run(f)
 
     async def _unfinished_merge(self, step: StepRecord) -> None:
         """After a restart the Coder's merge task is gone, but the merge in the worktree is not: say it again."""
@@ -6134,6 +6231,10 @@ class RunExecutor(StepTimeMixin):
             return
         self._event("info", "Web access answered: " + ", ".join(f"{q.host} {q.status}" for q in done))
 
+    def _web_denied_at_once(self, host: str) -> None:
+        """Never ask: the log row of a website that was denied without asking."""
+        never_ask.log_row(self.env, int(self.record.ticket), "decided", f"#{self.record.ticket}: kept {host} blocked and went on without it")
+
     def _note_plan_hosts(self, step: StepRecord, plan_md: str) -> None:
         """#713: the hosts the plan lists under "Web access needed" that are not allowed yet become open requests: the
         plan-approval screen shows them, or (no review) the owner sees them in attention while the Coder starts."""
@@ -6152,6 +6253,9 @@ class RunExecutor(StepTimeMixin):
             )
             if len(r.web_requests) != before:
                 self._event("info", f"The plan needs to read {host}", kind="web.request", host=host, step=step.id)
+                if self._autonomous:  # nobody is asked: it stays blocked
+                    web_req.apply_choices(r, [WebChoice(host=host, choice="deny")], config_path=None, ticket=r.ticket)
+                    self._web_denied_at_once(host)
         self._save()
 
     async def _environment_review(self, target: str, failed: StepRecord | None, diagnosis: str, env_needed: list[str]) -> None:
@@ -6958,6 +7062,8 @@ class RunExecutor(StepTimeMixin):
             for s_ in r.steps:
                 if s_.error is not None and s_.status == "failed":
                     s_.failure_category = "environment"
+        if failure is not None and status == "failed" and self._autonomous:  # never ask: a second try, then set aside
+            status, failure = never_ask.on_failure(self.env, r, failure)
         if failure is not None:
             r.error = RunError(reason=failure.reason, message=failure.message, step=failure.step)
             if failure.reason in ("cancelled", "replan"):
@@ -6977,6 +7083,8 @@ class RunExecutor(StepTimeMixin):
             r.git_calls = count - self._git_count0
             log.info("run %s/%s: %d git processes in %d steps", r.ticket, r.seq, r.git_calls, len(r.steps))
         if status == "succeeded":
+            if self._autonomous:
+                never_ask.log_risky_decisions(self.env, r)  # into the shared branch with no wait: each risky decision is logged
             await self._apply_labels(lambda held: on_success(_without_risk(held), final_label(self.workflow)))
         elif self._blocked_wait is not None:  # waiting for a blocker: keep the trigger so the ticket is queued again
             trigger = trigger_label(self.workflow)
@@ -6984,6 +7092,11 @@ class RunExecutor(StepTimeMixin):
                 change = on_failure(_without_risk(held), trigger)
                 return LabelChange(add=(trigger,), remove=tuple(x for x in change.remove if x != trigger))
             await self._apply_labels(_requeue)
+        elif failure is not None and failure.reason == "set_aside":  # out of the way, but not "failed"
+            def _aside(held: list[str]) -> LabelChange:
+                change = on_failure(_without_risk(held), trigger_label(self.workflow))
+                return LabelChange(add=(), remove=change.remove)
+            await self._apply_labels(_aside)
         else:
             await self._apply_labels(lambda held: on_failure(_without_risk(held), trigger_label(self.workflow)))
         self._event("run.finished", f"Run {r.seq} {status}" + (f": {failure.message}" if failure else ""), status=status)

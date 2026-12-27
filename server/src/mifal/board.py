@@ -804,6 +804,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 column_id = column_id or "ready"
             elif trigger in labels:
                 column_id = "ready"
+            elif row is not None and row.error_reason == "set_aside":
+                column_id = "backlog"  # set aside by an autonomous umbrella: out of the way, not "Failed" (docs/autonomous-umbrella.md)
             elif row is not None:
                 column_id = "done" if row.status == "succeeded" else "failed"
             elif issue.state == "open" and not (

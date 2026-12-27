@@ -739,7 +739,7 @@ def _decide(
     into_branch = integration.is_branch(pr.base) and not integration.is_branch(pr.head)  # a sub-PR into `mifal/umbrella-N`
     excused = CONTRACT_EXCUSED.get((number, pr.head_sha), frozenset()) if into_branch else frozenset()  # #1527
     if into_branch:
-        auto = replaced is None  # its reviews passed (the run succeeded); the final PR gets the rules, the net and the mark
+        auto = replaced is None or (replaced is not _UNREADABLE and integration.is_autonomous(engine, number))  # its reviews passed (the run succeeded); the final PR gets the rules, the net and the mark. An autonomous umbrella needs no mark (its second try replaces the head)
         trusted = True
     elif project is not None and (net := net_gate.merge_gate(project, gh, number, pr_number)) is not None:
         auto = net.ok and replaced is None  # a safety-net PR auto-merges only when the net gate passes (R43), never otherwise
