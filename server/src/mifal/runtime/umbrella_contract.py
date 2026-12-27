@@ -1098,21 +1098,93 @@ def split_and(command: str) -> list[str] | None:
     return [s for s in segs if s]
 
 
+def _subshell_inner(seg: str) -> str | None:
+    """The inside of a whole-segment subshell `( ... )`, else None (also for `((`, which is arithmetic)."""
+    if not seg.startswith("(") or seg.startswith("(("):
+        return None
+    depth, quote = 0, ""
+    for i, ch in enumerate(seg):
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return seg[1:i].strip() if i == len(seg) - 1 else None
+    return None
+
+
+def _is_prefix(seg: str) -> bool:
+    return seg.split(None, 1)[0] in ("cd", "export", "source", ".")
+
+
+def _leaves(command: str, prefix: tuple[str, ...] = ()) -> list[tuple[tuple[str, ...], str]] | None:
+    """The commands a test command runs in a row, each with the `cd` / `export` prefixes in force for it. A subshell is looked
+    into, its prefixes scoped to it. None when the top level cannot be read (`||`, `;`, a new line)."""
+    segs = split_and(command)
+    if segs is None:
+        return None
+    out: list[tuple[tuple[str, ...], str]] = []
+    for seg in segs:
+        inner = _subshell_inner(seg)
+        if inner is not None:
+            sub = _leaves(inner, prefix)
+            if sub is None:  # `;` or `||` inside: it runs as one unit, as before
+                out.append((prefix, seg))
+            else:
+                out += sub
+        elif _is_prefix(seg):
+            prefix = (*prefix, seg)
+        else:
+            out.append((prefix, seg))
+    return out
+
+
+def chained(command: str) -> bool:
+    """The test command runs more than one command in a row (`a && b`), or can't be read as such (`||`, `;`): when the first
+    fails the rest never ran, so a failure of the first is never turned into a pass. A lone subshell `(cd x && a)` is one
+    command; `(cd x && a && b)` is two."""
+    segs = split_and(command)
+    if segs is None:
+        return True
+    if len(segs) == 1 and _subshell_inner(segs[0]) is not None:
+        leaves = _leaves(command)
+        return leaves is None or len(leaves) > 1
+    return len(segs) > 1
+
+
+async def kept_failures(failed: list[str], output: str, chain: str | None, left: list[Promise], cwd: Path,
+                        env: dict[str, str], timeout_s: int) -> tuple[list[str], bool]:
+    """The one rule for a red test command in a ticket whose Run tests leaves out other tickets' contract tests, shared by the
+    executor's tests step and the merge stage: (the failed ids that are not left out, the failure can't be read). Red only on
+    left-out tests (nothing kept, not broken) is no failure of this ticket. A chained command (`chain`) runs its segments
+    one by one, because a red first one hides the rest; an unreadable segment is broken."""
+    kept = drop_left_out(failed, left)
+    broken = "error during collection" in output or "Interrupted" in output
+    if not kept and not broken and chain is not None:
+        ok, ids = await run_segments(chain, cwd, env, timeout_s)
+        if ok:
+            kept = drop_left_out(ids, left)
+        else:
+            broken = True
+    return kept, broken
+
+
 async def run_segments(command: str, cwd: Path, env: dict[str, str], timeout_s: int) -> tuple[bool, list[str]]:
     """Run each top-level `&&` segment of a test command on its own, so a red first segment does not hide the rest.
     (True, the failing test ids of every red segment), or (False, []) when one cannot be read: no test named in its output,
     a timeout, a collection error. Then the failure is the ticket's."""
     from . import junit  # late: not needed by the reader
 
-    segs = split_and(command)
-    if not segs:
+    leaves = _leaves(command)  # `cd web`, `export X=1` prefix each later command, scoped to their subshell
+    if not leaves:
         return False, []
     ids: list[str] = []
-    prefix: list[str] = []  # `cd web`, `export X=1`: each later segment runs after them, as in the one shell of the real command
-    for seg in segs:
-        if seg.split(None, 1)[0] in ("cd", "export", "source", "."):
-            prefix.append(seg)
-            continue
+    for prefix, seg in leaves:
         res = await run_shell(" && ".join([*prefix, seg]), cwd=cwd, env=env, timeout_s=timeout_s)
         if res.exit_code == 0:
             continue

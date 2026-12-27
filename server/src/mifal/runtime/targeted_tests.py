@@ -488,6 +488,8 @@ class ShellCommand:
     #: it runs; they only tell the fallback what already ran (#1498), so they never take part in a comparison
     base: str = field(default="", compare=False)
     tests: tuple[str, ...] = field(default=(), compare=False)
+    #: a command of the umbrella's test list (#1526): it is no pytest command of the repo, so a rerun never narrows it
+    listed: bool = field(default=False, compare=False)
 
 
 _GROUP = re.compile(r"^\(\s*cd\s+(\S+)\s*&&\s*(.+?)\s*\)$")

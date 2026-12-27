@@ -212,7 +212,9 @@ from .ports import (
     Ports,
     WorktreeState,
 )
-from . import in_flight, inspector, integration, never_ask, review_panel, stopped_step, umbrella_contract
+from . import (
+    autonomous_steps, in_flight, inspector, integration, never_ask, review_panel, stopped_step, umbrella_contract,
+)
 from ..risk_diff import effective as risk_effective
 from .in_flight import overlap_line  # noqa: F401 - re-exported: the plan and the PR body use it
 from .issue_watch import criteria_of, diff_issue, overlap_choice, render_change_md
@@ -3086,14 +3088,23 @@ class RunExecutor(StepTimeMixin):
             except Exception as e:  # noqa: BLE001
                 log.warning("changed files of %s unavailable: %s", r.ticket, e)
                 files = None
-        mapped = await self._plan_mapped(step, files) if step is not None and step.check_kind == "test" else None
-        if mapped is not None:
+        umbrella = self._work_ticket() if step is not None and step.check_kind == "test" else None
+        listed = local_tests.match_list(integration.test_list(self.env.engine, umbrella), files) if umbrella is not None \
+            else local_tests.ListMatch([], [], list(files or []))
+        use_list = bool(listed.runs) and self._narrows_tests()
+        mapped = None
+        if step is not None and step.check_kind == "test" and not use_list:
+            mapped = await self._plan_mapped(step, files)
+        if use_list:  # #1526: the umbrella's list first; the files it did not match are picked as always
+            assert step is not None
+            env["MIFAL_TEST_CMD"] = await self._plan_listed(step, listed, env, step_dir)
+        elif mapped is not None:
             assert step is not None
             near = await self._plan_local_tests(step, files) if mapped.mode == "mapped" else None
             mapped = await self._apply_reuse(step, mapped, env, step_dir)
             if mapped.mode == "mapped" and near is not None:
                 mapped = self._mapped_command(step, mapped, near)
-            self._local_plans[step.id] = mapped
+            self._local_plans[step.id] = local_tests.at_the_gate(mapped) if umbrella is not None else mapped
             if mapped.mode == "mapped":
                 listing = step_dir / "selected-tests.txt"
                 listing.parent.mkdir(parents=True, exist_ok=True)
@@ -3104,7 +3115,7 @@ class RunExecutor(StepTimeMixin):
         elif step is not None and step.check_kind == "test" and self._narrows_tests():
             plan = await self._plan_local_tests(step, files)
             plan = await self._apply_reuse(step, plan, env, step_dir)
-            self._local_plans[step.id] = plan
+            self._local_plans[step.id] = local_tests.at_the_gate(plan) if umbrella is not None else plan
             if plan.env_cmd is not None:
                 env["MIFAL_TEST_CMD"] = plan.env_cmd
         if step is not None and step.check_kind == "test" and step.node_id in self._rerun_ids:
@@ -3112,7 +3123,10 @@ class RunExecutor(StepTimeMixin):
             # (after the Coder, or a reviewer sending the issue back) run the whole suite.
             if step.node_name.endswith(RERUN_SUFFIX):
                 try:
-                    cmd = await self._rerun_command(step.node_id)
+                    plan_of_step = self._local_plans.get(step.id)
+                    # #1526: a plan with the umbrella's listed commands reruns whole: narrowing to the failed ids would
+                    # leave the other listed commands unrun in both attempts
+                    cmd = None if plan_of_step is not None and plan_of_step.listed else await self._rerun_command(step.node_id)
                 finally:
                     self._rerun_ids.pop(step.node_id, None)
                 if cmd is not None:
@@ -3120,6 +3134,21 @@ class RunExecutor(StepTimeMixin):
             else:
                 self._rerun_ids.pop(step.node_id, None)
         return env
+
+    async def _plan_listed(self, step: StepRecord, listed: local_tests.ListMatch, env: dict[str, str],
+                           step_dir: Path) -> str:
+        """#1526: the plan of a work ticket whose changed files match the umbrella's test list: the listed commands, then
+        the picked tests of the files the list did not match (none when nothing is left). Stored for the step; returns the
+        `MIFAL_TEST_CMD`."""
+        plan = local_tests.LocalPlan("none")
+        if listed.left:
+            plan = await self._apply_reuse(step, await self._plan_local_tests(step, listed.left), env, step_dir)
+        else:
+            await self._set_local_inputs(step)
+        base_command, quarantined = self._local_inputs.get(step.id, ("", []))
+        plan = local_tests.with_listed(plan, listed, base_command, quarantined, root=self.worktree)
+        self._local_plans[step.id] = local_tests.at_the_gate(plan)
+        return plan.env_cmd or ""
 
     def _mapped_command(self, step: StepRecord, mapped: local_tests.LocalPlan,
                         near: local_tests.LocalPlan) -> local_tests.LocalPlan:
@@ -3303,7 +3332,9 @@ class RunExecutor(StepTimeMixin):
 
     def _narrows_tests(self) -> bool:
         """The repo wants the tests near the change, and its env has no `MIFAL_TEST_CMD` of its own (that one wins)."""
-        return self.env.settings.local_tests == "near_change" and "MIFAL_TEST_CMD" not in self._allowed
+        if "MIFAL_TEST_CMD" in self._allowed:
+            return False
+        return self.env.settings.local_tests == "near_change" or self._work_ticket() is not None  # #1526: always picked
 
     async def _plan_mapped(self, step: StepRecord, files: list[str] | None) -> local_tests.LocalPlan | None:
         """The test files the test map selects (#255), or None: toggle off, the repo sets its own test command, no map,
@@ -3332,18 +3363,22 @@ class RunExecutor(StepTimeMixin):
             list(env.settings.test_map_global_files),
         )
 
-    async def _plan_local_tests(self, step: StepRecord, files: list[str] | None) -> local_tests.LocalPlan:
+    async def _set_local_inputs(self, step: StepRecord) -> tuple[str | None, list[str]]:
+        """The repo's test command and the quarantined tests, kept for the step (the baseline and the reuse need them)."""
         from .. import flaky
 
         profile = self._profile()
         command = profile.commands.get("test") if profile is not None else None
-        ci_ok, why = await asyncio.to_thread(self._ci_covers_tests)
         quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.env.engine))
-        failed = await asyncio.to_thread(self._previous_failed_tests, step)
         self._local_inputs[step.id] = (command.command if command else "", quarantined)
+        return (command.command if command else None), quarantined
+
+    async def _plan_local_tests(self, step: StepRecord, files: list[str] | None) -> local_tests.LocalPlan:
+        command_text, quarantined = await self._set_local_inputs(step)
+        ci_ok, why = await asyncio.to_thread(self._ci_covers_tests)
+        failed = await asyncio.to_thread(self._previous_failed_tests, step)
         return await asyncio.to_thread(
-            local_tests.plan_local_tests, self.worktree, files, failed, command.command if command else None,
-            quarantined, ci_ok, why,
+            local_tests.plan_local_tests, self.worktree, files, failed, command_text, quarantined, ci_ok, why,
         )
 
     async def _baseline_command(self, step: StepRecord, plan: local_tests.LocalPlan) -> str | None:
@@ -3359,9 +3394,9 @@ class RunExecutor(StepTimeMixin):
         if len(tests) == len(plan.tests):
             return plan.env_cmd
         cmds = targeted_tests.build_commands(base_command, tests, quarantined, root=self.worktree) if tests else []
-        if not cmds:
-            return None
-        return " && ".join(f"(cd {shlex.quote(c.cwd)} && {c.command})" if c.cwd else c.command for c in cmds)
+        picked = [f"(cd {shlex.quote(c.cwd)} && {c.command})" if c.cwd else c.command for c in cmds]
+        parts = [*plan.listed, *([" && ".join(picked)] if picked else [])]  # #1526: the umbrella's list stays in front
+        return " && ".join(parts) or None
 
     def _ci_covers_tests(self, worktree: Path | None = None) -> tuple[bool, str]:
         """Whether GitHub runs the full suite on a pull request and the board's merge waits for it (#302). One place,
@@ -3369,6 +3404,8 @@ class RunExecutor(StepTimeMixin):
         board's merge rules wait for checks (the merge stage waits for the required checks on the exact commit)."""
         from .. import merge_manager
 
+        if worktree is None and self._work_ticket() is not None:  # #1526: the umbrella's gate runs all tests later, whatever GitHub does
+            return True, ""
         has_ci = repo_profile.has_pr_ci(worktree or self.worktree)
         if not has_ci:
             return False, "the repo has no CI check on pull requests"
@@ -4066,6 +4103,11 @@ class RunExecutor(StepTimeMixin):
             self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
             return "done"
         if role == "reviewer":
+            if self._work_ticket() is not None and autonomous_steps.place_of(node, role) == "gate":
+                step.summary = autonomous_steps.AT_THE_GATE  # #1526: this reviewer waits for the umbrella's gate
+                self._skipped.add(step.id)
+                self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
+                return "done"
             panel = review_panel.panel_name(node.agent)
             if panel is not None and (node.run_on or ("panel" if panel in review_panel.PANEL_BY_DEFAULT else "every")) == "panel":
                 verdict = review_panel.decide(
@@ -5016,9 +5058,21 @@ class RunExecutor(StepTimeMixin):
 
     # ---- step: checks ----------------------------------------------------------------------
 
+    def _work_ticket(self) -> int | None:
+        """#1526: the autonomous umbrella this run's ticket is a work ticket of, else None (also for the umbrella's own
+        runs: its review and fix runs are the gate's side and skip nothing)."""
+        ticket = self.record.ticket
+        return integration.autonomous_umbrella(self.env.engine, int(ticket)) if str(ticket).isdigit() else None
+
     async def _run_check(self, step: StepRecord) -> Outcome:
-        outcome = await self._run_check_core(step)
         node = self.graph.nodes[step.node_id] if self.graph is not None else None
+        if isinstance(node, CheckNode) and self._work_ticket() is not None and autonomous_steps.place_of(node) == "gate":
+            step.check_kind = node.check_kind  # #1526: the gate runs it; the ticket says so and goes on
+            step.summary = autonomous_steps.AT_THE_GATE
+            self._skipped.add(step.id)
+            self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
+            return "pass"
+        outcome = await self._run_check_core(step)
         if isinstance(node, CheckNode) and node.check_kind == "test":
             from . import fix_proof  # late: #1519, only a flaky-fix ticket uses it
 
@@ -5028,12 +5082,16 @@ class RunExecutor(StepTimeMixin):
             await self._take_spec_shots(step, outcome)  # #953
         return outcome
 
-    def _chained_test_command(self) -> bool:
-        """#1527: the repo's test command runs more than one command (`a && b`): when the first fails the rest never ran, so a
-        failure of the first is never turned into a pass."""
+    def _test_chain(self, request: CheckRequest) -> str | None:
+        """#1527: the test command that ran, when it runs more than one command (`a && b`): when the first fails the rest
+        never ran, so a failure of the first is never turned into a pass. The `MIFAL_TEST_CMD` mifal built (the umbrella's
+        list, the picking; #1526) is the command that ran; without one it is the repo's profile command. None: not chained."""
+        built = request.env.get("MIFAL_TEST_CMD")
+        if built and "MIFAL_TEST_CMD" not in self._allowed:
+            return built if umbrella_contract.chained(built) else None  # unreadable (`||`, `;`) counts as chained: stays red
         prof = self._profile()
         cmd = prof.commands.get("test") if prof is not None else None
-        return cmd is not None and any(x in cmd.command for x in ("&&", "||", ";", "\n"))
+        return cmd.command if cmd is not None and any(x in cmd.command for x in ("&&", "||", ";", "\n")) else None
 
     def _left_out_promises(self) -> list[Any]:
         """#1527: the promises whose tests this ticket's Run tests leaves out (other tickets' red ones); [] without a contract."""
@@ -5273,7 +5331,8 @@ class RunExecutor(StepTimeMixin):
 
             return await net_first_node.run(self, step)
         guard: tuple[str, list[str]] | None = None
-        if kind == "test" and env.settings.tests_in == "ci":  # #838: the tests run only in GitHub CI (the merge turn's)
+        # #838: the tests run only in GitHub CI (the merge turn's). Not for a work ticket (#1526): it runs its picked tests
+        if kind == "test" and env.settings.tests_in == "ci" and self._work_ticket() is None:
             step.check_kind = kind
             guard = await self._guard_plan()  # #849: but the fast repo-wide guard tests run here, before the PR
             if guard is None:
@@ -5386,20 +5445,10 @@ class RunExecutor(StepTimeMixin):
         if kind == "test" and result.status == "fail" and result.failed_tests is None:
             result.failed_tests = failed_ids(result, step_dir)
             if left and result.failed_tests:
-                kept = umbrella_contract.drop_left_out(result.failed_tests, left)
                 tail = str(result.details.get("output_tail") or "")
-                broken = "error during collection" in tail or "Interrupted" in tail
-                if not kept and not broken and self._chained_test_command():
-                    # `a && b`: when `a` failed `b` never ran. Run each segment on its own; pass only when every red one
-                    # names only left-out tests
-                    prof = self._profile()
-                    cmd = prof.commands.get("test") if prof is not None else None
-                    ok, ids = await umbrella_contract.run_segments(
-                        cmd.command, self.worktree, request.env, r.limits.check_timeout_s) if cmd is not None else (False, [])
-                    if ok:
-                        kept = umbrella_contract.drop_left_out(ids, left)
-                    else:
-                        broken = True
+                kept, broken = await umbrella_contract.kept_failures(
+                    result.failed_tests, tail, self._test_chain(request), left, self.worktree, request.env,
+                    r.limits.check_timeout_s)
                 if not kept and not broken:  # only other tickets' contract tests failed: this ticket is not held by them
                     result = result.model_copy(update={
                         "status": "pass", "failed_tests": None, "category": None,
@@ -5463,7 +5512,9 @@ class RunExecutor(StepTimeMixin):
         tail = str(details.get("output_tail") or "")
         files = list(plan.tests) if plan is not None else []
         reason = test_outcome.why_nothing_ran(files, tail)
-        narrowed = any(k in request.env and k not in self._allowed for k in ("MIFAL_TEST_CMD", "MIFAL_SELECTED_TESTS"))
+        listed_plan = plan is not None and bool(plan.listed)  # #1526: the umbrella's commands are never swapped for the repo's
+        narrowed = not listed_plan and any(
+            k in request.env and k not in self._allowed for k in ("MIFAL_TEST_CMD", "MIFAL_SELECTED_TESTS"))
         # the command that ran: the env's own, or (the script chose it) the one its result reports
         custom = str(request.env.get("MIFAL_TEST_CMD") or details.get("command") or "") if not narrowed else ""
         joined = not narrowed and len(targeted_tests._segments(custom)) > 1

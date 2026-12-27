@@ -188,6 +188,16 @@ def test_every_segment_runs_even_when_the_first_is_red(tmp_path):
     assert not ok and ids == []  # a red segment that names no test is the ticket's
 
 
+def test_a_chain_inside_one_subshell_is_chained_and_runs_every_command(tmp_path):
+    assert uc.chained("(cd web && npm test && npm run e2e)")
+    assert not uc.chained("(cd web && npm test)") and not uc.chained("( cd web && npm test )")
+    cmd = "(printf 'FAILED tests/test_other.py::test_x\\n'; exit 1) && echo b > ran.txt"
+    inner = "(cd . && (printf 'FAILED tests/test_other.py::test_x\\n'; exit 1) && echo b > ran.txt)"
+    ok, ids = asyncio.run(uc.run_segments(inner, tmp_path, dict(os.environ), 30))
+    assert ok and ids == ["tests/test_other.py::test_x"] and (tmp_path / "ran.txt").is_file()
+    assert uc.chained(cmd)
+
+
 def test_a_cd_segment_carries_on_to_the_later_ones(tmp_path):
     (tmp_path / "sub").mkdir()
     ok, ids = asyncio.run(uc.run_segments("cd sub && (pwd > where.txt; printf 'FAILED tests/test_other.py::test_x\n'; exit 1)",

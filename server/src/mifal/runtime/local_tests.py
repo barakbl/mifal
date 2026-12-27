@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import fnmatch
 import shlex
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from . import targeted_tests as tt
 from . import testmap
+from .depth import matches_paths
 
 Mode = Literal["narrowed", "everything", "none", "mapped"]
 
@@ -41,6 +42,8 @@ class LocalPlan:
     reason: str = ""
     #: what the step summary and the PR text say
     note: str = ""
+    #: #1526: the commands of the umbrella's test list that run first (each in its own subshell, already in `env_cmd`)
+    listed: tuple[str, ...] = ()
 
 
 def is_doc(path: str) -> bool:
@@ -200,3 +203,66 @@ def plan_mapped_tests(
         note=f"Ran {n} of {sel.total:,} test file{'s' if sel.total != 1 else ''}, selected by the map of {tm.short}; "
              "CI runs the full suite",
     )
+
+
+#: the end of the plan notes above; a work ticket of an autonomous umbrella says where the rest runs instead (#1526)
+FULL_SUITE_NOTE = "CI runs the full suite"
+AT_THE_GATE_NOTE = "all tests run at the gate"
+
+
+def at_the_gate(plan: LocalPlan) -> LocalPlan:
+    """The plan of a work ticket: the same tests, and a note that says the full suite runs at the umbrella's gate."""
+    if FULL_SUITE_NOTE not in plan.note:
+        return plan
+    return replace(plan, note=plan.note.replace(FULL_SUITE_NOTE, AT_THE_GATE_NOTE))
+
+
+@dataclass(frozen=True)
+class ListMatch:
+    #: the `run` of each entry of the list that a changed file matches, once each, in list order
+    runs: list[str]
+    #: the changed files some entry matched, and those none did
+    matched: list[str]
+    left: list[str]
+
+
+def match_list(entries: list[tuple[list[str], str]], files: list[str] | None) -> ListMatch:
+    """#1526: which commands of the umbrella's test list the changed `files` need. Unknown files match nothing."""
+    runs: list[str] = []
+    matched: set[str] = set()
+    for paths, run in entries:
+        hit = [f for f in files or [] if matches_paths(f, paths)]
+        matched.update(hit)
+        if hit and run not in runs:
+            runs.append(run)
+    left = [f for f in (files or []) if f not in matched]
+    return ListMatch(runs, sorted(matched), left)
+
+
+def _subshell(run: str) -> str:
+    # `((` starts arithmetic in bash: a command that begins with `(` gets spaces
+    return f"( {run} )" if run.startswith("(") else f"({run})"
+
+
+def listed_commands(match: ListMatch) -> list[tt.ShellCommand]:
+    """#1526: the commands of the list as the merge stage runs them, one each, in a subshell at the worktree root."""
+    return [tt.ShellCommand(cwd="", command=_subshell(r), listed=True) for r in match.runs]
+
+
+def with_listed(plan: LocalPlan, match: ListMatch, base_command: str | None, quarantined: list[str] | None = None,
+                root: Path | None = None) -> LocalPlan:
+    """#1526: `plan` (for the files the list did not match) behind the commands of the list. When the rest says
+    "everything" the repo's whole command follows the list; when nothing is left the list runs alone."""
+    listed = tuple(_subshell(r) for r in match.runs)
+    n = len(match.matched)
+    note = f"Ran the listed command{'s' if len(listed) != 1 else ''} for {n} changed file{'s' if n != 1 else ''}"
+    parts = list(listed)
+    rest = plan.env_cmd
+    if plan.mode == "everything":
+        rest = tt.whole_command(base_command, quarantined, root=root, progress=True) if base_command else None
+        note += f"; the rest runs everything: {plan.reason}"
+    elif plan.mode in ("narrowed", "mapped") and plan.env_cmd:
+        note += f"; {plan.note}" if plan.note else ""
+    if rest:
+        parts.append(rest)
+    return replace(plan, mode="narrowed", env_cmd=" && ".join(parts), listed=listed, note=note)

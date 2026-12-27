@@ -40,7 +40,7 @@ It ends when everything is green, after 2 rounds without progress, after 6 round
 
 Each ticket has an estimate. When it changes, the change and its reason are added to the log. Only the owner can raise the limit. At 85% no new work ticket starts, so that there is money left for the gate. Details: "The missing tickets, estimates and the limit (#1529)" below.
 
-## What exists today (#1523)
+## What exists today (#1523, #1526)
 
 The rest of this page is built by the later tickets of #1522. What is there now:
 
@@ -51,6 +51,10 @@ The rest of this page is built by the later tickets of #1522. What is there now:
 - **The final PR** of an autonomous umbrella always waits for the owner's "reviewed" mark, whatever the risk rule says.
 - **The log.** Automatic decisions are `umbrella.log` events of the umbrella's own run, with a kind (`start`, `decided`, `set_aside`, `contract`, `estimate`, `gate`), the ticket and an amount in dollars when there is one. `autonomous.log_event` is the one writer; `GET /api/repos/{repo}/umbrella/{n}/log` reads them.
 - **The toggle** `mifal-1522-autonomous-umbrella` (off by default) stops new starts only. An umbrella that started goes on with it off.
+
+- **What a work ticket runs (#1526).** Every reviewer and check step has `in_autonomous: ticket | gate` (empty = the default; no saved workflow changes). `gate` steps are skipped in the work tickets (the umbrella's children, the contract ticket included) with "At the gate". Defaults: lint, types, build, tests, the Code, Security and Migration review and any reviewer mifal does not know run in the ticket; the UI, UX, Docs and Spec review, `ci` and `contract` wait for the gate. The editor shows the field "In autonomous umbrellas" next to "Run on" and a small "At the gate" label on the step, both only while the toggle is on. The umbrella's own review and fix runs skip nothing. `runtime/autonomous_steps.kept_for_gate(project, graph)` returns the steps a workflow keeps for the gate.
+- **Picked tests, always.** A work ticket runs only the tests near its change, also in a repo where GitHub does not run all tests later. First by the umbrella's `tests` list (`[{paths, run}]` in the locked contract, the `umbrella_contract:<n>` row; `integration.test_list` reads it, empty until the contract is locked), else with today's picking, else the repo's test command (docs/repo-knowledge.md, "Local tests").
+- **No wait for GitHub's checks** when a work ticket merges into the shared branch (docs/merge-stage.md, "Integration branches"). The final PR still waits for them.
 
 - **Never ask (#1524).** `runtime/never_ask.py` holds one table with an answer for each kind of stop (`ReviewKind`). `RunExecutor._wait_for_answer` asks it in an autonomous umbrella: the answer is stored like a person's, with `answer_source: "autonomous"`, one `decided` row goes to the log with the answer and the reason, and the run goes on in the same slot (it never becomes `waiting`, nothing is posted on GitHub). The board's autonomy level makes no difference. A guard test fails, with the name, for a kind that has no answer.
 
@@ -124,4 +128,4 @@ Code: `runtime/umbrella_tickets.py` (opening), `runtime/umbrella_money.py` (esti
 - **One message at the start,** once the tickets are open: `9 tickets, about $62, limit $150, 43 promises` (the work tickets, what was spent plus their estimates, the limit, the promises). The 80% message and this one go to the chat when it is set up (`chat/notify.py`, `on_umbrella_notes`, with the switch of a stuck umbrella).
 - **The log** (`GET .../umbrella/{n}/log`) also answers `spent_usd` and `estimates` (`ticket`, `usd`, `spent_usd`).
 
-Not built yet: the gate and the owner's page.
+Not built yet: the gate (which runs the kept steps and all tests) and the owner's page. Until the gate is built, nothing runs the steps that wait for it.

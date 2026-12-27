@@ -748,6 +748,10 @@ def _decide(
         trusted = may_auto_merge(rules, author)
     if integration.is_branch(pr.head) and integration.is_autonomous(engine, number):
         auto = False  # the final PR of an autonomous umbrella goes to the base branch only with the owner's mark
+    # #1526: a work ticket of an autonomous umbrella merges into the shared branch without GitHub's checks: all tests run
+    # at the umbrella's gate, and the final PR still waits for them
+    no_wait = into_branch and integration.autonomous_umbrella(engine, number) is not None
+    ok_states = {*_OK_STATES, "unstable"} if no_wait else _OK_STATES
     needs_mark = not (auto and trusted)  # an `auto` rule only covers the issues of the listed authors
     if needs_mark:
         mark = review_marks(engine).get(number)
@@ -768,22 +772,25 @@ def _decide(
     if project is not None and not into_branch and (hold := autonomy.merge_hold(project, engine, number, run_seq)) is not None:
         return out("needs_review", hold), False  # issue #622: autonomy 3, high-risk decisions the owner has not approved
     if stage:
-        read = gh.list_checks(pr.head_sha) if pr.mergeable_state == "unstable" else None  # one read for both
-        if not conflicted and pr.mergeable_state not in _OK_STATES and not (read and _only_optional_not_green(pr, read)) \
+        read = gh.list_checks(pr.head_sha) if pr.mergeable_state == "unstable" and not no_wait else None  # one read for both
+        if not conflicted and pr.mergeable_state not in ok_states and not (read and _only_optional_not_green(pr, read)) \
                 and not (excused and pr.mergeable_state == "unstable"):  # #1527: the CI gate below checks what is excused
             kind, detail = _blocker(gh, pr, read)
             if kind not in ("behind", "pending"):  # the stage rebases a branch that is behind and waits for CI
                 return out(kind, detail), False
+        if no_wait:
+            return out("merging", "Merging: rebases if needed, then merges without waiting for the GitHub checks "
+                                  "(all tests run at the gate)."), False
         return out("merging", "Merging: rebases if needed, waits for the GitHub checks, then merges."), False
-    read = gh.list_checks(pr.head_sha) if pr.mergeable_state == "unstable" else None
-    if pr.mergeable_state not in _OK_STATES and not (read and _only_optional_not_green(pr, read)) \
+    read = gh.list_checks(pr.head_sha) if pr.mergeable_state == "unstable" and not no_wait else None
+    if pr.mergeable_state not in ok_states and not (read and _only_optional_not_green(pr, read)) \
             and not (excused and pr.mergeable_state == "unstable"):  # #1527: the CI gate below checks what is excused
         kind, detail = _blocker(gh, pr, read)
         return out(kind, detail), False
     if needs_mark and not _mark_holds(review_marks(engine).get(number), pr, run_seq):
         return out("needs_review", "The review mark was withdrawn."), False  # read again just before merging
     accepted = ""
-    if (gate := _ci_gate(gh, engine, rules, pr.head_sha, known_heads, excused)) is not None:
+    if not no_wait and (gate := _ci_gate(gh, engine, rules, pr.head_sha, known_heads, excused)) is not None:
         if gate[0] != "merged":
             return out(gate[0], gate[1]), False
         accepted = gate[2]

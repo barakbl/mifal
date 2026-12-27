@@ -184,6 +184,105 @@ def test_merge_tests_ci_skips_the_tests_step_after_a_rebase_and_merges_the_pushe
     assert fake(live).get_pr(pr).head_sha == git(root, "rev-parse", "origin/mifal/issue-360")
 
 
+def test_a_work_pr_of_an_autonomous_umbrella_runs_its_tests_after_a_rebase_even_with_merge_tests_ci(
+        live, stage_env, monkeypatch):
+    """#1526: nothing else tests a work ticket before the gate, so `merge_tests: ci` does not apply, and the Checks step
+    says GitHub's checks were not waited for."""
+    from mifal.schemas import RepoSettings
+    from mifal.settings import save_repo_settings
+
+    ran, _, _ = stage_env
+    save_repo_settings(ctx_of(live).project, RepoSettings(merge_tests="ci"))
+    monkeypatch.setattr(merge_stage.MergeStage, "_no_wait", lambda self: True)
+    pr = conflicting_pr(live, 361)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+
+    assert merge(live, 361) == {361: "merged"}
+
+    assert [c for c, _ in ran] == [f"{PYTEST} tests/test_feature.py tests/test_other.py{NOT_PERF}"]
+    steps = {s["name"]: s for s in stage(live, 361)["steps"]}
+    assert steps["Tests"]["status"] == "succeeded"
+    assert steps["Checks"]["status"] == "succeeded" and steps["Checks"]["detail"] == merge_stage.NOT_WAITED
+    assert state_of(live, pr) == "merged"
+
+
+def _make_test_profile(live) -> None:
+    save_profile(ctx_of(live).project, RepoProfile(status="verified", commands={
+        "test": VerifiedCommand(kind="test", command="make test", status="pass")}))
+
+
+def test_a_work_pr_runs_the_whole_command_after_a_rebase_when_it_cannot_be_narrowed(live, stage_env, monkeypatch):
+    """#1526: `make test` cannot be narrowed. For another PR GitHub runs the rest; a work PR merges without GitHub's
+    checks, so the whole command runs here, and the step does not say GitHub decides."""
+    ran, _, _ = stage_env
+    _make_test_profile(live)
+    monkeypatch.setattr(merge_stage.MergeStage, "_no_wait", lambda self: True)
+    pr = conflicting_pr(live, 362)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+
+    assert merge(live, 362) == {362: "merged"}
+
+    assert [c for c, _ in ran] == ["make test"]
+    tests_step = next(s for s in stage(live, 362)["steps"] if s["name"] == "Tests")
+    assert tests_step["status"] == "succeeded"
+    assert "GitHub" not in tests_step["detail"] and "CI decides" not in tests_step["detail"]
+    assert state_of(live, pr) == "merged"
+
+
+def test_a_pr_that_is_not_a_work_pr_still_skips_a_command_that_cannot_be_narrowed(live, stage_env):
+    ran, _, _ = stage_env
+    _make_test_profile(live)
+    conflicting_pr(live, 363)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+
+    assert merge(live, 363) == {363: "merged"}
+
+    assert ran == []
+    tests_step = next(s for s in stage(live, 363)["steps"] if s["name"] == "Tests")
+    assert tests_step["status"] == "skipped" and "GitHub" in tests_step["detail"]
+
+
+def test_a_work_pr_runs_the_listed_command_of_a_file_it_changed_after_a_rebase(live, stage_env, monkeypatch):
+    """#1526: the umbrella's `tests` list: a changed file that matches runs its command, then the picked tests run."""
+    from mifal.runtime import integration
+
+    ran, _, _ = stage_env
+    monkeypatch.setattr(merge_stage.MergeStage, "_no_wait", lambda self: True)
+    monkeypatch.setattr(integration, "autonomous_umbrella", lambda engine, ticket: 1)
+    monkeypatch.setattr(integration, "test_list", lambda engine, umbrella: [(["feature.py"], "make feature-check")])
+    conflicting_pr(live, 364)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+
+    assert merge(live, 364) == {364: "merged"}
+
+    assert [c for c, _ in ran] == ["(make feature-check)", f"{PYTEST} tests/test_feature.py tests/test_other.py{NOT_PERF}"]
+    tests_step = next(s for s in stage(live, 364)["steps"] if s["name"] == "Tests")
+    assert tests_step["status"] == "succeeded" and "1 listed command(s)" in tests_step["detail"]
+
+
+def test_the_stage_does_not_wait_only_for_a_work_pr_into_an_autonomous_umbrella(tmp_path):
+    from types import SimpleNamespace
+
+    from test_autonomous_steps import work_ticket
+    from test_stacked_runs import make as stacked_make
+
+    async def main() -> None:
+        h = stacked_make(tmp_path, stack=False)
+        sub = await work_ticket(h)
+        branch = f"mifal/umbrella-{1}"
+
+        def no_wait(number: int, base: str) -> bool:
+            stage = SimpleNamespace(req=SimpleNamespace(number=number, base=base), engine=h.engine)
+            return merge_stage.MergeStage._no_wait(stage)  # type: ignore[arg-type]
+
+        assert no_wait(sub, branch)
+        assert not no_wait(sub, "main")  # the final PR goes to the base branch
+        assert not no_wait(1, branch)  # the umbrella's own ticket
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_an_invalid_merge_tests_value_is_rejected_and_a_valid_one_saves(live):
     resp = live.put(f"{R}/settings", json={"merge_tests": "bogus"})
     assert resp.status_code == 422
@@ -1728,3 +1827,52 @@ def test_the_merge_of_a_flaky_fix_without_the_cause_line_still_marks_it_fixed(li
 
     row = flaky.get(engine, "tests/a.py::test_race")
     assert row.state == "fixed" and row.cause == ""
+
+
+def _left_out_setup(live, stage_env, monkeypatch, number: int, outputs: dict[str, tuple[int, str]]):
+    """#1527 + #1526: a work PR whose listed commands answer as `outputs` says; the contract test `web/src/a.test.ts` of another
+    ticket is left out."""
+    from types import SimpleNamespace
+
+    from mifal import merge_ci
+    from mifal.runtime import integration
+
+    ran, _, _ = stage_env
+
+    async def shell(command, *, cwd, env, timeout_s, cap=0):
+        ran.append((command, cwd))
+        code, text = next((v for k, v in outputs.items() if k in command), (0, "1 passed"))
+        return ShellResult(code, text)
+
+    monkeypatch.setattr(merge_stage, "run_shell", shell)
+    monkeypatch.setattr(merge_stage.MergeStage, "_no_wait", lambda self: True)
+    monkeypatch.setattr(integration, "autonomous_umbrella", lambda engine, ticket: 1)
+    monkeypatch.setattr(integration, "test_list", lambda engine, umbrella: [
+        (["feature.py"], "make web-check"), (["feature.py"], "make server-check")])
+    monkeypatch.setattr(merge_ci, "_left_out_promises",
+                        lambda *a: [SimpleNamespace(check="web/src/a.test.ts::moves", id="C2")])
+    conflicting_pr(live, number)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+    return ran
+
+
+def test_a_listed_command_red_only_on_a_left_out_non_pytest_test_does_not_block_the_work_pr(live, stage_env, monkeypatch):
+    ran = _left_out_setup(live, stage_env, monkeypatch, 370,
+                          {"web-check": (1, "FAIL src/a.test.ts > moves\nTests  1 failed")})
+
+    assert merge(live, 370) == {370: "merged"}
+
+    assert [c for c, _ in ran][:2] == ["(make web-check)", "(make server-check)"]  # the one after the red one still ran
+
+
+def test_a_listed_command_red_on_another_test_still_blocks_the_work_pr(live, stage_env, monkeypatch):
+    _left_out_setup(live, stage_env, monkeypatch, 371,
+                    {"web-check": (1, "FAIL src/a.test.ts > moves\nFAIL src/b.test.ts > mine\n")})
+
+    assert merge(live, 371) == {371: "merge_failed"}
+
+
+def test_a_listed_command_whose_failure_cannot_be_read_still_blocks_the_work_pr(live, stage_env, monkeypatch):
+    _left_out_setup(live, stage_env, monkeypatch, 372, {"web-check": (1, "something broke")})
+
+    assert merge(live, 372) == {372: "merge_failed"}

@@ -85,6 +85,8 @@ export interface AgentNode extends BaseNode {
   paths?: string[] | null
   /** issue #739: reviewers only. "every" = every change; "panel" = the review panel rule decides. null/absent = the reviewer's default (panel for Code and Security) */
   run_on?: 'every' | 'panel' | null
+  /** issue #1526: reviewers only. In an autonomous umbrella "ticket" = runs in each work ticket, "gate" = skipped there ("At the gate"). null/absent = the default of the step */
+  in_autonomous?: 'ticket' | 'gate' | null
 }
 export interface CheckNode extends BaseNode {
   type: 'check'
@@ -96,6 +98,8 @@ export interface CheckNode extends BaseNode {
   wait_max_min?: number | null
   /** GitHub CI only: re-run the failed jobs once when only known flaky tests (or no test) failed (absent = on) */
   rerun_flaky?: boolean
+  /** issue #1526: as on the agent node; null/absent = the default of the check kind (`ci` and `contract` wait for the gate) */
+  in_autonomous?: 'ticket' | 'gate' | null
 }
 /** Waits for every incoming branch. pass = all approved, fail = any requested changes. */
 export interface JoinNode extends BaseNode {

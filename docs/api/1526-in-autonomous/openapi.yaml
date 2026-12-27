@@ -1,0 +1,146 @@
+openapi: 3.1.0
+info:
+  title: Where a workflow step runs in an autonomous umbrella
+  version: '1'
+  description: >-
+    Only an addition. Agent and check nodes of a workflow graph get one optional field, in_autonomous. The same graph is
+    used by every route that reads or writes a workflow (draft, versions, create); two of them are shown here.
+paths:
+  /api/repos/{repo}/workflows/{workflow_id}:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: app}
+      - {name: workflow_id, in: path, required: true, schema: {type: string}, example: default}
+    get:
+      summary: Read a workflow; its graphs carry in_autonomous
+      responses:
+        '200':
+          description: The workflow with its draft and its latest version
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkflowDetail'}
+              example:
+                versions: []
+                import_skipped: []
+                draft: null
+                latest:
+                  schema_version: 2
+                  nodes:
+                    - {id: n_rev_ui, type: agent, name: UI review, position: {x: 0, y: 0}, agent: agent-ui.md, model: null, in_autonomous: null}
+                  edges: []
+        '404':
+          description: The repo or the workflow is unknown
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: workflow 'nope' not found}
+  /api/repos/{repo}/workflows/{workflow_id}/draft:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: app}
+      - {name: workflow_id, in: path, required: true, schema: {type: string}, example: default}
+    put:
+      summary: Save the draft; in_autonomous is optional on agent and check nodes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkflowGraph'}
+            example:
+              schema_version: 2
+              nodes:
+                - {id: n_start, type: start, name: Start, position: {x: 0, y: 0}}
+                - {id: n_rev_ui, type: agent, name: UI review, position: {x: 300, y: 0}, agent: agent-ui.md, model: null, in_autonomous: ticket}
+                - {id: n_lint, type: check, name: Lint, position: {x: 600, y: 0}, check_kind: lint, in_autonomous: gate}
+              edges: []
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [draft_updated_at]
+                properties:
+                  draft_updated_at: {type: string}
+              example: {draft_updated_at: '2026-12-27T18:00:00Z'}
+        '404':
+          description: The repo or the workflow is unknown
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: workflow 'nope' not found}
+        '422':
+          description: The graph is not valid, for example another value for in_autonomous
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ValidationError'}
+              example:
+                detail:
+                  - {type: literal_error, loc: [body, nodes, 1, agent, in_autonomous], msg: "Input should be 'ticket' or 'gate'"}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+    ValidationError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          description: FastAPI's list of validation errors
+          type: [array, string]
+          items: {type: object}
+    WorkflowDetail:
+      type: object
+      description: >-
+        The fields of the workflow summary are unchanged and allowed. versions and import_skipped stay on the response
+        (#1526 does not remove them: the editor and server callers use them).
+      required: [versions, draft, latest, import_skipped]
+      properties:
+        versions:
+          description: The versions of the workflow, ascending
+          type: array
+          items: {type: object}
+        import_skipped:
+          description: Names the import left out
+          type: array
+          items: {type: string}
+        draft:
+          anyOf:
+            - {$ref: '#/components/schemas/WorkflowGraph'}
+            - {type: 'null'}
+        latest:
+          anyOf:
+            - {$ref: '#/components/schemas/WorkflowGraph'}
+            - {type: 'null'}
+    WorkflowGraph:
+      type: object
+      properties:
+        schema_version: {type: integer, enum: [1, 2]}
+        nodes:
+          type: array
+          items: {$ref: '#/components/schemas/Node'}
+        edges:
+          type: array
+          items: {type: object}
+    Node:
+      type: object
+      description: A node of the graph. Only the fields this ticket needs are listed; the others are unchanged.
+      required: [id, type, name, position]
+      properties:
+        id: {type: string}
+        type: {type: string}
+        name: {type: string}
+        position:
+          type: object
+          required: [x, y]
+          properties:
+            x: {type: number}
+            y: {type: number}
+        in_autonomous:
+          description: >-
+            Agent and check nodes only. ticket: runs in each ticket of an autonomous umbrella. gate: skipped in the tickets
+            with "At the gate". null or absent: the default of the step.
+          type: [string, 'null']
+          enum: [ticket, gate, null]

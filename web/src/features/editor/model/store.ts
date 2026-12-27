@@ -38,6 +38,8 @@ export type NodePatch = Partial<{
   paths: string[] | null
   /** reviewer agent node: which changes it runs on (null = the reviewer's default) */
   run_on: 'every' | 'panel' | null
+  /** reviewer agent node and check node: where it runs in an autonomous umbrella (null = the step's default) */
+  in_autonomous: 'ticket' | 'gate' | null
   /** research node */
   max_agents: number
   max_rounds: number
@@ -58,7 +60,7 @@ export type NodePatch = Partial<{
 }>
 
 /** Optional contract fields that may be absent from a stored node: patching them must still apply. */
-const OPTIONAL_KEYS: Record<string, readonly string[]> = { start: ['feedback_target'], agent: ['effort', 'allow_curl', 'paths', 'run_on'], check: ['check_kind', 'wait_max_min', 'rerun_flaky'], studio: ['build_model', 'build_effort', 'apply_model', 'apply_effort'], join: ['lean_review_rounds', 'check_blocking_findings'] }
+const OPTIONAL_KEYS: Record<string, readonly string[]> = { start: ['feedback_target'], agent: ['effort', 'allow_curl', 'paths', 'run_on', 'in_autonomous'], check: ['check_kind', 'wait_max_min', 'rerun_flaky', 'in_autonomous'], studio: ['build_model', 'build_effort', 'apply_model', 'apply_effort'], join: ['lean_review_rounds', 'check_blocking_findings'] }
 const patchable = (n: { type: string }, k: string) => k in n || !!OPTIONAL_KEYS[n.type]?.includes(k)
 
 export type EdgePatch = Partial<Pick<WorkflowEdge, 'label' | 'max_retries' | 'outcome'>>

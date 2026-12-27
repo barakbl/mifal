@@ -51,7 +51,7 @@ from . import merge_manager as mm
 from . import merge_parts
 from . import profile as repo_profile
 from .runtime.brief import stop_rule, time_limit_text
-from .runtime import explore_after_merge, integration, killed_outside, leftovers, port_blocks, targeted_tests, test_outcome, testmap
+from .runtime import explore_after_merge, integration, killed_outside, leftovers, local_tests, port_blocks, targeted_tests, test_outcome, testmap
 from .runtime.checks_runner import run_shell, start_progress, stop_progress
 from .runtime.ports import AgentRequest, AgentResult, GhPr, GitError, GitHubError, GitHubRateLimited
 from .runtime.roles import denied_tools_for, step_limits, tools_for
@@ -71,6 +71,8 @@ _DETAIL_CAP = 700
 RERUN_GRACE_S = 60.0  # after a rerun GitHub may still show the old failure for a while: that is not a second failure
 RESOLVE_STEP = "Resolve conflict (Coder)"  # the Coder rounds of a rebase, one step for all of them
 FIX_STEP = "Fix after rebase (Coder)"  # the Coder rounds after the targeted tests failed on a rebased branch
+#: #1526: the Checks step of a work ticket's PR into an autonomous umbrella's shared branch
+NOT_WAITED = "Not waited for: all tests run at the gate"
 TESTS_IN_CI = "Not run here: the full suite runs in GitHub (`merge_tests: ci`)"
 MAX_CHECK_FIX_ROUNDS = 2  # Coder rounds over one red lint, typecheck or duplicate guard after conflicts were resolved
 CHECKS_STEP = "Local checks"
@@ -256,6 +258,7 @@ class MergeStage:
         self.viewer: str | None = None
         self.moved_by: str | None = None  # who moved main the last time ("#184" or a short sha)
         self._rebase_inputs: tuple[str, str, list[str]] | None = None  # old base, new base, files that conflicted
+        self._left_out: list[Any] = []  # #1527: promises of other tickets whose red tests this PR's Tests step leaves out
         self._own_from = self._own_branch = ""  # what the current rebase started from (see _record_own)
         self.rebase_context: dict[str, Any] | None = None  # `merge_tests: ci`: what the rebase brought in (for red CI)
         self.rebuilding = False  # the branch is rebuilt by a merge of the base, not rebased (docs/merge-stage.md)
@@ -476,7 +479,7 @@ class MergeStage:
         moved = f"main moved, {moved_by} merged" if moved_by.startswith("#") else f"main moved to {moved_by}"
         self._step("Checks", "running", f"{moved[0].upper()}{moved[1:]} while waiting; rebasing again.")
         if not await self._rebase_locked(pr, n, moved_by):  # fine again once the lock was ours: nothing was rebased
-            self._step("Checks", "running", "Waiting for the required GitHub checks.")
+            self._step("Checks", "running", NOT_WAITED if self._no_wait() else "Waiting for the required GitHub checks.")
             return False
         if not self.behind_only:
             self.rebases += 1
@@ -632,7 +635,8 @@ class MergeStage:
         self._step(rebase_step, "succeeded", f"{dropped}{'Rebuilt' if self.rebuilding else 'Rebased'} onto {base} as {rebased[:7]}.")
         fixed: list[str] | None = None  # the files the Coder changed to make the tests pass again
         merged: list[tuple[str, int, str]] = []
-        ci_only = load_settings(self.project).merge_tests == "ci"
+        # a work ticket of an autonomous umbrella has no GitHub run to lean on (#1526): its picked tests run here
+        ci_only = load_settings(self.project).merge_tests == "ci" and not self._no_wait()
         self.rebase_context = None
         checks_fixed = False  # the Coder changed code to make a check of the new parts pass (a clean rebase)
         try:
@@ -1258,6 +1262,7 @@ class MergeStage:
         skip_opts = ""
         left_note = ""
         left = await asyncio.to_thread(merge_ci._left_out_promises, self.engine, self.req.number, wt)
+        self._left_out = list(left)
         if left:  # #1527: the contract tests of other tickets are red until those tickets are done: they never run here
             from .runtime import umbrella_contract
 
@@ -1271,8 +1276,17 @@ class MergeStage:
             tests = [t for t in tests if not _ignored(t)]
             if dropped:
                 left_note = f" Left out, contract tests of other tickets: {', '.join(dropped[:3])}."
-        if not tests and not sel.opt_in:
-            self._step(f"Tests{suffix}", "skipped", "No test files changed or mapped; CI decides" + (f".{left_note}" if left_note else ""))
+        # #1526: a work ticket of an autonomous umbrella merges without GitHub's checks, so nothing else tests the rebased
+        # code before the gate: the umbrella's listed commands run, and what cannot be narrowed runs whole
+        no_wait = self._no_wait()
+        listed: list[Any] = []
+        if no_wait:
+            umbrella = integration.autonomous_umbrella(self.engine, self.req.number)
+            entries = integration.test_list(self.engine, umbrella) if umbrella is not None else []
+            listed = local_tests.listed_commands(local_tests.match_list(entries, own_changed))
+        if not tests and not sel.opt_in and not listed:
+            self._step(f"Tests{suffix}", "skipped", ("No test files changed or mapped; all tests run at the gate"
+                       if no_wait else "No test files changed or mapped; CI decides") + (f".{left_note}" if left_note else ""))
             return
         kept_mapped = max(0, len(tests) - len(sel.own) - len(sel.base))
         if sel.source:
@@ -1280,7 +1294,8 @@ class MergeStage:
         else:
             counts = (f"{len(tests)} test file(s): {len(sel.own)} from this PR's own tests, {len(sel.base)} from the "
                       f"base commits, {kept_mapped} mapped from conflicted or shared files")
-        limit_note = f" Ran {len(tests)} of {sel.total_mapped} mapped test files; CI runs the rest." if sel.limited else ""
+        later = "the gate runs" if no_wait else "CI runs"
+        limit_note = f" Ran {len(tests)} of {sel.total_mapped} mapped test files; {later} the rest." if sel.limited else ""
         profile = repo_profile.load_profile(self.project)
         command = profile.commands.get("test") if profile is not None else None
         quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.engine))
@@ -1289,11 +1304,21 @@ class MergeStage:
         skipped = targeted_tests.quarantined_in(quarantined, tests)
         opt_reason = (f"{test_outcome.names_of(sel.opt_in)} is an opt-in test that a normal run leaves out"
                       if sel.opt_in else "")
+        if no_wait and tests and not commands and command is not None:
+            # the command cannot be narrowed (`make test`): nothing runs later in GitHub, so the whole command runs
+            whole = targeted_tests.whole_command(command.command, quarantined, root=wt, progress=True)
+            if whole:
+                commands = [targeted_tests.ShellCommand(cwd="", command=whole)]
+                counts = f"the repo's whole test command (it cannot be narrowed for {len(tests)} test file(s))"
+        if listed:
+            counts = f"{len(listed)} listed command(s)" + (f" and {counts}" if commands else "")
+            commands = [*listed, *commands]
         if tests and not commands:
             why = "no test command for this repo" if command is None else "the test command cannot be narrowed"
-            self._step(f"Tests{suffix}", "skipped", f"Not run: {why}. The full suite runs in GitHub.")
+            self._step(f"Tests{suffix}", "skipped", f"Not run: {why}. The full suite runs in "
+                       f"{'the gate' if no_wait else 'GitHub'}.")
             return
-        if command is None:  # only opt-in tests changed, and the repo has no test command to check the code instead
+        if command is None and not commands:  # only opt-in tests changed, and the repo has no test command to check the code instead
             self._step(f"Tests{suffix}", "skipped", f"{test_outcome.no_test_ran(opt_reason)} The repo has no test "
                                                     "command for the changed files; the board's merge rules decide.")
             return
@@ -1330,33 +1355,35 @@ class MergeStage:
                 entry.update(slot_wait_ms=int(waited_s * 1000), load_start=load, workers=int(workers) if workers.isdigit() else None)
 
         fallback_ran: list[Any] = []
+        base_cmd = command.command if command is not None else ""
+        checked = bool(tests) or bool(listed)  # something chose what runs; else the repo's own command checks the code
         # no git lock is held here, so waiting for a slot blocks nothing; the timeout starts once the slot is held
         async with check_slot(slots_dir(self.project.home), slots, waiting, acquired, tracker.on_queue), \
                 port_blocks.held(self.project.home, f"merge #{self.req.number} tests") as ports:  # #1348
             env = {**env, **ports.env}
             run = _TestRun()
             if commands:
-                run = await self._run_with_rerun(commands, command.command, wt, env, timeout_s, running, suffix,
+                run = await self._run_with_rerun(commands, base_cmd, wt, env, timeout_s, running, suffix,
                                                  quarantined, rerun)
-            reasons = [r for _, r in run.nothing] + ([opt_reason] if opt_reason and not tests else [])
+            reasons = [r for _, r in run.nothing] + ([opt_reason] if opt_reason and not checked else [])
             fallback: list[Any] = []
-            if run.nothing or not tests:
+            if (run.nothing or not checked) and command is not None:
                 # exit code 5 is no failure and no pass (#1498): the repo's own test command checks the code instead
                 changed = sorted({*own_changed, *base_changed})
                 fallback = targeted_tests.fallback_commands(
-                    command.command, changed, run.ran, quarantined, root=wt,
+                    base_cmd, changed, run.ran, quarantined, root=wt,
                     parts=list(profile.parts) if profile is not None else None, progress=True)
                 if fallback:
                     self._step(f"Tests{suffix}", "running", f"{test_outcome.no_test_ran('; '.join(reasons))} Running "
                                "the repo's own test command instead.")
                     said = test_outcome.no_test_ran("; ".join(reasons)).replace("{", "{{").replace("}", "}}")
-                    second = await self._run_with_rerun(fallback, command.command, wt, env, timeout_s,
+                    second = await self._run_with_rerun(fallback, base_cmd, wt, env, timeout_s,
                                                         f"{said} Running the repo's own test command instead: {{}}.",
                                                         suffix, quarantined, rerun)
                     fallback_ran = second.ran
         if (entry := next((s for s in self.steps if s["name"] == f"Tests{suffix}"), None)) is not None:
             entry["load_end"] = load_snapshot()[0]
-        if run.nothing or not tests:
+        if run.nothing or not checked:
             self._step_nothing_ran(suffix, "; ".join(dict.fromkeys(reasons)), run, fallback, fallback_ran)
             return
         note = f" Quarantined, not blocking: {', '.join(skipped)}." if skipped else ""
@@ -1392,7 +1419,8 @@ class MergeStage:
         if not rerun:  # after a Coder fix round: no rerun, the Coder changed the code
             raise self._tests_failed(failed, "")
         ids = re.findall(r"^FAILED (\S+::\S+)", failed.output, re.M)
-        narrowed = targeted_tests.build_node_commands(base_command, ids, quarantined) if ids else []
+        listed = getattr(run.failed_cmd, "listed", False)  # a command of the umbrella's list is never narrowed (#1526)
+        narrowed = targeted_tests.build_node_commands(base_command, ids, quarantined) if ids and not listed else []
         self._step(f"Tests{suffix}", "running", "Failed; running the failed tests once more"
                    + (f" ({len(ids)} test(s))." if narrowed else "."))
         again = await self._run_test_commands(narrowed or commands, wt, env, timeout_s, running, suffix, quarantined)
@@ -1497,12 +1525,28 @@ class MergeStage:
                     run.nothing.append((cmd, test_outcome.why_nothing_ran(
                         files, result.output, targeted_tests.quarantined_in(quarantined, files))))
                     continue
+                if result.exit_code != 0 and self._left_out and await self._only_left_out(cmd, result.output, wt, env, timeout_s):
+                    run.ran.append(cmd)  # red only on other tickets' contract tests (a runner that is not pytest)
+                    continue
                 if result.exit_code != 0:
                     run.failure = _TestFailure(cmd.command, result.exit_code, result.output)
                     run.failed_cmd = cmd
                     return run
                 run.ran.append(cmd)
         return run
+
+    async def _only_left_out(self, cmd: Any, output: str, wt: Path, env: dict[str, str], timeout_s: int) -> bool:
+        """#1527: the failed command is red only on tests of other tickets' promises, which are left out (the executor's rule,
+        `umbrella_contract.kept_failures`). A failure that can't be read stays a failure."""
+        from .runtime import junit, umbrella_contract
+
+        failed = junit.parse_log(output)
+        if not failed:
+            return False
+        chain = cmd.command if umbrella_contract.chained(cmd.command) else None
+        cwd = wt / cmd.cwd if cmd.cwd else wt
+        kept, broken = await umbrella_contract.kept_failures(failed, output, chain, self._left_out, cwd, env, timeout_s)
+        return not kept and not broken
 
     async def _record_test_flakes(self, ids: list[str]) -> None:
         """The failed tests passed on their rerun: a flake. Recorded in the registry (never fails the stage)."""
@@ -1522,7 +1566,8 @@ class MergeStage:
     async def _wait_and_merge(self) -> None:
         req, hub = self.req, self.hub
         assert hub is not None
-        self._step("Checks", "running", "Waiting for the required GitHub checks.")
+        no_wait = self._no_wait()
+        self._step("Checks", "running", NOT_WAITED if no_wait else "Waiting for the required GitHub checks.")
         viewer = await self._gh(mm.viewer_login, hub)
         defaults = mm.global_defaults(self.project)
         wait = _Wait(mm.get_rules(self.engine, req.workflow_id, viewer, defaults).checks_max_wait_min * 60.0)  # read once, at the start
@@ -1593,9 +1638,9 @@ class MergeStage:
                 return
             kind = outcome.outcome
             if merged or kind == "merged":
-                flaked = await self._scan_green(recovery, expected)
+                flaked = [] if no_wait else await self._scan_green(recovery, expected)  # no finished CI run to read
                 note = f" Retried and passed (recorded as flaky): {', '.join(flaked[:3])}." if flaked else ""
-                self._step("Checks", "succeeded", f"{self._accepted_text(outcome)}{note}")
+                self._step("Checks", "succeeded", f"{NOT_WAITED if no_wait else self._accepted_text(outcome)}{note}")
                 self._step("Merge", "succeeded", outcome.detail)
                 merge_store.clear_mark(self.engine, req.number)
                 await asyncio.to_thread(mm._announce, hub, outcome)
@@ -1687,6 +1732,10 @@ class MergeStage:
             self._step("Checks", "failed", found[0])
             raise StageFailed("error", f"The path guard refuses this head: {found[0]}"
                               + (f" (and {len(found) - 1} more)" if len(found) > 1 else ""))
+
+    def _no_wait(self) -> bool:
+        """The PR is a work ticket's into an autonomous umbrella's branch: it merges without GitHub's checks (#1526)."""
+        return integration.is_branch(self.req.base) and integration.autonomous_umbrella(self.engine, self.req.number) is not None
 
     @staticmethod
     def _accepted_text(outcome: MergeOutcome) -> str:

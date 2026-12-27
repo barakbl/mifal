@@ -164,7 +164,7 @@ def test_an_environment_problem_goes_on_and_the_check_counts_as_passed(tmp_path)
 
     async def main():
         h = build(tmp_path, autonomy=2)
-        h.ports.checks = Checks({"run-tests.sh": ["env"]})  # type: ignore[assignment]
+        h.ports.checks = Checks({"lint.sh": ["env"]})  # type: ignore[assignment]  # lint runs in every work ticket (#1526: tests only run near the change)
         h.rt._baseline = StubBaseline()  # type: ignore[assignment]
         out, (a,) = await started(h)
         await until(h, lambda: status_of(h, a) in ("succeeded", "failed"))
