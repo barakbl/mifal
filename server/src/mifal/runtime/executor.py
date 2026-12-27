@@ -4941,7 +4941,7 @@ class RunExecutor(StepTimeMixin):
     async def _contract_checks(self, step: StepRecord, outcome: Outcome) -> Outcome:
         """#1527: after a pass, run the checks of the ticket's own promises (and, in the contract ticket, the rules of the file).
         A promise that is not met fails the step; one that can't be checked, or is for a person, is only named."""
-        issue, env = self.record.issue, self.env
+        issue = self.record.issue
         if outcome != "pass" or issue is None:
             return outcome
         try:
@@ -4954,7 +4954,7 @@ class RunExecutor(StepTimeMixin):
             return outcome
 
     async def _contract_checks_core(self, step: StepRecord, outcome: Outcome, number: int) -> Outcome:
-        env, git = self.env, self.env.ports.git
+        env = self.env
         parent = await asyncio.to_thread(integration.parent_of, env.engine, number)
         if parent is not None and await asyncio.to_thread(umbrella_contract.umbrella_for, env.engine, number) is None:
             return outcome
