@@ -7,6 +7,8 @@ what it says (fix ticket, quarantine). The states: `active` -> `quarantined` -> 
 from __future__ import annotations
 
 import json
+import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -15,6 +17,8 @@ from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from .db import FlakyTest, IssueRow
+
+log = logging.getLogger(__name__)
 
 WINDOW = timedelta(days=7)  # flakes this recent count towards a fix ticket or a quarantine
 DEADLINE = timedelta(days=7)  # a test may stay quarantined this long before the board warns
@@ -388,20 +392,69 @@ def quarantined_ids(engine: Engine) -> set[str]:
         return {r.test_id for r in s.exec(select(FlakyTest).where(FlakyTest.state == "quarantined")).all()}
 
 
-def mark_fixed(engine: Engine, ticket: int, sha: str = "") -> list[str]:
-    """The fix ticket's PR merged (merge commit `sha`): its tests are `fixed`. Returns the ids that were not fixed yet."""
+CAUSE_CAP = 200  # characters of the cause kept on a row (#1518)
+_CAUSE_LINE = re.compile(r"^[\s>*\-_`]*flaky\s+cause\s*:\s*(.*)$", re.IGNORECASE)
+
+
+def parse_cause(text: str) -> str:
+    """The `Flaky cause: ...` line a flaky-fix Coder ends its answer with (the last such line wins): one line of plain
+    text; "" when there is none, or it is empty or a placeholder (`...`, `<what made it fail>`)."""
+    value = ""
+    for line in (text or "").splitlines():
+        m = _CAUSE_LINE.match(line)
+        if m:
+            value = m.group(1)
+    if value.count("`") % 2 and value.rstrip().endswith("`"):  # the whole line sat in one code span
+        value = value.rstrip()[:-1]
+    value = " ".join(value.replace("`", "'").replace("**", " ").split()).strip(" *_")
+    if not value or value.startswith("<") or not value.strip(".\u2026 "):
+        return ""
+    return value
+
+
+def clean_cause(text: str, redact: Callable[[str], str]) -> str:
+    """A cause as it is stored: redacted first (a cut could split a secret), then capped."""
+    return " ".join(redact(text or "").split())[:CAUSE_CAP]
+
+
+def mark_fixed(
+    engine: Engine, ticket: int, sha: str = "", cause: Callable[[], str] | None = None, now: datetime | None = None,
+) -> list[str]:
+    """The fix ticket's PR merged (merge commit `sha`): its tests are `fixed`. Returns the ids that were not fixed yet.
+    `cause()` gives the Coder's `Flaky cause:` line; it is asked only when a row becomes fixed now (sync calls this on every
+    pass), and a failing lookup counts as no cause. A newly fixed row gets the cause, or none: a fix without the line
+    clears the cause of an earlier fix."""
     with Session(engine) as s:
         rows = s.exec(select(FlakyTest).where(FlakyTest.fix_ticket == ticket)).all()
+        text = ""
+        if cause is not None and any(r.state != "fixed" for r in rows):
+            from .runtime.redact import default_redactor
+
+            try:
+                text = clean_cause(cause() or "", default_redactor().text)
+            except Exception:  # noqa: BLE001 - a missing cause never blocks a merge
+                log.warning("flaky: could not read the cause of the fix of #%s", ticket, exc_info=True)
         newly = []
         for row in rows:
             if row.state != "fixed":
                 newly.append(row.test_id)
+                row.cause = text
+                row.cause_at = (now or _now()) if text else None
             row.state = "fixed"
             if sha:
                 row.fixed_sha = sha
             s.add(row)
         s.commit()
         return newly
+
+
+def recent_causes(engine: Engine, limit: int = 5) -> list[tuple[str, str]]:
+    """(test id, cause) of the rows that have a cause, newest cause first, whatever their state now."""
+    with Session(engine) as s:
+        rows = s.exec(
+            select(FlakyTest).where(FlakyTest.cause != "").order_by(FlakyTest.cause_at.desc())  # type: ignore[union-attr]
+        ).all()
+        return [(r.test_id, r.cause) for r in rows[:limit]]
 
 
 def drop_before_fix(engine: Engine, test_id: str, is_ancestor: Any) -> None:

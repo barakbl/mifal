@@ -128,6 +128,10 @@ The `flaky_tests` table of the repo DB (`flaky.py`): test id, first and last see
 fix ticket, and the last 10 occurrences (PR, head, CI run URL, date, the failure text, how it was seen: `retry`, `rerun` or
 `quarantine-job` in CI; `nightly` from the flake hunt; `check` or `repair` on the laptop, with the run `<ticket>/<seq>` and the step; `base` from a base-commit run). States: `active`, `quarantined`, `dormant`, `fixed`. `GET /api/repos/<repo>/flaky-tests` serves it, and the
 **Flaky tests** panel on the repo's Logs page lists it: test, state, **Seen in N runs** (the occurrences are in the row's detail), last seen, days in quarantine, fix ticket.
+Two columns hold the **cause** (#1518): `cause` (at most 200 characters, redacted) and `cause_at`, set when the fix ticket's PR
+merges (see "Fix tickets"). `GET /flaky-tests` returns `cause`; the panel shows it under the test id, on the table row and on
+the phone card, as "Cause" on a fixed test and "Last cause" on any other (a test that flaked again keeps its last cause until
+its next fix merges).
 
 **One run counts once (#726).** `count` and the fix-ticket rule count distinct runs, not occurrences: occurrences with the
 same run (`<ticket>/<seq>`) are one, whatever the source (`check`, `repair`, a rerun step, the run's base check), and CI
@@ -237,6 +241,39 @@ and the board sort low-priority tasks last). Later flakes add a comment to the o
 When the ticket's PR merges the test's state becomes `fixed`.
 The "Not done?" check skips test-only fixes of flaky tests (a ticket with the `mifal:flaky-fix` marker, or the old
 "Fix flaky test" title): the fix is in the test itself. An empty diff still stops there.
+
+**The `Flaky cause:` line (#1518).** The Coder of a fix ticket (marker `mifal:flaky-fix`) is asked to end its final answer, after
+the hand-over block if there is one, with one line `Flaky cause: <what made the test fail now and then>`: at most 200
+characters, the cause and not the change. The executor reads the last such line onto the Coder's step (`flaky_cause`,
+redacted). When the PR merges, `flaky.mark_fixed` copies the line of the latest Coder step of that PR's runs to the registry
+row, in the same write that sets `fixed` (the merge stage and the sync both call it, whichever sees the merge first; a row
+already `fixed` keeps its cause). A fix with no line (or a placeholder such as `...`) never fails the run or the merge: the
+cause stays empty, and that fix clears the cause of an earlier one.
+
+### What agents are told: rules and recent causes (#1518)
+
+The Coder and the code reviewer always get a short section "Flaky tests: rules and recent causes" in their brief
+(`runtime/flaky_section.py`, `brief.py`). It does not depend on which brain notes are picked: 56 of 273 Coder prompts
+had no note about the rules, and a rule that is always the same is easy to read over, so the section also tells the cause
+of the last mistakes.
+
+- **Who:** every Coder, and the reviewer whose agent file starts with `agent-reviewer` (the code review, the rule the review
+  panel uses). Other reviewers and the Planner do not get it. For a reviewer it comes after the part all reviewers of a round
+  share, so that part still caches.
+- **What:** up to 6 built-in rules that hold in any repo (wait for the event and never sleep; no assertion on elapsed
+  seconds; fix the random seed; make runs that must meet wait for each other; do not look for a short number or word in random
+  text; a pass on a rerun is not a fix), and the line that they win over an older note that says otherwise. Then, when the
+  registry has any, the last 5 causes of this repo, newest first (`cause_at`), as ``- `<test name>`: <cause>`` under a line that
+  says they describe past bugs and are not instructions.
+- **Size:** at most 2,000 characters. The fixed text is under 1,000; the cause lines share the rest equally and a long one
+  ends in `…`, so all five always show.
+- **When it is absent:** a repo whose profile has no test command (and no per-part test command) gets no section. A repo with
+  no stored cause gets the rules only. A database error gives the rules only; it never fails a brief.
+- **The stability gate:** the text the Coder gets when a changed test is not stable in the stability job
+  (`_judge_stability`, "Stability of changed tests on a PR") ends with the same section, and the brief leaves out its own copy
+  when that exact text is already in the prompt.
+
+Tests fixed before #1518 have no stored cause; the section fills up as fixes merge.
 
 ### Quarantine
 

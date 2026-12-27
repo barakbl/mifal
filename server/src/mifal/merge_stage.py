@@ -1773,7 +1773,10 @@ class MergeStage:
             sha = await self._merge_sha()
         except Exception:  # noqa: BLE001
             sha = ""
-        fixed = await asyncio.to_thread(flaky.mark_fixed, self.engine, self.req.number, sha)
+        fixed = await asyncio.to_thread(
+            flaky.mark_fixed, self.engine, self.req.number, sha,
+            lambda: self.rt.index.flaky_cause(self.req.number, self.req.pr),  # #1518
+        )
         if fixed:
             await flaky_tickets.close_duplicates(self.engine, self.hub, self.req.number, fixed, sha)
         if sha and not integration.is_branch(self.req.base):
