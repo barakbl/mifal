@@ -800,6 +800,8 @@ Rollback: turn the toggle off. The new columns stay unused; the umbrella marker 
 
 ### Run as one (issue #830)
 
+"Run as one" with a flag, started with a goal and a limit, is the [autonomous umbrella](autonomous-umbrella.md).
+
 For a tightly coupled umbrella (sub-tickets that share files, a contract or a migration) the inspector can propose **running it as one**, at the umbrella's start (from the map) or later when the coupling shows up. The proposal is a suggestion card like the pause and re-plan ones (same approval, Inbox and Telegram path; action `run_as_one`, default level `suggest`; once per umbrella, a dismissed one is never repeated; it needs two or more sub-tickets that are not merged yet and a reason that names shared files or a contract). It is behind the umbrellas toggle like the rest.
 
 Approving switches the umbrella's mode from `separate` to `integrated` (stored in the `settings` table, key `umbrella_mode:<n>`, so a restart resumes where it was) and creates `mifal/umbrella-N` from the base branch. The mode shows as a "Run as one" badge on the umbrella card and its sub-ticket cards. Undo goes back to separate runs while no sub-PR has merged into the branch.

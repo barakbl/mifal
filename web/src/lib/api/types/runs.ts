@@ -261,7 +261,7 @@ export type RunEventType =
   | 'stack.restacked' | 'stack.retargeted' | 'stack.paused' | 'stack.resumed'
   | 'usage_limit.hit' | 'usage_limit.paused' | 'usage_limit.resumed'
   | 'label.request' | 'label.reverted' | 'model.changed' | 'model.applied'
-  | 'inspector.note' | 'inspector.note_hidden' | 'run.held' | 'run.released'
+  | 'inspector.note' | 'inspector.note_hidden' | 'umbrella.log' | 'run.held' | 'run.released'
 /** stacked umbrellas: why a stacked run is paused ("Blocker #N failed") */
 export interface StackHold {
   /** `stack`: a blocker failed; `inspector`: the umbrella inspector's pause, approved by the owner (#829). Missing = `stack`. */

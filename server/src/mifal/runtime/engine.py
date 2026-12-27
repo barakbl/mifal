@@ -409,6 +409,8 @@ class Runtime:
         self._workflow_error: str | None = None
         self._repo: str | None = None
         self._git_lock = asyncio.Lock()
+        #: one autonomous start at a time (docs/autonomous-umbrella.md): a second identical start finds the first one's work
+        self._autonomous_lock = asyncio.Lock()
         #: who holds the git lock now (set by `git()`, for the merge stage's "Waiting for the git lock (...)")
         self.git_holder: str | None = None
         self._move_notices: dict[int, str] = {}

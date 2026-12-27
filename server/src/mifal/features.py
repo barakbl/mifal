@@ -47,6 +47,7 @@ FEATURES: list[Feature] = [
     Feature("mifal-260-brain-pack", "Brain prompt section: a scoped pack of notes in place of the hub and the menu", 260),
     Feature("mifal-1204-challenger", "The Challenger: an agent that doubts finished work and raises challenges", 1204),
     Feature("mifal-1384-lab", "The Lab: locked experiments on old tickets", 1385),
+    Feature("mifal-1522-autonomous-umbrella", "Autonomous umbrella: \"Run as one\" that asks nothing until the end", 1523),
 ]
 
 #: the settings these toggles replaced (setting key -> toggle name); `migrate_settings` moves them once

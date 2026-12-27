@@ -6,6 +6,14 @@ at the same place.
 """
 
 from .ticket_ok import WrittenBy as WrittenBy
+from .autonomous import AutonomousStart as AutonomousStart
+from .autonomous import AutonomousStartRequest as AutonomousStartRequest
+from .autonomous import CheckId as CheckId
+from .autonomous import LogKind as LogKind
+from .autonomous import StartCheck as StartCheck
+from .autonomous import TicketText as TicketText
+from .autonomous import UmbrellaLog as UmbrellaLog
+from .autonomous import UmbrellaLogEntry as UmbrellaLogEntry
 from .design_settings import DesignSettings as DesignSettings
 from .design_settings import DesignSettingsPatch as DesignSettingsPatch
 from .design_publish import DesignPublishRequest as DesignPublishRequest

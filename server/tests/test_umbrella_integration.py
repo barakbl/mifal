@@ -527,6 +527,26 @@ def test_the_review_mark_gates_the_final_pr(tmp_path):
     asyncio.run(main())
 
 
+def test_the_final_pr_of_an_autonomous_umbrella_waits_for_the_mark_even_under_an_auto_rule(tmp_path):
+    async def main():
+        h, (a, b) = await integrated_run(tmp_path)
+        integration.save_state(h.engine, UMBRELLA, {**integration.state(h.engine, UMBRELLA), "autonomous": True, "limit_usd": 150})
+        final, _rec = await _final_pr_ready(h, Clone(h), a, b)
+        _edit_runs(h, risk={"level": "low"})
+        auto = {"low": "auto", "medium": "auto", "high": "auto"}  # the rule that would merge it without a person
+        out = await asyncio.to_thread(_run_line, h, levels=auto)
+        assert out.pr == final.number and out.outcome == "needs_review", out
+        assert h.gh.get_pr(final.number).state == "open"
+        await asyncio.to_thread(merge_manager.mark_reviewed, h.engine, h.gh, UMBRELLA, "default")
+        out = await asyncio.to_thread(_run_line, h, levels=auto)
+        assert out.outcome == "merging", out
+        await wait_for(lambda: h.gh.get_pr(final.number).state == "merged")
+        await wait_for(lambda: not h.rt._stages)  # noqa: SLF001
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 # -- closing ---------------------------------------------------------------------------------------
 
 

@@ -1,0 +1,201 @@
+openapi: 3.1.0
+info:
+  title: Start an autonomous umbrella and read its log
+  version: '1'
+  description: >-
+    Only additions. "Run as one" with a flag, behind the toggle mifal-1522-autonomous-umbrella (off by default). Run events
+    get one new type, umbrella.log.
+paths:
+  /api/repos/{repo}/umbrella/autonomous:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: app}
+    post:
+      summary: Create the umbrella and its contract ticket and start them (owner only; safe to repeat)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/StartRequest'}
+            example: {goal: Notes can be moved between folders, tickets: [71, 72], limit_usd: 150}
+      responses:
+        '200':
+          description: Started, or the umbrella that an earlier identical start created (created is false)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Start'}
+              example:
+                umbrella: 80
+                contract_ticket: 81
+                tickets: [71, 72]
+                branch: mifal/umbrella-80
+                limit_usd: 150
+                created: true
+                warning: null
+        '401':
+          description: The owner key is needed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: only the owner can do this. next: reload this page and connect this browser, or run mifal open', reason: owner_key_needed}
+        '403':
+          description: Called by a mifal agent
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: a mifal agent may not do this. next: ask the person to do it', reason: agent_refused}
+        '404':
+          description: The toggle is off, or the repo or workflow is unknown
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: autonomous umbrellas are off. next: turn on mifal-1522-autonomous-umbrella on the Toggles page', reason: feature_off}
+        '409':
+          description: >-
+            Refused, with a reason: checks_failed, tickets_cannot_join, start_differs, umbrellas_off, workflow_inactive, workflow_not_dev, or a
+            reason of the move to Ready
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Refused'}
+              examples:
+                checks:
+                  value:
+                    detail: 'error: 1 of 3 checks failed. next: fix it and start again'
+                    reason: checks_failed
+                    checks:
+                      - {id: test_command, ok: true, reason: 'The test command is known', next: '', tickets: []}
+                      - {id: base_green, ok: false, reason: 'main is red at 1a2b3c4: server (1)', next: 'fix main, then start again', tickets: []}
+                      - {id: author_ok, ok: true, reason: 'Every ticket has your OK', next: '', tickets: []}
+                tickets:
+                  value:
+                    detail: 'error: 1 ticket cannot join. next: leave it out, or stop its run first'
+                    reason: tickets_cannot_join
+                    tickets: [{number: 72, reason: '#72 is running'}]
+        '422':
+          description: The goal is empty, a ticket is listed twice or the limit is out of range
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ValidationError'}
+              example: {detail: [{type: string_too_short, loc: [body, goal], msg: String should have at least 1 character}]}
+        '502':
+          description: GitHub or git failed in the middle; the same start goes on from there
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: GitHub refused the new issue. next: start again with the same goal and tickets', reason: start_unfinished}
+        '503':
+          description: The runtime is disabled
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: the runtime is disabled. next: start mifal serve with the runtime on', reason: runtime_off}
+  /api/repos/{repo}/umbrella/{number}/log:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: app}
+      - {name: number, in: path, required: true, schema: {type: integer, minimum: 1}, example: 80}
+    get:
+      summary: The flag, the limit and the automatic decisions of an umbrella, oldest first (also with the toggle off)
+      responses:
+        '200':
+          description: The log; an umbrella that is not autonomous answers autonomous false and no entries
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Log'}
+              example:
+                autonomous: true
+                limit_usd: 150
+                entries:
+                  - {id: 5f0c2a, at: '2026-12-27T15:00:00+00:00', kind: start, text: 'Started with a limit of $150', ticket: null, usd: 150}
+        '404':
+          description: The repo is unknown
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'unknown repo'}
+components:
+  schemas:
+    StartRequest:
+      type: object
+      required: [goal]
+      properties:
+        goal: {type: string, minLength: 1, maxLength: 4000}
+        tickets: {type: array, maxItems: 30, uniqueItems: true, default: [], items: {type: integer, minimum: 1}}
+        limit_usd: {type: number, exclusiveMinimum: 0, maximum: 10000, default: 150}
+        workflow: {type: [string, 'null'], description: The board; null is the repo's default workflow}
+        ok_texts:
+          type: object
+          description: Ticket number to the text_sha that the owner was shown for another author's ticket
+          default: {}
+          additionalProperties: {type: string}
+    Start:
+      type: object
+      required: [umbrella, contract_ticket, tickets, branch, limit_usd, created, warning]
+      properties:
+        umbrella: {type: integer}
+        contract_ticket: {type: integer}
+        tickets: {type: array, items: {type: integer}}
+        branch: {type: string}
+        limit_usd: {type: number}
+        created: {type: boolean}
+        warning: {type: [string, 'null'], description: CI would not run on pull requests into the shared branch}
+    Check:
+      type: object
+      required: [id, ok, reason, next, tickets]
+      properties:
+        id: {type: string, enum: [test_command, base_green, author_ok]}
+        ok: {type: boolean}
+        reason: {type: string}
+        next: {type: string}
+        tickets: {type: array, items: {$ref: '#/components/schemas/TicketText'}}
+    TicketText:
+      type: object
+      required: [number, title, author, bot, text_sha, excerpt]
+      properties:
+        number: {type: integer}
+        title: {type: string}
+        author: {type: string}
+        bot: {type: boolean}
+        text_sha: {type: string}
+        excerpt: {type: string}
+    Refused:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}
+        checks: {type: array, items: {$ref: '#/components/schemas/Check'}}
+        tickets:
+          type: array
+          items:
+            type: object
+            required: [number]
+            properties:
+              number: {type: integer}
+              reason: {type: string}
+    Entry:
+      type: object
+      required: [id, at, kind, text, ticket, usd]
+      properties:
+        id: {type: [string, 'null']}
+        at: {type: string}
+        kind: {type: string, enum: [start, decided, set_aside, contract, estimate, gate]}
+        text: {type: string}
+        ticket: {type: [integer, 'null']}
+        usd: {type: [number, 'null']}
+    Log:
+      type: object
+      required: [autonomous, limit_usd, entries]
+      properties:
+        autonomous: {type: boolean}
+        limit_usd: {type: [number, 'null']}
+        entries: {type: array, items: {$ref: '#/components/schemas/Entry'}}
+    ValidationError:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: array, items: {type: object}}
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}

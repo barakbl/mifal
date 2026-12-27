@@ -734,6 +734,8 @@ def _decide(
         trusted = net.ok
     else:
         trusted = may_auto_merge(rules, author)
+    if integration.is_branch(pr.head) and integration.is_autonomous(engine, number):
+        auto = False  # the final PR of an autonomous umbrella goes to the base branch only with the owner's mark
     needs_mark = not (auto and trusted)  # an `auto` rule only covers the issues of the listed authors
     if needs_mark:
         mark = review_marks(engine).get(number)

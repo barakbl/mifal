@@ -48,6 +48,7 @@ const ICON: Record<RunEventType, { icon: LucideIcon; tone: string }> = {
   error: { icon: AlertTriangleIcon, tone: 'text-status-fail-text' },
   warning: { icon: AlertTriangleIcon, tone: 'text-status-warn-text' },
   info: { icon: InfoIcon, tone: 'text-muted-foreground' },
+  'umbrella.log': { icon: InfoIcon, tone: 'text-muted-foreground' },
   'stack.restacked': { icon: GitBranchIcon, tone: 'text-node-check' },
   'stack.retargeted': { icon: GitBranchIcon, tone: 'text-status-ok-text' },
   'stack.paused': { icon: AlertTriangleIcon, tone: 'text-status-warn-text' },
