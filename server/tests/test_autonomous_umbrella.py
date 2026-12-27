@@ -17,7 +17,7 @@ from mifal.home import open_home
 from mifal.profile import save_profile
 from mifal.runtime import integration
 from mifal.runtime.ports import GhCheck, GitHubError
-from mifal.schemas import AutonomousStartRequest, RepoProfile, VerifiedCommand
+from mifal.schemas import AutonomousStartRequest, NewTask, RepoProfile, VerifiedCommand
 from mifal.workflows import WorkflowStore
 
 GOAL = "Notes can be moved between folders"
@@ -451,3 +451,92 @@ def test_the_log_route_answers_with_the_toggle_off(client):
 def test_the_toggle_is_declared_and_off_by_default():
     assert any(f.name == "mifal-1522-autonomous-umbrella" and f.ticket == 1523 for f in features.FEATURES)
     assert not features.is_on("mifal-1522-autonomous-umbrella")
+
+
+# ------------------------------------------------------------------ the page of an autonomous umbrella (#1535)
+
+
+def drafts() -> list[NewTask]:
+    return [
+        NewTask(key="a", title="Move a note in the store", body="The store can move a note."),
+        NewTask(key="b", title="A Move button", body="The page has a Move button.", blocked_by=["a"]),
+    ]
+
+
+def test_drafts_become_tickets_that_wait_for_the_contract_ticket_and_keep_their_links(tmp_path):
+    async def main():
+        h, (a,) = await ready(tmp_path, 1)
+        out = await autonomous.start(ctx_of(h), req([a], new_tickets=drafts()))
+        assert out.tickets[0] == a and len(out.tickets) == 3 and out.run_seq is not None
+        first, second = out.tickets[1:]
+        assert {s.number for s in h.gh.list_sub_issues(out.umbrella)} == {a, first, second, out.contract_ticket}
+        assert {x.number for x in h.gh.list_blocked_by(first)} == {out.contract_ticket}
+        assert {x.number for x in h.gh.list_blocked_by(second)} == {out.contract_ticket, first}
+        before = numbers(h)
+        again = await autonomous.start(ctx_of(h), req([a], new_tickets=[NewTask(key="x", title=d.title, body=d.body, blocked_by=["y"] if d.key == "b" else []) for d in drafts()][:1] + [NewTask(key="y", title="A Move button", body="The page has a Move button.", blocked_by=["x"])]))
+        assert not again.created and numbers(h) == before  # the client's own keys are random: they do not make a new start
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_start_key_of_a_start_without_drafts_is_the_old_one():
+    assert autonomous.start_key(GOAL, [3, 1]) == autonomous.start_key(GOAL, [1, 3], [])
+    assert autonomous.start_key(GOAL, [1], drafts()) != autonomous.start_key(GOAL, [1])
+
+
+def test_a_red_check_creates_no_draft(tmp_path):
+    async def main():
+        h, _ = await ready(tmp_path)
+        profile(h, status="fail")
+        before = numbers(h)
+        with pytest.raises(autonomous.StartError) as exc:
+            await autonomous.start(ctx_of(h), req(new_tickets=drafts()))
+        assert exc.value.reason == "checks_failed" and numbers(h) == before
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_crash_after_the_drafts_is_repaired_by_the_same_start(tmp_path, monkeypatch):
+    async def main():
+        h, _ = await ready(tmp_path)
+        real = autonomous._step_tickets
+
+        async def crash(*args: Any) -> Any:
+            await real(*args)
+            raise GitHubError("boom")
+
+        monkeypatch.setattr(autonomous, "_step_tickets", crash)
+        with pytest.raises(autonomous.StartError):
+            await autonomous.start(ctx_of(h), req(new_tickets=drafts()))
+        monkeypatch.undo()
+        out = await autonomous.start(ctx_of(h), req(new_tickets=drafts()))
+        assert len(numbers(h)) == 4 and len(out.tickets) == 2  # two drafts, the umbrella and the contract ticket
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_checks_route_shows_all_three_and_creates_nothing(tmp_path):
+    async def main():
+        h, _ = await ready(tmp_path)
+        before = numbers(h)
+        view = await asyncio.to_thread(autonomous.checks_view, ctx_of(h))
+        assert [c.id for c in view.checks] == ["test_command", "base_green", "author_ok"] and view.workflow
+        assert numbers(h) == before
+        profile(h, status="fail")
+        view = await asyncio.to_thread(autonomous.checks_view, ctx_of(h))
+        red = [c for c in view.checks if not c.ok]
+        assert [c.id for c in red] == ["test_command"] and red[0].next
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_checks_route_is_404_while_the_toggle_is_off_and_the_drafts_are_checked(client):
+    r = client.get("/api/repos/test/umbrella/autonomous/checks")
+    assert (r.status_code, r.json()["reason"]) == (404, "feature_off")
+    features.set_feature(open_home(), "mifal-1522-autonomous-umbrella", "on", by="test")
+    twice = [{"key": "a", "title": "x"}, {"key": "a", "title": "y"}]
+    assert client.post("/api/repos/test/umbrella/autonomous", json={"goal": "x", "new_tickets": twice}).status_code == 422

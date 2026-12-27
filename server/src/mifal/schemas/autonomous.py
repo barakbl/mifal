@@ -6,6 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from .board import NewTask
+from .common import MAX_BATCH_TASKS
+
 LogKind = Literal["start", "decided", "set_aside", "contract", "estimate", "gate", "limit"]
 CheckId = Literal["test_command", "base_green", "author_ok"]
 
@@ -15,6 +18,8 @@ class AutonomousStartRequest(BaseModel):
 
     goal: str = Field(min_length=1, max_length=4000)
     tickets: list[int] = Field(default_factory=list, max_length=30)
+    #: drafts from the "Create task" tabs: made into tickets after the checks pass, and they wait for the contract ticket
+    new_tickets: list[NewTask] = Field(default_factory=list, max_length=MAX_BATCH_TASKS)
     limit_usd: float = Field(default=150, gt=0, le=10000)
     workflow: str | None = None
     #: ticket number -> the `text_sha` the owner was shown for another author's ticket
@@ -61,6 +66,16 @@ class AutonomousStart(BaseModel):
     limit_usd: float
     created: bool
     warning: str | None = None
+    #: the umbrella's own run, which is its page
+    run_seq: int | None = None
+
+
+class StartChecks(BaseModel):
+    """`GET /umbrella/autonomous/checks`: the checks before a start and the board it would run on."""
+
+    checks: list[StartCheck]
+    workflow: str
+    workflow_name: str
 
 
 class UmbrellaLogEntry(BaseModel):

@@ -747,6 +747,57 @@ def test_fix_turns_chosen_rows_and_words_into_tickets_and_the_loop_goes_on(tmp_p
     asyncio.run(main())
 
 
+def test_the_result_says_what_is_happening_the_promises_and_the_expected_cost(tmp_path, monkeypatch):
+    async def main():
+        h, out, t, merged = await gate_ready(
+            tmp_path, monkeypatch, promises=promise("C1", []) + promise("C9", [], "person: open a note and read it"), tests={"test_move.py": RED},
+            cover="[C1, C9]")
+        before = result.result(h.rt, out.umbrella)
+        assert before["phase"] == "checks" and before["now"].startswith("Gate, round") and before["ended_at"] is None
+        assert before["started_at"] and before["promises"]["total"] == 2
+        await your_turn(h, out, merged)
+        r = result.result(h.rt, out.umbrella)
+        assert r["now"].startswith("Your turn") and r["ended_at"] and r["pr"] and r["pr_url"]
+        assert r["promises"] == {"total": 2, "met": 0, "built": 1, "person": 1, "unchecked": 0, "checked_at": "round 3"}
+        assert all(x["state"] == "not_met" for x in r["problems"]) and all("doing" in x and "run_seq" in x for x in r["tickets"])
+        assert r["expected_usd"] is None or r["expected_usd"] >= r["spent_usd"]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_owner_can_send_back_a_promise_for_a_person_and_an_unknown_row_is_refused(tmp_path, monkeypatch):
+    async def main():
+        h, out, t, merged = await gate_ready(
+            tmp_path, monkeypatch, promises=promise("C1", []) + promise("C9", [], "person: open a note and read it"), tests={"test_move.py": RED},
+            cover="[C1, C9]")
+        await your_turn(h, out, merged)
+        for bad in ("person:C1", "person:C77", "aside:7", "aside:x"):  # C1 has a test of its own: not a promise for a person
+            with pytest.raises(result.GateError) as exc:
+                await result.fix(h.rt, out.umbrella, [bad], "")
+            assert exc.value.reason == "unknown_row"
+        await result.fix(h.rt, out.umbrella, ["person:C9"], "")
+        assert integration.phase_of(h.engine, out.umbrella) == "fixing"
+        groups = gate.read(h.engine, out.umbrella)["plan"]["groups"]
+        assert any("C9" in g["title"] for g in groups)
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_set_aside_ticket_the_owner_chose_is_tried_again(tmp_path, monkeypatch):
+    async def main():
+        h, out, t, merged = await gate_ready(tmp_path, monkeypatch)
+        await your_turn(h, out, merged)
+        monkeypatch.setattr(never_ask, "set_aside_of", lambda engine, n: {t: {"seq": 4, "reason": "it failed twice"}})
+        await result.fix(h.rt, out.umbrella, [f"aside:{t}"], "")
+        plan = gate.read(h.engine, out.umbrella)["plan"]
+        assert plan["retry"] == {str(t): 4}
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_fix_at_the_limit_is_refused(tmp_path, monkeypatch):
     async def main():
         h, out, t, merged = await gate_ready(tmp_path, monkeypatch)

@@ -32,7 +32,7 @@ from ..config import Project
 from ..db import FindingRow, IssueRow, RunRow
 from ..run_chat import RunChatError, run_run_chat
 from ..skill_runner import SkillRefused
-from ..runtime import coder_preset, finding_merge, origin, progress
+from ..runtime import coder_preset, finding_merge, inspector, origin, progress, umbrella_money
 from ..tailscale import LOGIN_HEADER
 from ..runtime.bus import ScopedBus
 from ..runtime.engine import (
@@ -979,7 +979,19 @@ def get_run(ticket: TicketParam, seq: SeqParam, request: Request) -> RunDetail:
         merge_stages=stages,
         story=_story_of(paths, record, ticket, seq, stages),
         stack=board_mod.stack_of(_engine(request), _runtime(request).index, ticket, record.stack_on),
+        autonomous_seq=_autonomous_seq(request, ticket),
     )
+
+
+def _autonomous_seq(request: Request, ticket: str) -> int | None:
+    """The seq of the umbrella's own run when `ticket` is an autonomous umbrella: that run is its page (#1535)."""
+    if not ticket.isdigit():
+        return None
+    rt = _runtime(request)
+    if not umbrella_money.is_autonomous(rt.engine, int(ticket)):
+        return None
+    run = inspector.run_of(rt, int(ticket))
+    return run.seq if run is not None else None
 
 
 @router.post("/runs/{ticket}/{seq}/chat")

@@ -1,0 +1,190 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { api, HttpError } from '@/lib/api/client'
+import { AutonomousPage } from './AutonomousPage'
+import { logOf, resultOf, UMBRELLA, type Scenario } from './fixtures'
+
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return { ...mod, api: { getUmbrellaResult: vi.fn(), getUmbrellaLog: vi.fn(), fixUmbrella: vi.fn(), approveUmbrella: vi.fn(), dropPromise: vi.fn(), raiseUmbrellaLimit: vi.fn(), retryIntegration: vi.fn() } }
+})
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+function setup(scenario: Scenario) {
+  m.getUmbrellaResult.mockResolvedValue(resultOf(scenario))
+  m.getUmbrellaLog.mockResolvedValue(logOf())
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  render(
+    <QueryClientProvider client={qc}>
+      <TooltipProvider>
+        <MemoryRouter initialEntries={['/r/test/runs/1522/1']}>
+          <Routes><Route path="/r/:repo/runs/:ticket/:seq" element={<AutonomousPage n={UMBRELLA} />} /></Routes>
+        </MemoryRouter>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  )
+}
+
+beforeEach(() => { vi.resetAllMocks() })
+
+describe('while it runs', () => {
+  it('shows the one line, the promises, the money and the tickets, and asks for nothing', async () => {
+    setup('running')
+    expect(await screen.findByTestId('umbrella-now')).toHaveTextContent('Gate, round 2: 3 fix tickets are running')
+    expect(screen.getByTestId('promises-count')).toHaveTextContent('31 of 43 met')
+    expect(screen.getByTestId('umbrella-promises')).toHaveTextContent('4 more are built and wait for the gate')
+    expect(screen.getByTestId('money-line')).toHaveTextContent('$58 used, about $97 expected, limit $150')
+    expect(screen.getByTestId('raise-limit')).toBeInTheDocument()
+    expect(screen.getAllByTestId('umbrella-ticket')).toHaveLength(5)
+    // nothing on the page asks for an answer: no bar, no result, no checkbox, no Approve or Fix
+    expect(screen.queryByTestId('decision-bar')).toBeNull()
+    expect(screen.queryByTestId('umbrella-result')).toBeNull()
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: /Approve|Fix/ })).toBeNull()
+  })
+
+  it('"Set aside" is a state of its own, and each ticket has its estimate and real cost', async () => {
+    setup('running')
+    const rows = await screen.findAllByTestId('umbrella-ticket')
+    const aside = rows.find((r) => r.dataset.state === 'set_aside')!
+    expect(within(aside).getByTestId('ticket-state')).toHaveTextContent('Set aside')
+    expect(within(aside).getByTestId('ticket-money')).toHaveTextContent('est. $6 · $11 spent')
+    expect(within(rows[2]).getByTestId('ticket-state')).toHaveTextContent('Running')
+    expect(within(rows[4]).getByTestId('ticket-state')).toHaveTextContent('Waiting')
+  })
+
+  it('lists the log newest first', async () => {
+    setup('running')
+    const rows = await screen.findAllByTestId('umbrella-log-row')
+    expect(rows.map((r) => r.dataset.kind)).toEqual(['estimate', 'set_aside', 'decided', 'contract', 'start'])
+  })
+
+  it('raises the limit only with a higher number', async () => {
+    const user = userEvent.setup()
+    m.raiseUmbrellaLimit.mockResolvedValue(logOf())
+    setup('running')
+    await user.click(await screen.findByTestId('raise-limit'))
+    const input = await screen.findByTestId('raise-limit-input')
+    await user.clear(input)
+    await user.type(input, '100')
+    expect(screen.getByTestId('raise-limit-confirm')).toBeDisabled()
+    await user.clear(input)
+    await user.type(input, '300')
+    await user.click(screen.getByTestId('raise-limit-confirm'))
+    await waitFor(() => expect(m.raiseUmbrellaLimit).toHaveBeenCalledWith('test', UMBRELLA, 300))
+  })
+})
+
+describe('when it is the owner’s turn', () => {
+  it('puts the summary first, then the open promises, and approves with nothing chosen', async () => {
+    const user = userEvent.setup()
+    m.approveUmbrella.mockResolvedValue(resultOf('everything_met'))
+    setup('everything_met')
+    expect(await screen.findByTestId('summary-line')).toHaveTextContent('41 of 43 promises met, all tests green, $97 of $150, 9 hours')
+    expect(screen.queryByTestId('part-not-met')).toBeNull() // an empty part is not shown
+    expect(screen.queryByTestId('part-aside')).toBeNull()
+    expect(screen.getByTestId('part-person')).toBeInTheDocument()
+    const bar = screen.getByTestId('bar-main')
+    expect(bar).toHaveTextContent('Approve and merge')
+    expect(bar).toBeEnabled()
+    await user.click(bar)
+    await user.click(await screen.findByTestId('approve-confirm'))
+    await waitFor(() => expect(m.approveUmbrella).toHaveBeenCalledWith('test', UMBRELLA))
+  })
+
+  it('shows the parts in the ticket’s order', async () => {
+    setup('some_not_met')
+    await screen.findByTestId('umbrella-result')
+    const order = ['result-summary', 'part-not-met', 'part-problems', 'part-person', 'part-changes', 'part-decided', 'part-aside']
+    const positions = order.map((id) => screen.getByTestId(id))
+    for (let i = 1; i < positions.length; i++) {
+      expect(positions[i - 1].compareDocumentPosition(positions[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+    // "yours to decide" first
+    const decided = within(screen.getByTestId('part-decided')).getAllByTestId('result-row')
+    expect(decided[0]).toHaveTextContent('Yours to decide')
+  })
+
+  it('says why Approve is not possible and offers Check again', async () => {
+    const user = userEvent.setup()
+    m.fixUmbrella.mockResolvedValue(resultOf('some_not_met'))
+    setup('some_not_met')
+    expect(await screen.findByTestId('approve-blocked')).toHaveTextContent('2 promises are open')
+    expect(screen.getByTestId('bar-main')).toBeDisabled()
+    await user.click(screen.getByTestId('bar-check-again'))
+    await waitFor(() => expect(m.fixUmbrella).toHaveBeenCalledWith('test', UMBRELLA, [], ''))
+  })
+
+  it('stopped at the limit: says so, and Approve says what is needed', async () => {
+    setup('limit')
+    expect(await screen.findByTestId('summary-why')).toHaveTextContent('It stopped at the limit')
+    expect(screen.getByTestId('approve-blocked')).toHaveTextContent('raise the limit')
+    expect(screen.getByTestId('raise-limit')).toBeInTheDocument()
+  })
+
+  it('a chosen row turns the main button into "Fix N chosen" with a field for own words', async () => {
+    const user = userEvent.setup()
+    m.fixUmbrella.mockResolvedValue(resultOf('some_not_met'))
+    setup('some_not_met')
+    await screen.findByTestId('umbrella-result')
+    expect(screen.queryByTestId('bar-words')).toBeNull()
+    const choice = (row: string) => screen.getAllByTestId('row-choice').find((c) => (c as HTMLInputElement).dataset.row === row)!
+    await user.click(choice('promise:C7'))
+    expect(screen.getByTestId('bar-main')).toHaveTextContent('Fix 1 chosen')
+    await user.click(choice('person:C40'))
+    expect(screen.getByTestId('bar-main')).toHaveTextContent('Fix 2 chosen')
+    await user.type(screen.getByTestId('bar-words'), 'Keep the tags')
+    await user.click(screen.getByTestId('bar-main'))
+    await waitFor(() => expect(m.fixUmbrella).toHaveBeenCalledWith('test', UMBRELLA, ['promise:C7', 'person:C40'], 'Keep the tags'))
+  })
+
+  it('a refusal shows in the bar and the choice and the words stay', async () => {
+    const user = userEvent.setup()
+    m.fixUmbrella.mockRejectedValue(new HttpError(409, 'error: the limit is reached, so nothing new starts. next: raise the limit first', {}))
+    setup('some_not_met')
+    await screen.findByTestId('umbrella-result')
+    await user.click(screen.getAllByTestId('row-choice')[0])
+    await user.type(screen.getByTestId('bar-words'), 'Keep the tags')
+    await user.click(screen.getByTestId('bar-main'))
+    expect(await screen.findByTestId('bar-error')).toHaveTextContent('raise the limit first')
+    expect((screen.getAllByTestId('row-choice')[0] as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByTestId('bar-words')).toHaveValue('Keep the tags')
+  })
+
+  it('"Something else" opens the words field with nothing chosen, and the button becomes Fix', async () => {
+    const user = userEvent.setup()
+    setup('everything_met')
+    await user.click(await screen.findByTestId('bar-something-else'))
+    await user.type(screen.getByTestId('bar-words'), 'Also a keyboard shortcut')
+    expect(screen.getByTestId('bar-main')).toHaveTextContent(/^Fix$/)
+  })
+
+  it('a promise that could not be checked, and a dropped change, cannot be chosen; Drop asks first', async () => {
+    const user = userEvent.setup()
+    m.dropPromise.mockResolvedValue(resultOf('some_not_met'))
+    setup('some_not_met')
+    await screen.findByTestId('umbrella-result')
+    const problems = within(screen.getByTestId('part-problems')).getAllByTestId('result-row')
+    expect(within(problems[0]).getByRole('checkbox')).toBeInTheDocument()
+    expect(within(problems[1]).queryByRole('checkbox')).toBeNull()
+    await user.click(screen.getAllByTestId('drop-promise')[0])
+    expect(m.dropPromise).not.toHaveBeenCalled()
+    await user.click(await screen.findByTestId('drop-confirm'))
+    await waitFor(() => expect(m.dropPromise).toHaveBeenCalledWith('test', UMBRELLA, 'C7'))
+  })
+
+  it('stuck: shows the reason and Check again', async () => {
+    m.getUmbrellaResult.mockResolvedValue({ ...resultOf('running'), phase: 'stuck', now: 'Stopped: Every ticket was set aside', failure: 'Every ticket was set aside' })
+    m.getUmbrellaLog.mockResolvedValue(logOf())
+    m.retryIntegration.mockResolvedValue({ ok: true, message: 'Checking again' })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/r/test/x']}><Routes><Route path="/r/:repo/x" element={<AutonomousPage n={UMBRELLA} />} /></Routes></MemoryRouter></QueryClientProvider>)
+    expect(await screen.findByTestId('umbrella-stuck')).toHaveTextContent('Every ticket was set aside')
+    await userEvent.setup().click(screen.getByTestId('stuck-check-again'))
+    await waitFor(() => expect(m.retryIntegration).toHaveBeenCalledWith('test', UMBRELLA))
+  })
+})

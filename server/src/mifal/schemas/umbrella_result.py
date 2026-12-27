@@ -39,6 +39,7 @@ class ResultProblem(BaseModel):
     kind: str = ""
     title: str = ""
     detail: str = ""
+    state: str = "not_met"  # not_met or not_checked
 
 
 class ResultChange(BaseModel):
@@ -66,12 +67,34 @@ class ResultTicket(BaseModel):
     number: int
     title: str = ""
     state: str = ""
+    #: what it is doing now: running, merging, merge_failed, waiting or ""
+    doing: str = ""
+    run_seq: int | None = None
     estimate_usd: float = 0.0
     spent_usd: float = 0.0
 
 
+class ResultPromises(BaseModel):
+    total: int
+    met: int
+    #: not met yet, but all its tickets are in the shared branch
+    built: int = 0
+    person: int = 0
+    unchecked: int = 0
+    checked_at: str | None = None
+
+
 class UmbrellaResult(BaseModel):
     phase: str
+    #: the one line: the phase and what is happening
+    now: str = ""
+    promises: ResultPromises | None = None
+    expected_usd: float | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+    failure: str = ""
+    pr: int | None = None
+    pr_url: str | None = None
     reason: Literal["green", "no_progress", "rounds", "limit"] | None = None
     summary: str
     round: int

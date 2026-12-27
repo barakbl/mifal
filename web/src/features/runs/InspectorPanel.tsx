@@ -29,8 +29,8 @@ const SUGGESTION_STATE: Record<InspectorSuggestion['state'], { label: string; to
 
 /** One pause or re-plan the inspector suggests (#829): the reason, the evidence, the affected ticket, Approve / Dismiss. */
 function SuggestionCard({
-  s, busy, onApprove, onDismiss, onUndo,
-}: { s: InspectorSuggestion; busy: boolean; onApprove: () => void; onDismiss: () => void; onUndo: () => void }) {
+  s, busy, onApprove, onDismiss, onUndo, readOnly = false,
+}: { s: InspectorSuggestion; busy: boolean; onApprove: () => void; onDismiss: () => void; onUndo: () => void; readOnly?: boolean }) {
   const st = s.undone ? { label: 'Undone', tone: 'bg-muted text-muted-foreground' } : SUGGESTION_STATE[s.state]
   const Icon = s.kind === 'pause' ? PauseCircleIcon : RefreshCwIcon
   const what = s.kind === 'pause' ? 'Pause' : s.kind === 'replan' ? 'Send back for a new plan' : 'Run this umbrella as one'
@@ -51,7 +51,7 @@ function SuggestionCard({
       <p className="text-xs break-words text-muted-foreground" data-testid="inspector-suggestion-evidence">
         Evidence: {s.evidence.length > 0 ? s.evidence.join(', ') : 'none'}.{s.result && ` ${s.result}`}
       </p>
-      {s.state === 'waiting' && (
+      {s.state === 'waiting' && !readOnly && (
         <div className="flex flex-wrap gap-2">
           <Button size="sm" className="max-md:h-11" disabled={busy} onClick={onApprove} data-testid="inspector-approve">
             <CheckIcon aria-hidden /> Approve
@@ -70,7 +70,8 @@ function SuggestionCard({
   )
 }
 
-export function InspectorPanel({ record }: { record: RunRecord }) {
+/** `autonomous`: the umbrella asks nobody (#1535), so the panel is a closed, read-only note: no Approve, Dismiss, Send note or Check again. */
+export function InspectorPanel({ record, autonomous = false }: { record: RunRecord; autonomous?: boolean }) {
   const repo = useRepoId()
   const qc = useQueryClient()
   const number = Number(record.ticket)
@@ -104,7 +105,7 @@ export function InspectorPanel({ record }: { record: RunRecord }) {
   })
   if (record.kind !== 'umbrella') return null
   const view = q.data
-  return (
+  const panel = (
     <section aria-label="Umbrella inspector" data-testid="inspector" className="space-y-4 rounded-lg border bg-card px-3 py-3 text-sm sm:px-4">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
@@ -120,7 +121,7 @@ export function InspectorPanel({ record }: { record: RunRecord }) {
           <span className="min-w-0 break-words rounded-md bg-brand/10 px-2 py-1 font-medium text-brand">
             Run as one on {view.branch ?? 'the integration branch'}: {PHASE_TEXT[view.phase ?? 'subs'] ?? view.phase}
           </span>
-          {view.phase === 'stuck' && (
+          {view.phase === 'stuck' && !autonomous && (
             <Button size="sm" variant="outline" className="max-md:h-11" disabled={retry.isPending} onClick={() => retry.mutate()} data-testid="inspector-retry">
               <RefreshCwIcon aria-hidden /> Check again
             </Button>
@@ -140,6 +141,7 @@ export function InspectorPanel({ record }: { record: RunRecord }) {
                   <SuggestionCard
                     key={s.key}
                     s={s}
+                    readOnly={autonomous}
                     busy={approve.isPending || dismiss.isPending || undo.isPending}
                     onApprove={() => approve.mutate(s.key)}
                     onDismiss={() => dismiss.mutate(s.key)}
@@ -171,10 +173,10 @@ export function InspectorPanel({ record }: { record: RunRecord }) {
                       {n.source != null && <span className="text-xs text-muted-foreground">from #{n.source}</span>}
                       <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${st.tone}`}>{st.label}</span>
                       <div className="ml-auto flex gap-2">
-                        {n.state === 'pending' && (
+                        {n.state === 'pending' && !autonomous && (
                           <Button size="sm" disabled={send.isPending} onClick={() => send.mutate(n.id)} data-testid="inspector-send">Send note</Button>
                         )}
-                        {undoable && (
+                        {undoable && !autonomous && (
                           <Button size="sm" variant="outline" disabled={undo.isPending} onClick={() => undo.mutate(n.event_id!)} data-testid="inspector-undo">
                             <Undo2Icon aria-hidden /> Undo
                           </Button>
@@ -211,5 +213,14 @@ export function InspectorPanel({ record }: { record: RunRecord }) {
         </>
       )}
     </section>
+  )
+  if (!autonomous) return panel
+  return (
+    <details data-testid="inspector-folded" className="rounded-lg border bg-card text-sm">
+      <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-3 text-muted-foreground sm:px-4">
+        <RadarIcon className="size-4" aria-hidden /> Flight inspector: read only, this umbrella asks nobody
+      </summary>
+      <div className="p-2 sm:p-3">{panel}</div>
+    </details>
   )
 }

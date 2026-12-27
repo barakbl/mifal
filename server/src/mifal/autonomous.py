@@ -19,7 +19,7 @@ from typing import Any
 from fastapi import HTTPException
 from sqlmodel import Session
 
-from . import base_health, ticket_ok
+from . import base_health, premortem, ticket_ok
 from .db import IssueRow, SettingRow
 from .profile import load_profile
 from .runtime import ci_triggers, inspector, integration, origin
@@ -30,7 +30,7 @@ from .runtime.status_comment import UMBRELLA_MARKER
 from .runtime.sync import pick_default_workflow, seed_issue
 from .settings import load_settings
 from .schemas import (
-    MAX_NEW_ISSUE_TITLE, AutonomousStart, AutonomousStartRequest, MoveIssueRequest, StartCheck, TicketText, UmbrellaEstimate,
+    MAX_NEW_ISSUE_TITLE, AutonomousStart, AutonomousStartRequest, MoveIssueRequest, StartCheck, StartChecks, TicketText, UmbrellaEstimate,
     UmbrellaLog, UmbrellaLogEntry,
 )
 
@@ -210,8 +210,15 @@ def _check_authors(rt: Any, gh: Any, tickets: list[int], ok_texts: dict[str, str
 # ------------------------------------------------------------------ the start
 
 
-def start_key(goal: str, tickets: list[int]) -> str:
+def start_key(goal: str, tickets: list[int], drafts: list[Any] | None = None) -> str:
+    """The same goal, tickets and drafts give the same key. Drafts add to it only when there are some (old keys stay the same);
+    the client's own `key` of a draft is random, so its position stands for it."""
     flat = " ".join(goal.split()) + "|" + ",".join(str(n) for n in sorted(tickets))
+    if drafts:
+        pos = {d.key: i for i, d in enumerate(drafts)}
+        flat += "|" + json.dumps(
+            [[" ".join(d.title.split()), d.body.strip(), [pos[k] for k in d.blocked_by if k in pos], sorted(d.blocked_by_issues)]
+             for d in drafts])
     return hashlib.sha256(flat.encode()).hexdigest()[:16]
 
 
@@ -262,6 +269,15 @@ class _Start:
 
     def save(self) -> None:
         _save_row(self.rt.engine, self.key, self.row)
+
+
+def given_marker(key: str, i: int) -> str:
+    return f"<!-- mifal:autonomous given {key} {i} -->"
+
+
+def all_tickets(st: _Start) -> list[int]:
+    """The tickets that wait for the contract ticket: the given ones, then the ones made from the drafts."""
+    return [*st.req.tickets, *[int(n) for n in st.row.get("created", []) if n]]
 
 
 def _contract_body(goal: str, tickets: list[int], umbrella: int) -> str:
@@ -324,11 +340,30 @@ async def _step_umbrella(st: _Start) -> int:
     return number
 
 
+async def _step_tickets(st: _Start, umbrella: int) -> None:
+    """The drafts of the "Create task" tabs become tickets (each found again by its marker, its number saved at once)."""
+    drafts = st.req.new_tickets
+    if not drafts:
+        return
+    made: list[int | None] = list(st.row.get("created") or [])
+    made += [None] * (len(drafts) - len(made))
+    for i, d in enumerate(drafts):
+        if made[i]:
+            continue
+        marker = given_marker(st.key, i)
+        number = await _issue(st, " ".join(d.title.split())[:MAX_NEW_ISSUE_TITLE], f"{marker}\n\n{d.body.strip()}\n", marker)
+        made[i] = number
+        st.row["created"] = made
+        st.save()
+        await asyncio.to_thread(premortem.save_risks, st.rt.engine, number, d.premortem)
+    st.row["created"] = made
+
+
 async def _step_contract(st: _Start, umbrella: int) -> int:
     if not st.row.get("contract"):
         first = (st.req.goal.strip().splitlines() or [""])[0]
         title = f"Contract: {' '.join(first.split())}"[:MAX_NEW_ISSUE_TITLE]
-        number = await _issue(st, title, _contract_body(st.req.goal, st.req.tickets, umbrella), contract_marker(umbrella))
+        number = await _issue(st, title, _contract_body(st.req.goal, all_tickets(st), umbrella), contract_marker(umbrella))
         st.row["contract"] = number
         st.save()
     contract = int(st.row["contract"])
@@ -363,16 +398,23 @@ async def _step_links(st: _Start, umbrella: int, contract: int) -> None:
     rt, gh = st.rt, st.gh
     have = {s.number for s in await asyncio.to_thread(gh.list_sub_issues, umbrella)}
     async with rt.issue_guard(umbrella):
-        for n in [contract, *st.req.tickets]:
+        for n in [contract, *all_tickets(st)]:
             if n not in have:
                 await asyncio.to_thread(gh.add_sub_issue, umbrella, n)
         await asyncio.to_thread(_write_cache, rt, gh, umbrella, umbrella=True)
-    for n in [contract, *st.req.tickets]:
+    drafts = st.req.new_tickets
+    made = [int(n) for n in st.row.get("created", [])]
+    by_key = {x.key: m for x, m in zip(drafts, made)}
+    wanted: dict[int, list[int]] = {  # draft number -> what must finish before it, besides the contract ticket
+        n: [by_key[k] for k in d.blocked_by if k in by_key] + list(d.blocked_by_issues) for d, n in zip(drafts, made)
+    }
+    for n in [contract, *all_tickets(st)]:
         async with rt.issue_guard(n):
             if n != contract:
                 blocked = {b.number for b in await asyncio.to_thread(gh.list_blocked_by, n)}
-                if contract not in blocked:
-                    await asyncio.to_thread(gh.add_blocked_by, n, contract)
+                for b in [contract, *wanted.get(n, [])]:
+                    if b not in blocked:
+                        await asyncio.to_thread(gh.add_blocked_by, n, b)
             await asyncio.to_thread(_write_cache, rt, gh, n, parent=umbrella, blockers=n != contract)
 
 
@@ -425,7 +467,7 @@ async def start(ctx: Any, req: AutonomousStartRequest) -> AutonomousStart:
 async def _start_locked(ctx: Any, req: AutonomousStartRequest) -> AutonomousStart:
     rt = ctx.runtime
     gh = rt.ports.github
-    key = start_key(req.goal, req.tickets)
+    key = start_key(req.goal, req.tickets, req.new_tickets)
     row = _row(rt.engine, key)
     if row is not None and row.get("limit_usd") != req.limit_usd:
         raise StartError(
@@ -450,6 +492,7 @@ async def _start_locked(ctx: Any, req: AutonomousStartRequest) -> AutonomousStar
         await integration.switch(
             rt, umbrella, "autonomous umbrella", extra={"autonomous": True, "limit_usd": req.limit_usd, "contract_ticket": None},
         )
+    await _step_tickets(st, umbrella)
     contract = await _step_contract(st, umbrella)
     await _step_links(st, umbrella, contract)
     await _step_ready(st, umbrella, contract)
@@ -488,12 +531,27 @@ async def _before(st: _Start) -> None:
 def _answer(st: _Start, umbrella: int, contract: int) -> AutonomousStart:
     branch = integration.state(st.rt.engine, umbrella).get("branch") or integration.branch_name(umbrella)
     warning = st.warning
+    run = inspector.run_of(st.rt, umbrella)
     if warning is None and not st.created:
         warning = ci_triggers.run_as_one_warning(st.rt.project.root / ".github" / "workflows", umbrella)
     return AutonomousStart(
-        umbrella=umbrella, contract_ticket=contract, tickets=list(st.req.tickets), branch=str(branch),
-        limit_usd=st.req.limit_usd, created=st.created, warning=warning,
+        umbrella=umbrella, contract_ticket=contract, tickets=all_tickets(st), branch=str(branch),
+        limit_usd=st.req.limit_usd, created=st.created, warning=warning, run_seq=run.seq if run is not None else None,
     )
+
+
+def checks_view(ctx: Any) -> StartChecks:
+    """The checks a start would run now and the board it would run on. It creates nothing."""
+    rt = ctx.runtime
+    if rt.ports.github is None:
+        raise StartError(409, "error: GitHub is not configured for this repo. next: connect the repo to GitHub", "no_github")
+    workflow = _workflow(ctx, AutonomousStartRequest(goal="x"))
+    name = next((m.name for m in rt.active_workflows() if m.id == workflow), workflow)
+    try:
+        checks = run_checks(rt, ctx.project, [], {})
+    except GitHubError as exc:
+        raise StartError(502, f"error: GitHub could not be read ({str(exc)[:120]}). next: try again in a minute", "github_unreachable") from exc
+    return StartChecks(checks=checks, workflow=workflow, workflow_name=name)
 
 
 def toggle_on(ctx: Any) -> bool:
@@ -502,4 +560,4 @@ def toggle_on(ctx: Any) -> bool:
     return features.is_on(TOGGLE, ctx.project.home)
 
 
-__all__ = ["StartError", "log_event", "log_view", "read_log", "run_checks", "start", "start_key", "toggle_on"]
+__all__ = ["StartError", "log_event", "log_view", "read_log", "checks_view", "run_checks", "start", "start_key", "toggle_on"]

@@ -1,0 +1,92 @@
+// Pure helpers of the page of an autonomous umbrella (#1535): no React, so they are easy to test.
+import type { ResultTicket, UmbrellaLogEntry, UmbrellaResult } from '@/lib/api/types'
+
+/** "$58", "$0.4": whole dollars from ten up, else cents without trailing zeros. */
+export function usd(v: number | null | undefined): string {
+  if (v == null) return '—'
+  const n = Math.round(v * 100) / 100
+  return `$${n >= 10 ? Math.round(n) : n}`
+}
+
+export function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+/** "9 hours", "40 minutes": the time between two ISO stamps, or '' when one is missing. */
+export function duration(from: string | null, to: string | null): string {
+  if (!from || !to) return ''
+  const ms = Date.parse(to) - Date.parse(from)
+  if (!Number.isFinite(ms) || ms < 0) return ''
+  const min = Math.round(ms / 60_000)
+  if (min < 60) return plural(Math.max(min, 1), 'minute', 'minutes')
+  const h = Math.round(min / 60)
+  return h < 48 ? plural(h, 'hour', 'hours') : plural(Math.round(h / 24), 'day', 'days')
+}
+
+export const STOP_TEXT: Record<string, string> = {
+  green: 'Everything the gate checked is green.',
+  no_progress: 'It stopped: the last rounds fixed nothing more.',
+  rounds: 'It stopped after the most rounds it may run.',
+  limit: 'It stopped at the limit.',
+}
+
+/** "31 of 43 promises met", or '' before the contract is locked. */
+export function promisesText(r: Pick<UmbrellaResult, 'promises'>): string {
+  const p = r.promises
+  return p ? `${p.met} of ${p.total} ${p.total === 1 ? 'promise' : 'promises'} met` : ''
+}
+
+/** The summary on top of the result: the promises, the tests, the money and the time. */
+export function summaryLine(r: UmbrellaResult): string {
+  const parts: string[] = []
+  const promises = promisesText(r)
+  if (promises) parts.push(promises)
+  const redTests = r.problems.filter((p) => p.state === 'not_met').length
+  parts.push(redTests === 0 ? 'all tests green' : `${plural(redTests, 'problem', 'problems')} in the tests`)
+  parts.push(r.limit_usd != null ? `${usd(r.spent_usd)} of ${usd(r.limit_usd)}` : usd(r.spent_usd))
+  const took = duration(r.started_at, r.ended_at)
+  if (took) parts.push(took)
+  return parts.join(', ')
+}
+
+export type TicketLook = { label: string; tone: 'ok' | 'active' | 'warn' | 'fail' | 'idle' | 'aside' }
+
+/** The state of a ticket as the owner reads it. "Set aside" is a state of its own. */
+export function ticketLook(t: Pick<ResultTicket, 'state' | 'doing'>): TicketLook {
+  if (t.state === 'merged') return { label: 'Merged', tone: 'ok' }
+  if (t.state === 'set_aside') return { label: 'Set aside', tone: 'aside' }
+  if (t.state === 'closed') return { label: 'Closed', tone: 'idle' }
+  if (t.doing === 'running') return { label: 'Running', tone: 'active' }
+  if (t.doing === 'merging') return { label: 'In the merge line', tone: 'active' }
+  if (t.doing === 'merge_failed') return { label: 'Merge failed', tone: 'fail' }
+  return { label: 'Waiting', tone: 'idle' }
+}
+
+/** Newest first. The log comes oldest first; equal stamps keep the later row first. */
+export function newestFirst(entries: UmbrellaLogEntry[]): UmbrellaLogEntry[] {
+  return entries
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => (a.e.at < b.e.at ? 1 : a.e.at > b.e.at ? -1 : b.i - a.i))
+    .map((x) => x.e)
+}
+
+/** Every id a row of the result can be chosen by (rows that cannot be chosen are not in it). A choice whose row is gone is dropped. */
+export function chooseableIds(r: UmbrellaResult): Set<string> {
+  const ids = new Set<string>()
+  for (const p of r.not_met) ids.add(p.id)
+  for (const p of r.problems) if (p.state === 'not_met') ids.add(p.id)
+  for (const p of r.person) ids.add(`person:${p.id}`)
+  for (const c of r.contract_changes) if (!c.dropped) ids.add(c.id)
+  for (const d of r.decided) ids.add(d.id)
+  for (const a of r.set_aside) ids.add(`aside:${a.ticket}`)
+  return ids
+}
+
+/** What the one main button does: `approve` with nothing chosen and no words, else `fix`. */
+export function barMode(chosen: number, words: string): 'approve' | 'fix' {
+  return chosen > 0 || words.trim() !== '' ? 'fix' : 'approve'
+}
+
+export function fixLabel(chosen: number): string {
+  return chosen > 0 ? `Fix ${chosen} chosen` : 'Fix'
+}

@@ -60,6 +60,8 @@ export interface RunDetail {
   story?: StorySentence[]
   /** stacked umbrellas: the run below and the runs stacked on top */
   stack?: RunStack | null
+  /** this run's ticket is an autonomous umbrella: the seq of its own run, which is its page (#1535) */
+  autonomous_seq?: number | null
 }
 
 export interface DiffFileStat { path: string; additions: number; deletions: number }

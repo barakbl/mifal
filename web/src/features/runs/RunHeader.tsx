@@ -282,7 +282,7 @@ export function RunHeader({
       )}
 
       <RunVerify record={r} />
-      <InspectorPanel record={r} />
+      <InspectorPanel record={r} autonomous={detail.autonomous_seq != null} />
 
       {merge?.kind === 'failed' && merge.summary && (
         <p data-testid="run-merge-summary" className="text-sm font-medium break-words text-status-fail-text">{merge.summary}</p>
