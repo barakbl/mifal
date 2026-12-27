@@ -52,4 +52,25 @@ The rest of this page is built by the later tickets of #1522. What is there now:
 - **The log.** Automatic decisions are `umbrella.log` events of the umbrella's own run, with a kind (`start`, `decided`, `set_aside`, `contract`, `estimate`, `gate`), the ticket and an amount in dollars when there is one. `autonomous.log_event` is the one writer; `GET /api/repos/{repo}/umbrella/{n}/log` reads them.
 - **The toggle** `mifal-1522-autonomous-umbrella` (off by default) stops new starts only. An umbrella that started goes on with it off.
 
-Not built yet: "never ask", the contract file and its checks, the estimates and the limit, the gate and the owner's page.
+## The contract file, its checks and the lock (#1527)
+
+Code: `server/src/mifal/runtime/umbrella_contract.py`. Not the API contract of a ticket (`contract_check.py`).
+
+- **Reading.** `docs/contract/<umbrella>/contract.yaml`. A mistake is named with its line and what to write (`contract.yaml line 7: C2 kind is "old". Write kind: new or kind: stays`); all mistakes come at once.
+- **Results.** mifal runs each check on a commit of the shared branch and stores one result per promise, for that commit only:
+
+  | Result | When |
+  |---|---|
+  | `met` | the check passed and at least one test ran |
+  | `not_met` | the test failed, or the code it imports is not there yet |
+  | `not_checked` (with the reason) | the file is missing, no command fits, no test ran or all were skipped, a timeout, exit code 5, the install failed |
+  | `person` | the check is `person: ...`; nothing runs and it never counts as met |
+
+- **The comparison, once at the start** (when the lock is taken): each `new` promise that is already green and each `stays` promise that is red go to the log (kind `contract`), with what could not be checked.
+- **Two rules by code**, in the tests step of the contract ticket: every promise has a ticket, and every ticket it names is a ticket of this umbrella. A missing or unreadable file fails that step, and its Coder gets the errors.
+- **The lock.** When the contract ticket is in the shared branch, mifal keeps the text and hash of the contract file and of every test it names. Before each commit of a work ticket (the step commit, a leftover commit at the end of a run, a CI fix) it writes changed or deleted ones back, and the step says "Contract files put back: ...". A renamed test: the original comes back, the renamed copy stays as the Coder's own file. Helpers and fixtures a contract test uses are **not** locked.
+- **Asking for a change.** A Coder puts `contract_changes: [{promise, new_text, why}]` in its handover and goes on. The flight inspector answers in `contract_decisions` (a request with no answer is refused). When accepted, mifal changes only the `text` value, copies the Coder's version of the test, commits, pushes, and takes a new lock; the log gets the old text, the new text and the reason. A push that fails is finished at the next pass. A change is refused when the test changed in the contract since the request.
+- **In a work ticket,** the tests step also runs the checks of the ticket's own promises (`not_met` fails the step; `not_checked` and `person` are only named). The contract tests of other tickets are left out of the tests step and of the CI step, because they are red until those tickets are done.
+- **Not done yet:** in the merge line, a PR that is red only on the contract tests of other tickets is never sent back to the Coder, but it still waits (`checks_unmapped`): its required GitHub check stays red until those tickets are done; the brief of the Planner and Coder has no contract section yet.
+
+Not built yet: "never ask", the estimates and the limit, the gate and the owner's page.

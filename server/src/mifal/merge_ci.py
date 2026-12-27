@@ -120,6 +120,15 @@ class ReportRead:
     unreadable_jobs: dict[str, str] = field(default_factory=dict)  # failed job -> last log lines, when no test can be read from it (#1481)
 
 
+def _left_out_promises(engine: Any, number: int) -> list[Any]:
+    from .runtime import umbrella_contract as uc
+
+    try:
+        return uc.left_out_of(engine, number)
+    except Exception:  # noqa: BLE001 - never fails the merge line
+        return []
+
+
 async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None = None) -> ReportRead:
     """Read the CI run of `head`: the failing tests (the JUnit report; the failed jobs' log when there is none), the tests
     that failed and then passed, and an excerpt. Shared by the merge stage's `CiRecovery.scan` and the `ci` step of a run
@@ -433,6 +442,17 @@ class CiRecovery:
         run still run (or GitHub says the run is already running), nothing is rerun yet. Raises `CiFailure`."""
         scan = await self.scan(head)
         st = _state(self.engine, self.number, head)
+        left = await asyncio.to_thread(_left_out_promises, self.engine, self.number) if scan.failed else []
+        if left:  # #1527: the contract tests of other tickets are red until those tickets are done: never a Coder's task
+            from .runtime import umbrella_contract  # late: it imports the integration module
+
+            kept = umbrella_contract.drop_left_out(scan.failed, left)
+            if not kept:
+                self.s.ci = {"test_ids": scan.failed, "job": scan.job, "run_url": scan.run_url, "excerpt": scan.excerpt,
+                             "triage": "only the contract tests of other tickets failed"}
+                raise CiFailure("checks_unmapped", "CI failed only on contract tests of other tickets, which are red until those "
+                                f"tickets are done: {', '.join(scan.failed[:10])}")
+            scan.failed = kept
         self.s.ci = {"test_ids": scan.failed, "job": scan.job, "run_url": scan.run_url, "excerpt": scan.excerpt,
                      "triage": ""}
         if not scan.failed:

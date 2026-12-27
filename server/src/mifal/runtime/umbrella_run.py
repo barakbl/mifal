@@ -14,7 +14,7 @@ from typing import Any
 
 from ..schemas import InspectorOutput, RunError, RunRecord, StepRecord, StepStatus
 from .. import ticket_ok
-from . import inspector, roles
+from . import inspector, integration, roles, umbrella_contract
 from .executor import ExecEnv
 from .paths import step_id
 from .ports import AgentRequest, AgentResult
@@ -242,7 +242,7 @@ class UmbrellaExecutor:
         siblings = inspector.sibling_lines(self.rt, subs)
         prompt = inspector.wake_prompt(
             inspector.read_text(self.paths, r, inspector.MAP), inspector.read_text(self.paths, r, inspector.JOURNAL),
-            events, siblings,
+            events, siblings, umbrella_contract.request_section(self.env.engine, number),
         )
         try:
             out, why = await self._ask(step, prompt)
@@ -251,6 +251,7 @@ class UmbrellaExecutor:
             self._event("info", f"Usage limit: the wake-up waits ({exc})")
             self._save()
             return  # the events stay unprocessed; `watch` wakes the run again once the limit is over
+        await self._settle_contract(number, out)
         summary = f"{len(events)} event(s)"
         sent: list[str] = []
         skipped: list[str] = []
@@ -291,6 +292,26 @@ class UmbrellaExecutor:
         inspector.append_journal(self.paths, r, f"Wake-up {step.attempt}", "\n\n".join(body))
         inspector.mark_processed(self.paths, r, len(events))
         self._end(step, "succeeded", f"{summary}; {len(sent)} thing(s) done")
+
+    async def _settle_contract(self, number: int, out: InspectorOutput | None) -> None:
+        """#1527: record the answers to the waiting contract change requests (no answer, or a failed call, is a refusal: the
+        contract stays), then write the accepted ones; each decision goes to the umbrella log with both texts and the reason."""
+        from .. import autonomous  # late: it imports the runtime
+
+        if not umbrella_contract.requests_of(self.env.engine, number, "waiting"):
+            return
+        done = umbrella_contract.settle(self.env.engine, number, out.contract_decisions if out is not None else [])
+        for q in done:
+            if q.state == "refused":
+                autonomous.log_event(
+                    self.rt, number, "contract",
+                    f"Change of {q.promise} from #{q.ticket} refused. Old text: {q.old_text!r}. Asked text: {q.new_text!r}. "
+                    f"Why asked: {q.why}. Why refused: {q.reason}", ticket=q.ticket)
+        if any(q.state == "accepted" for q in done):
+            try:
+                await umbrella_contract.write_accepted(self.rt, number, str(integration.state(self.env.engine, number).get("branch") or integration.branch_name(number)))
+            except Exception:  # noqa: BLE001 - the next pass of the umbrella finishes it
+                log.warning("umbrella %s: the accepted contract change is not written yet", number, exc_info=True)
 
     async def _bodies(self, subs: list[int]) -> dict[int, str]:
         gh = self.env.ports.github

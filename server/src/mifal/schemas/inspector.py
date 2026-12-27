@@ -49,6 +49,14 @@ class InspectorNotActed(BaseModel):
     why: str = Field(default="", max_length=600)
 
 
+class ContractDecision(BaseModel):
+    """#1527: the answer to one request of a Coder to change a promise of the contract."""
+
+    request: str
+    accept: bool
+    why: str = Field(default="", max_length=1200)
+
+
 class InspectorOutput(BaseModel):
     """The structured answer of one inspector call."""
 
@@ -60,6 +68,8 @@ class InspectorOutput(BaseModel):
     #: pause or re-plan suggestions (rare: a note is the gentle way)
     actions: list[InspectorActionOut] = Field(default_factory=list, max_length=5)
     not_acted: list[InspectorNotActed] = Field(default_factory=list, max_length=20)
+    #: #1527: answers to the contract change requests of the prompt (a request left out is refused)
+    contract_decisions: list[ContractDecision] = Field(default_factory=list, max_length=20)
 
 
 class InspectorNote(BaseModel):

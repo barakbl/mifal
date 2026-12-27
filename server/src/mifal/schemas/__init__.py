@@ -140,6 +140,7 @@ from .inspector import InspectorEvidence as InspectorEvidence
 from .inspector import InspectorNote as InspectorNote
 from .inspector import InspectorNoteOut as InspectorNoteOut
 from .inspector import InspectorNotActed as InspectorNotActed
+from .inspector import ContractDecision as ContractDecision
 from .inspector import InspectorOutput as InspectorOutput
 from .inspector import InspectorSkipped as InspectorSkipped
 from .inspector import InspectorView as InspectorView
@@ -720,6 +721,12 @@ from .contract import ApiStream as ApiStream
 from .contract import ContractFormat as ContractFormat
 from .contract import ContractFragment as ContractFragment
 from .stubs import Stub as Stub
+from .umbrella_contract import ContractChange as ContractChange
+from .umbrella_contract import ContractRequest as ContractRequest
+from .umbrella_contract import Promise as Promise
+from .umbrella_contract import PromiseResult as PromiseResult
+from .umbrella_contract import TestRule as TestRule
+from .umbrella_contract import UmbrellaContract as UmbrellaContract
 from .daily_recap import DailyRecap as DailyRecap
 from .daily_recap import RecapBrain as RecapBrain
 from .daily_recap import RecapChallenger as RecapChallenger

@@ -81,7 +81,7 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
     minutes = (node.wait_max_min if isinstance(node, CheckNode) else None) or rules.checks_max_wait_min
     worktree = env.project.root / r.worktree
     branch = r.branch or f"mifal/issue-{r.issue.number}"
-    denv = DeliverEnv(paths=ex.paths, git=git, github=gh, emit=ex._event)
+    denv = DeliverEnv(paths=ex.paths, git=git, github=gh, emit=ex._event, before_commit=ex.contract_before_commit)
 
     # ---- push, and open the PR as a draft --------------------------------------------------------
     moved = False
@@ -507,6 +507,8 @@ async def _wait(
             settle = None
             if all(c.state == "success" for c in sel):
                 return await _green(ex, step, number, head, local_head, failed_before, checks)
+            if await _only_other_contract_tests(ex, step, number, head, failed_before):
+                return await _green(ex, step, number, head, local_head, failed_before, checks)
             outcome = await _red(ex, step, number, head, sel, rerun_flaky, failed_before, unread, flaky_, deadline)
             if outcome == "wait":
                 settle = (_snapshot(sel), _clock())
@@ -766,6 +768,22 @@ async def _changed_or_older(ex: "RunExecutor", worktree: Any, head_ref: str, bas
         before = await _call(git.show_file, base_ref, path, worktree) if base_ref else None
         return "changed" if before is None or stability.test_code(before, tid) != code else "older"
     return None
+
+
+async def _only_other_contract_tests(ex: "RunExecutor", step: StepRecord, number: int, head: str, failed_before: dict[str, int]) -> bool:
+    """#1527: CI is red only because of the contract tests of other tickets of an autonomous umbrella (red until those tickets
+    are done). True only when every failing test is one of them and no failed job is left unexplained (a lint job, a build)."""
+    from . import umbrella_contract
+
+    left = await asyncio.to_thread(umbrella_contract.left_out_of, ex.env.engine, number)
+    if not left:
+        return False
+    read = await _read(ex, head, failed_before)
+    ids = list(read.failed_now)
+    if read.unreadable or read.unreadable_jobs or not ids or umbrella_contract.drop_left_out(ids, left):
+        return False
+    ex._event("info", "CI is red only on the contract tests of other tickets: " + ", ".join(sorted(ids)[:10]), step=step.id)
+    return True
 
 
 async def _red(

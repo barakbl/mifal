@@ -418,6 +418,13 @@ async def _phase_subs(rt: Runtime, number: int, st: dict[str, Any], branch: str)
                                    "it when the final PR goes through the merge line")
         elif st.pop("main_conflict", None):
             save_state(rt.engine, number, st)
+    if st.get("autonomous") is True:
+        from . import umbrella_contract  # late: it imports this module
+
+        try:
+            await umbrella_contract.on_pass(rt, number, branch)  # #1527: the lock, accepted changes, the start comparison
+        except Exception:  # noqa: BLE001 - the contract must not stop the flow of the umbrella
+            log.warning("umbrella %s: the contract pass failed", number, exc_info=True)
     if open_subs and all(merged_into_branch(rt.index, n, branch) for n in open_subs):
         return _set_phase(rt, number, st, "pr")
     return "subs"

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from .decisions import DecisionChange
+from .umbrella_contract import ContractChange
 
 
 class Stub(BaseModel):
@@ -25,6 +26,7 @@ class Handoff(BaseModel):
     deviation_affects: dict[str, str] = Field(default_factory=dict)  # #740: deviation text -> the criterion it leaves undone
     stubs: list[Stub] = Field(default_factory=list)
     decision_changes: list[DecisionChange] = Field(default_factory=list)  # #621: departures from the plan's decisions
+    contract_changes: list[ContractChange] = Field(default_factory=list)  # #1527: asks to change a promise of the contract
 
 
 class RoundNotes(BaseModel):

@@ -10,8 +10,10 @@ import json
 import re
 from collections.abc import Iterable
 from pathlib import PurePosixPath
+from typing import Any
 
 from ..schemas.decisions import DecisionChange
+from ..schemas.umbrella_contract import ContractChange
 from ..schemas.runs import Handoff, RoundNotes, StepRecord, Stub, TestChange, WhereToLook
 from .brief import _LOCKFILES
 
@@ -107,6 +109,17 @@ def _decision_changes(value: object) -> list[DecisionChange]:
     return out[:MAX_ITEMS]
 
 
+def _contract_changes(raw: Any) -> list[ContractChange]:
+    """#1527: the asks to change a promise; an entry of the wrong shape is dropped."""
+    out: list[ContractChange] = []
+    for item in raw if isinstance(raw, list) else []:
+        try:
+            out.append(ContractChange.model_validate(item))
+        except ValueError:
+            continue
+    return out
+
+
 def parse_handoff(text: str) -> Handoff | None:
     """The Coder's handover from its final answer, or None. Never raises: no block, bad JSON, a wrong shape or an
     empty block all give None, and the text stays as it is (the block is then shown as plain text)."""
@@ -125,9 +138,11 @@ def parse_handoff(text: str) -> Handoff | None:
     if parsed is None or unsure is None:
         return None
     deviations, affects = parsed
-    if not (deviations or unsure or stubs or changes):
+    asks = _contract_changes(data.get("contract_changes"))
+    if not (deviations or unsure or stubs or changes or asks):
         return None
-    return Handoff(deviations=deviations, unsure=unsure, deviation_affects=affects, stubs=stubs, decision_changes=changes)
+    return Handoff(deviations=deviations, unsure=unsure, deviation_affects=affects, stubs=stubs, decision_changes=changes,
+                   contract_changes=asks)
 
 
 # ---- globs ---------------------------------------------------------------------------------

@@ -615,6 +615,9 @@ An umbrella that runs as one (docs/workflows.md, "Run as one") merges its sub-PR
 
 Merging a sub-PR waits for green CI, so the repo's `pull_request` workflows must run for `mifal/umbrella-*` (for example `branches: [main, 'mifal/umbrella-*']`). Otherwise no checks ever start: mifal warns when "Run as one" is proposed, and the CI step fails fast with the reason (an environment failure) instead of waiting for `checks_max_wait_min`.
 
+
+**Autonomous umbrella (#1527).** In an autonomous umbrella (`docs/autonomous-umbrella.md`) the contract tests of other tickets are red until those tickets are done. When CI fails only on those, the `ci` step counts the head as green, and `CiRecovery.on_failed` never sends the failure to the Coder: it raises `checks_unmapped` and the PR waits.
+
 ## Safety notes
 
 - **Replaced heads:** when a run's push replaces the head of an open PR with a commit that does not build on it (the
