@@ -14,6 +14,7 @@ describe('failReason', () => {
   it('maps known reasons to plain words', () => {
     expect(failReason('retries_exhausted')).toBe('Retries exhausted')
     expect(failReason('limit:run_cost')).toBe('Cost limit reached')
+    expect(failReason('set_aside')).toBe('Set aside')
     expect(failReason('limit:agent_timeout')).toBe('Agent timed out')
   })
   it('humanises unknown reasons and handles empty', () => {

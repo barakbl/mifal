@@ -146,11 +146,14 @@ def holds_close(engine: Any, number: int) -> bool:
 
 
 def sub_unblocked(engine: Any, index: Any, ticket: int, blocked_by: list[int]) -> bool:
-    """A sub-ticket of an integrated umbrella is not held by a blocker whose PR merged into the branch."""
+    """A sub-ticket of an integrated umbrella is not held by a blocker whose PR merged into the branch, or that an autonomous
+    umbrella set aside (it goes on as if the blocker were done, and is told what is missing)."""
+    from . import never_ask  # late: it imports this module
+
     parent = umbrella_of_sub(engine, ticket)
     if parent is None or not blocked_by:
         return False
-    return all(merged_into_branch(index, n, branch_name(parent)) for n in blocked_by)
+    return all(merged_into_branch(index, n, branch_name(parent)) or never_ask.is_set_aside(engine, n) for n in blocked_by)
 
 
 # ------------------------------------------------------------------ the branch
@@ -425,8 +428,12 @@ async def _phase_subs(rt: Runtime, number: int, st: dict[str, Any], branch: str)
             await umbrella_contract.on_pass(rt, number, branch)  # #1527: the lock, accepted changes, the start comparison
         except Exception:  # noqa: BLE001 - the contract must not stop the flow of the umbrella
             log.warning("umbrella %s: the contract pass failed", number, exc_info=True)
-    if open_subs and all(merged_into_branch(rt.index, n, branch) for n in open_subs):
+    from . import never_ask  # late: it imports this module
+
+    if open_subs and all(merged_into_branch(rt.index, n, branch) or never_ask.is_set_aside(rt.engine, n) for n in open_subs):
         return _set_phase(rt, number, st, "pr")
+    if not open_subs and is_autonomous(rt.engine, number) and sub_numbers(rt.engine, number):
+        return _set_phase(rt, number, st, "pr")  # every ticket was closed ("nothing to do"): the final phase looks at what merged
     return "subs"
 
 
@@ -436,6 +443,10 @@ def _pr_body(rt: Runtime, number: int, branch: str, subs: list[int], goal: str) 
         latest = rt.index.latest_for_issue(n)
         pr = f"PR #{latest.pr.number}" if latest is not None and latest.pr is not None else "no PR"
         lines.append(f"- #{n}: {pr} (merged into `{branch}`)")
+    from . import never_ask  # late: it imports this module
+
+    if aside := never_ask.set_aside_lines(rt.engine, number):
+        lines += ["", "## Set aside", "", "These tickets failed twice and are not in this PR:", *aside]
     return "\n".join(lines) + "\n"
 
 
@@ -443,6 +454,9 @@ async def _phase_pr(rt: Runtime, number: int, st: dict[str, Any], branch: str) -
     gh = rt.ports.github
     assert gh is not None
     subs = [n for n in sub_numbers(rt.engine, number) if merged_into_branch(rt.index, n, branch)]
+    if not subs and is_autonomous(rt.engine, number):  # every ticket was set aside: the branch has no commits, GitHub refuses the PR
+        _event(rt, number, "No ticket was merged into the shared branch: waiting for a person")
+        return _set_phase(rt, number, st, "stuck", failure="Every ticket of the umbrella was set aside: nothing was merged into the shared branch.")
     base = await _default_branch(rt)
     detail = await asyncio.to_thread(gh.get_issue, number)
     pr = await asyncio.to_thread(gh.find_pr, branch)
@@ -605,7 +619,11 @@ async def _phase_closing(rt: Runtime, number: int, st: dict[str, Any]) -> str:
     gh = rt.ports.github
     assert gh is not None
     final = await asyncio.to_thread(gh.get_pr, int(st["pr"]))
+    from . import never_ask  # late: it imports this module
+
     for sub in sub_numbers(rt.engine, number):
+        if never_ask.is_set_aside(rt.engine, sub):  # not in the final PR: no comment, it stays open for the gate
+            continue
         detail = await asyncio.to_thread(gh.get_issue, sub)
         latest = rt.index.latest_for_issue(sub)
         own = f" Its own PR #{latest.pr.number} ({latest.pr.url}) merged into `{st.get('branch')}`." if latest and latest.pr else ""

@@ -147,6 +147,11 @@ describe('ReviewPanel', () => {
     expect(screen.getByText('UTC')).toBeInTheDocument()
   })
 
+  it('an answer by an autonomous umbrella says mifal answered it', async () => {
+    open(review({ answers: ['ISO', 'UTC'], answered_at: new Date().toISOString(), answer_source: 'autonomous' }))
+    expect(await screen.findByTestId('review-answered-by')).toHaveTextContent('Answered by mifal (autonomous umbrella)')
+  })
+
   it('shows an error with retry when the step cannot be loaded', async () => {
     m.getStep.mockRejectedValue(new Error('boom'))
     renderWithProviders(<ReviewPanel open onOpenChange={() => {}} number={7} ticket="7" seq={2} stepId="05-ask" />)

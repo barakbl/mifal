@@ -23,7 +23,7 @@ from . import merge_manager as mm
 from . import blind_pick, merge_hold, risk_diff
 from .board import _merge_summary, _stale_merge
 from .db import ChallengeRow, IssueRow, RunRow, SettingRow
-from .runtime import integration, killed_outside
+from .runtime import integration, killed_outside, never_ask
 from .runtime.runindex import RunIndex, is_review_run, latest_runs
 from .schemas import (
     AttentionChallenger,
@@ -208,7 +208,8 @@ def _ticket_items(ctx: RepoContext, name: str, grouped: set[tuple[str, str, int]
             web_item = _web_item(index, run, base, run_link)
             if web_item is not None:
                 out.append(web_item)
-        if run.status == "running" or run.status == "waiting":  # #1405: a long step asks for more time
+        never_asks = integration.is_autonomous(ctx.engine, number)  # an autonomous umbrella asks nobody (docs/autonomous-umbrella.md)
+        if (run.status == "running" or run.status == "waiting") and not never_asks:  # #1405: a long step asks for more time
             time_item = _time_item(index, run, base, run_link)
             if time_item is not None:
                 out.append(time_item)
@@ -220,6 +221,9 @@ def _ticket_items(ctx: RepoContext, name: str, grouped: set[tuple[str, str, int]
                 out.append(question)
         elif is_failed_or_interrupted(status) and (ctx.id, run.ticket, run.seq) in grouped:
             continue  # one card says it for all the agents that were stopped together
+        elif (status == "failed" and never_asks and run.kind == "issue" and run.error_reason not in never_ask.KEPT
+              and integration.umbrella_of_sub(ctx.engine, number) is not None):
+            continue  # a ticket of an autonomous umbrella: a second try follows, then it is set aside (no card, not "Failed"); the rest keeps its card
         elif is_failed_or_interrupted(status):
             what = "failed" if status == "failed" else "was interrupted and not resumed"
             reason = (run.error_reason or "").strip()
