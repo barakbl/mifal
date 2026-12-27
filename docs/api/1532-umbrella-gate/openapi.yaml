@@ -1,0 +1,97 @@
+openapi: 3.1.0
+info: {title: The gate of an autonomous umbrella, version: '1', description: Only additions.}
+paths:
+  /api/repos/{repo}/umbrella/{number}/result:
+    parameters: &p
+      - {name: repo, in: path, required: true, schema: {type: string}, example: app}
+      - {name: number, in: path, required: true, schema: {type: integer, minimum: 1}, example: 80}
+    get:
+      summary: The result for the owner
+      responses:
+        '200': &ok
+          description: The result
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Result'}
+              example: {phase: your_turn, reason: no_progress, summary: '41 of 43 promises met, 1 open, 1 for you', round: 3, commit: abc1234, can_approve: false, approve_blocked: '1 promise is open', spent_usd: 71.2, limit_usd: 150, not_met: [{id: 'promise:C3', text: A note can be moved, state: not_met, why: assert failed, tried: [91]}], person: [{id: C9, text: The page reads well, check: open a note}], problems: [], contract_changes: [{id: 'change:1a2b', promise: C2, old_text: a, new_text: b, why: c, dropped: false}], decided: [{id: 'decision:e4', ticket: 82, text: Yours to decide, yours: true}], set_aside: [{ticket: 85, reason: it failed twice}], base_red: ['tests/test_old.py::test_x'], tickets: [{number: 82, title: Move a note, state: merged, estimate_usd: 8, spent_usd: 6.1}]}
+        '404': &nf
+          description: not_autonomous
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: #5 is not an autonomous umbrella. next: give the number of one', reason: not_autonomous}
+  /api/repos/{repo}/umbrella/{number}/fix:
+    parameters: *p
+    post:
+      summary: Turn chosen rows and own words into fix tickets (owner only). An empty body checks again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Fix'}
+            example: {rows: ['promise:C3', 'change:1a2b'], words: The move button must also work on a phone}
+      responses:
+        '200': *ok
+        '403': &ag
+          description: Called by a mifal agent
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: a mifal agent may not do this. next: ask the person to do it', reason: agent_refused}
+        '404': *nf
+        '409': &no
+          description: not_your_turn, unknown_row, limit_reached, busy, open_promises, branch_moved, no_pr, merge_off, not_open or test_shared
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: it is not your turn yet. next: wait for the Inbox message', reason: not_your_turn}
+  /api/repos/{repo}/umbrella/{number}/drop:
+    parameters: *p
+    post:
+      summary: Remove an open promise and its test (owner only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Drop'}
+            example: {promise: C3}
+      responses:
+        '200': *ok
+        '403': *ag
+        '404': *nf
+        '409': *no
+  /api/repos/{repo}/umbrella/{number}/approve:
+    parameters: *p
+    post:
+      summary: Set the merge mark on the final PR (owner only)
+      responses:
+        '200': *ok
+        '403': *ag
+        '404': *nf
+        '409': *no
+components:
+  schemas:
+    Error: {type: object, required: [detail, reason], properties: {detail: {type: string}, reason: {type: string}}}
+    Fix: {type: object, properties: {rows: {type: array, items: {type: string}, maxItems: 30}, words: {type: string, maxLength: 4000}}}
+    Drop: {type: object, required: [promise], properties: {promise: {type: string}}}
+    Result:
+      type: object
+      required: [phase, summary, round, can_approve]
+      properties:
+        phase: {type: string}
+        reason: {type: [string, 'null'], enum: [green, no_progress, rounds, limit, null]}
+        summary: {type: string}
+        round: {type: integer}
+        commit: {type: [string, 'null']}
+        can_approve: {type: boolean}
+        approve_blocked: {type: string}
+        spent_usd: {type: number}
+        limit_usd: {type: [number, 'null']}
+        not_met: {type: array, items: {type: object, properties: {id: {type: string}, text: {type: string}, state: {type: string}, why: {type: string}, tried: {type: array, items: {type: integer}}}}}
+        person: {type: array, items: {type: object, properties: {id: {type: string}, text: {type: string}, check: {type: string}}}}
+        problems: {type: array, items: {type: object, properties: {id: {type: string}, kind: {type: string}, title: {type: string}, detail: {type: string}}}}
+        contract_changes: {type: array, items: {type: object, properties: {id: {type: string}, promise: {type: string}, old_text: {type: string}, new_text: {type: string}, why: {type: string}, dropped: {type: boolean}}}}
+        decided: {type: array, items: {type: object, properties: {id: {type: string}, ticket: {type: [integer, 'null']}, text: {type: string}, yours: {type: boolean}}}}
+        set_aside: {type: array, items: {type: object, properties: {ticket: {type: integer}, reason: {type: string}}}}
+        base_red: {type: array, items: {type: string}}
+        tickets: {type: array, items: {type: object, properties: {number: {type: integer}, title: {type: string}, state: {type: string}, estimate_usd: {type: number}, spent_usd: {type: number}}}}

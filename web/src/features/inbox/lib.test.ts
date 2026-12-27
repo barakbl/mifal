@@ -6,6 +6,10 @@ describe('KINDS', () => {
   it('lists base_red right after merge_failed, like the sort groups', () => {
     expect(KINDS.indexOf('base_red')).toBe(KINDS.indexOf('merge_failed') + 1)
   })
+
+  it('has the autonomous umbrella that is ready for the owner, next to the stuck one', () => {
+    expect(KINDS.indexOf('umbrella_turn')).toBe(KINDS.indexOf('umbrella_stuck') + 1)
+  })
 })
 
 describe('sortAttention', () => {

@@ -188,3 +188,35 @@ async def _place(rt: Any, umbrella: int, number: int, workflow: str | None) -> N
         return
     with origin.acting("owner", "owner"):
         await rt.move_issue(number, MoveIssueRequest(to="ready", workflow=workflow))
+
+
+async def open_plain(rt: Any, umbrella: int, marker: str, title: str, body: str) -> int:
+    """One ticket the gate opens (#1532) with a title and a body of its own: found by its hidden `marker` first, else created;
+    linked to the umbrella and put on its board. Safe to repeat. Raises `GitHubError` when GitHub refuses."""
+    from .. import ticket_ok  # late: it imports the runtime
+
+    gh = rt.ports.github
+    assert gh is not None
+    workflow = _workflow(rt, umbrella)
+    meta = next((m for m in rt.active_workflows() if m.id == workflow), None)
+    labels = list(meta.filter_labels) if meta is not None else []
+    viewer = await asyncio.to_thread(ticket_ok.cached_viewer, rt)
+    number = await asyncio.to_thread(_create_plain, rt, gh, marker, title, f"{marker}\n{body}", labels, viewer)
+    subs = await asyncio.to_thread(gh.list_sub_issues, umbrella)
+    nt = NewTicket(key=marker, title=title, text=body)
+    await _link(rt, gh, umbrella, nt, number, {}, {s.number for s in subs})
+    await _place(rt, umbrella, number, workflow)
+    return number
+
+
+def _create_plain(rt: Any, gh: Any, marker: str, title: str, body: str, labels: list[str], viewer: str | None) -> int:
+    from .. import autonomous, triage as triage_mod
+    from .sync import seed_issue
+
+    found = autonomous._find_marker(gh, marker, viewer)  # noqa: SLF001
+    if found is not None:
+        return found
+    issue = gh.create_issue(title, body, labels)
+    seed_issue(rt.engine, issue)
+    triage_mod.mark_mifal_created(rt.engine, issue.number)
+    return int(issue.number)

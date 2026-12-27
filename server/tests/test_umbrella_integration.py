@@ -530,8 +530,8 @@ def test_the_review_mark_gates_the_final_pr(tmp_path):
 def test_the_final_pr_of_an_autonomous_umbrella_waits_for_the_mark_even_under_an_auto_rule(tmp_path):
     async def main():
         h, (a, b) = await integrated_run(tmp_path)
+        final, _rec = await _final_pr_ready(h, Clone(h), a, b)  # an autonomous umbrella ends in `your_turn` (#1532): here it is Approve's `merging`
         integration.save_state(h.engine, UMBRELLA, {**integration.state(h.engine, UMBRELLA), "autonomous": True, "limit_usd": 150})
-        final, _rec = await _final_pr_ready(h, Clone(h), a, b)
         _edit_runs(h, risk={"level": "low"})
         auto = {"low": "auto", "medium": "auto", "high": "auto"}  # the rule that would merge it without a person
         out = await asyncio.to_thread(_run_line, h, levels=auto)

@@ -8,7 +8,8 @@ starts the reviewers on the whole diff, and the normal merge line merges it. The
 PR linked, and the umbrella closes with its summary (`umbrella._maybe_close`).
 
 State is one JSON row in the `settings` table (`umbrella_mode:<n>`, like `umbrella_closed:<n>`), so a restart resumes from
-the stored phase: `subs` -> `pr` -> `checks` <-> `fixing` -> `merging` -> `closing` -> `done`. Every step of `advance`
+the stored phase: `subs` -> `pr` -> `checks` <-> `fixing` -> `merging` -> `closing` -> `done`. An autonomous umbrella's
+`checks` and `fixing` are the gate (`umbrella_gate`) and it ends in `your_turn`, where the owner decides (`umbrella_result`). Every step of `advance`
 looks at the real state first (the branch, the PR, the runs), so repeating it is safe."""
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ SEPARATE, INTEGRATED = "separate", "integrated"
 PREFIX = "umbrella_mode:"
 BRANCH_RE = re.compile(r"^mifal/umbrella-(\d+)$")
 #: phases in which the umbrella's own ticket has a final PR (its runs work on the integration branch)
-FINAL_PHASES = ("pr", "checks", "fixing", "merging", "stuck", "closing", "done")
+FINAL_PHASES = ("pr", "checks", "fixing", "your_turn", "merging", "stuck", "closing", "done")
 #: checks of one final PR: the Coder gets this many fix rounds, then the umbrella waits for a person
 MAX_FIX_ROUNDS = 3
 CHECK_TIMEOUT_S = 1800
@@ -278,9 +279,15 @@ async def switch(rt: Runtime, number: int, reason: str, *, extra: dict[str, Any]
     if mode_of(rt.engine, number) == INTEGRATED:
         return f"#{number} runs as one already"
     branch = await ensure_branch(rt, number)
+    start_sha = ""
+    if (extra or {}).get("autonomous") is True and rt.ports.git is not None:  # the gate tells what was red before the start
+        try:
+            start_sha = await asyncio.to_thread(rt.ports.git.rev_parse, f"origin/{branch}")
+        except GitError as exc:
+            log.info("umbrella %s: could not read the start commit: %s", number, exc)
     save_state(rt.engine, number, {
         "mode": INTEGRATED, "branch": branch, "approved_at": now_iso(), "reason": reason, "phase": "subs", "rounds": 0,
-        **(extra or {}),
+        **({"start_sha": start_sha} if start_sha else {}), **(extra or {}),
     })
     gh = rt.ports.github
     moved: list[int] = []
@@ -347,10 +354,10 @@ def highest_risk(rt: Runtime, subs: list[int]) -> str:
     return best
 
 
-async def guess(rt: Runtime, number: int, failure: str) -> str:
-    """The inspector's guess at the sub-ticket that caused a failure: the one whose files the failure text names."""
+async def named_files(rt: Runtime, number: int, failure: str) -> dict[int, list[str]]:
+    """The sub-tickets whose files the failure text names: sub-ticket -> the files (the PR's, or what its branch changed)."""
     gh = rt.ports.github
-    lines: list[str] = []
+    out: dict[int, list[str]] = {}
     for sub in sub_numbers(rt.engine, number):
         latest = rt.index.latest_for_issue(sub)
         if latest is None or latest.pr is None or gh is None:
@@ -364,7 +371,17 @@ async def guess(rt: Runtime, number: int, failure: str) -> str:
             continue
         named = [f for f in files if f in failure]
         if named:
-            lines.append(f"#{sub} (PR #{latest.pr.number}): {', '.join(named[:5])}")
+            out[sub] = named
+    return out
+
+
+async def guess(rt: Runtime, number: int, failure: str) -> str:
+    """The inspector's guess at the sub-ticket that caused a failure: the one whose files the failure text names."""
+    lines: list[str] = []
+    for sub, named in (await named_files(rt, number, failure)).items():
+        latest = rt.index.latest_for_issue(sub)
+        pr = latest.pr.number if latest is not None and latest.pr is not None else 0
+        lines.append(f"#{sub} (PR #{pr}): {', '.join(named[:5])}")
     if not lines:
         return "No single sub-ticket stands out: the failure text names none of their files."
     return "Likely cause: " + "; ".join(lines)
@@ -418,10 +435,23 @@ async def _advance(rt: Runtime, number: int) -> str:
         phase = await _phase_subs(rt, number, st, branch)
     if phase == "pr":
         phase = await _phase_pr(rt, number, st, branch)
-    if phase == "checks":
-        phase = await _phase_checks(rt, number, st, branch)
-    if phase == "fixing":
-        phase = await _phase_fixing(rt, number, st)
+    if st.get("autonomous") is True:
+        from . import umbrella_gate  # late: it imports this module
+
+        if phase == "checks":
+            phase = await umbrella_gate.check(rt, number, st, branch)  # #1532: the gate
+        if phase == "fixing":
+            phase = await umbrella_gate.fixing(rt, number, st)
+        if phase == "your_turn":  # the owner's turn: nothing moves until Fix, Drop or Approve (a PR merged by hand ends it)
+            final = await asyncio.to_thread(gh.get_pr, int(st["pr"])) if st.get("pr") else None
+            if final is None or final.state != "merged":
+                return phase
+            phase = _set_phase(rt, number, st, "closing", merged_at=final.merged_at or now_iso())
+    else:
+        if phase == "checks":
+            phase = await _phase_checks(rt, number, st, branch)
+        if phase == "fixing":
+            phase = await _phase_fixing(rt, number, st)
     if phase == "merging":
         phase = await _phase_merging(rt, number, st)
     if phase == "closing":
@@ -472,6 +502,11 @@ async def _phase_subs(rt: Runtime, number: int, st: dict[str, Any], branch: str)
 
     if open_subs and all(merged_into_branch(rt.index, n, branch) or never_ask.is_set_aside(rt.engine, n) for n in open_subs):
         return _set_phase(rt, number, st, "pr")
+    if open_subs and st.get("autonomous") is True:
+        from . import umbrella_money  # late: it imports this module
+
+        if umbrella_money.stalled(rt, number, branch):  # #1532: what is left waits only for the money: the gate checks what there is
+            return _set_phase(rt, number, st, "pr")
     if not open_subs and is_autonomous(rt.engine, number) and sub_numbers(rt.engine, number):
         return _set_phase(rt, number, st, "pr")  # every ticket was closed ("nothing to do"): the final phase looks at what merged
     return "subs"
@@ -505,6 +540,12 @@ async def _phase_pr(rt: Runtime, number: int, st: dict[str, Any], branch: str) -
     assert gh is not None
     subs = [n for n in sub_numbers(rt.engine, number) if merged_into_branch(rt.index, n, branch)]
     if not subs and is_autonomous(rt.engine, number):  # every ticket was set aside: the branch has no commits, GitHub refuses the PR
+        from . import umbrella_money  # late: it imports this module
+
+        if umbrella_money.level(rt.engine, number).name == "all":  # #1532: the limit, not a failure: the owner decides
+            from . import umbrella_gate
+
+            return umbrella_gate.end(rt, number, st, "limit", [], "")
         _event(rt, number, "No ticket was merged into the shared branch: waiting for a person")
         return _set_phase(rt, number, st, "stuck", failure="Every ticket of the umbrella was set aside: nothing was merged into the shared branch.")
     base = await _default_branch(rt)
@@ -629,6 +670,12 @@ async def _phase_merging(rt: Runtime, number: int, st: dict[str, Any]) -> str:
     pr = await asyncio.to_thread(gh.get_pr, int(st["pr"]))
     if pr.state == "merged":
         return _set_phase(rt, number, st, "closing", merged_at=pr.merged_at or now_iso())
+    if st.get("autonomous") is True:
+        from . import umbrella_result  # late: it imports this module
+
+        back = await umbrella_result.on_merging(rt, number, st, pr)  # #1532: the owner approved: the mark, once the head is the approved one
+        if back:
+            return back
     if pr.state == "closed":  # closed without merging: nothing else will move it
         _event(rt, number, f"The final PR #{pr.number} was closed without merging: waiting for a person")
         return _set_phase(rt, number, st, "stuck", failure=f"The final PR #{pr.number} was closed without merging.")
@@ -674,6 +721,11 @@ async def _phase_closing(rt: Runtime, number: int, st: dict[str, Any]) -> str:
     for sub in sub_numbers(rt.engine, number):
         if never_ask.is_set_aside(rt.engine, sub):  # not in the final PR: no comment, it stays open for the gate
             continue
+        if is_autonomous(rt.engine, number) and not merged_into_branch(rt.index, sub, str(st.get("branch") or branch_name(number))):
+            with Session(rt.engine) as s:  # #1532: a ticket that never merged (held by the limit, or still open) is not "merged to the base"
+                row = s.get(IssueRow, sub)
+            if row is not None and row.state != "closed":
+                continue
         detail = await asyncio.to_thread(gh.get_issue, sub)
         latest = rt.index.latest_for_issue(sub)
         own = f" Its own PR #{latest.pr.number} ({latest.pr.url}) merged into `{st.get('branch')}`." if latest and latest.pr else ""

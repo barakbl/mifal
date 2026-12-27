@@ -81,6 +81,11 @@ describe.each([['360 px phone', true], ['desktop', false]])('an integrated umbre
     expect(chip.querySelector('.break-words')).not.toBeNull()
   })
 
+  it('your turn: the gate ended and the final PR waits for the owner', () => {
+    renderCard(umbrella({ final_pr: finalPr({ state: 'needs_review', ci_done: null, ci_total: null }), umbrella_phase: 'your_turn', merge_group: null }))
+    expect(screen.getByTestId('umbrella-mode-951')).toHaveTextContent(`Run as one on ${BRANCH}: ready for you`)
+  })
+
   it('merged: 6/6 merged', () => {
     renderCard(umbrella({ final_pr: finalPr({ state: 'merged' }), umbrella_phase: 'closing' }))
     expect(screen.getByTestId('umbrella-951')).toHaveTextContent('6/6 merged')

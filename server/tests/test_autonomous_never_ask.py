@@ -375,8 +375,8 @@ def test_a_ticket_that_fails_twice_is_set_aside_and_the_umbrella_goes_on_to_its_
         # the other ticket merges; the umbrella opens its final PR without the set-aside ticket, and says so
         clone = Clone(h)
         merge_into(h, clone, out.branch, b)
-        await advance_to(h, out.umbrella, "merging")
-        assert integration.phase_of(h.engine, out.umbrella) == "merging"
+        await advance_to(h, out.umbrella, "your_turn")  # the gate (#1532) checked the branch and gave it to the owner
+        assert integration.phase_of(h.engine, out.umbrella) == "your_turn"
         final = h.gh.find_pr(out.branch)
         assert f"Closes #{b}" in final.body and f"Closes #{a}" not in final.body and f"- #{a}:" in final.body
         h.gh.merge_pr(final.number)

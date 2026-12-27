@@ -265,14 +265,20 @@ def _ticket_items(ctx: RepoContext, name: str, grouped: set[tuple[str, str, int]
 def _umbrella_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     """An integrated umbrella whose final stage is stuck waits for the owner (reset the fix rounds, or take over). So does an
     autonomous umbrella that reached its limit (#1529: nothing new starts) or whose contract can't open its tickets."""
-    from .runtime import umbrella_contract, umbrella_money
+    from .runtime import umbrella_contract, umbrella_gate, umbrella_money
 
     why: dict[int, tuple[str, str]] = {}  # umbrella -> (what changes the id, the text)
+    turn: set[int] = set()  # autonomous umbrellas whose gate ended: the owner's turn (#1532)
     for n in integration.integrated_umbrellas(ctx.engine):
         st = integration.state(ctx.engine, n)
         if st.get("phase") == "stuck":
             failure = str(st.get("failure") or "").strip()
             why[n] = (failure, f"Umbrella #{n} is stuck" + (f": {failure}" if failure else ""))
+        elif st.get("autonomous") is True and st.get("phase") == "your_turn":
+            end = umbrella_gate.read(ctx.engine, n).get("end") or {}
+            why[n] = (str(end.get("at") or ""), f"Umbrella #{n} is ready for you: {end.get('summary') or 'the gate ended'}"
+                      + (" (the limit was reached)" if end.get("reason") == "limit" else ""))
+            turn.add(n)
         elif st.get("autonomous") is True and st.get("phase") != "done":
             lvl = umbrella_money.level(ctx.engine, n)
             blocked = str(umbrella_contract.read(ctx.engine, n).get("blocked") or "").strip()
@@ -292,7 +298,8 @@ def _umbrella_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
         wf = issue.workflow_id if issue is not None else None
         link = repo_link(ctx.id, f"/runs/{run.ticket}/{run.seq}") if run is not None else repo_link(ctx.id, f"/w/{wf}" if wf else "")
         out.append(AttentionItem(
-            id=_id("umbrella_stuck", ctx.id, number, hashlib.sha1(cause.encode()).hexdigest()[:8]), kind="umbrella_stuck",
+            id=_id("umbrella_turn" if number in turn else "umbrella_stuck", ctx.id, number, hashlib.sha1(cause.encode()).hexdigest()[:8]),
+            kind="umbrella_turn" if number in turn else "umbrella_stuck",
             repo=ctx.id, repo_name=name, workflow=wf, issue_number=number, title=issue.title if issue is not None else "",
             run_seq=run.seq if run is not None else None, summary=text, action="open_board", link=link,
         ))

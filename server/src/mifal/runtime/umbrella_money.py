@@ -253,6 +253,42 @@ def pass_(rt: Any, umbrella: int) -> None:
         _add_note(engine, umbrella, "start", text)
 
 
+# ------------------------------------------------------------------ what is left, and why
+
+def left(rt: Any, umbrella: int, branch: str) -> str:
+    """What the tickets of the umbrella do now (#1532): `done` (each is merged into the branch, set aside or closed), `held`
+    (what is left has not started, and waits only for the limit) or `busy` (a run or a merge is going, or a ticket can start)."""
+    from ..db import IssueRow
+    from . import never_ask
+
+    lvl = level(rt.engine, umbrella)
+    fix = {int(x) for x in read(rt.engine, umbrella).get("fix", []) if isinstance(x, int)}
+    contract_ticket = integration.state(rt.engine, umbrella).get("contract_ticket")
+    held = False
+    for n in integration.sub_numbers(rt.engine, umbrella):
+        with Session(rt.engine) as s:
+            row = s.get(IssueRow, n)
+        if row is not None and row.state == "closed":
+            continue
+        if integration.merged_into_branch(rt.index, n, branch) or never_ask.is_set_aside(rt.engine, n):
+            continue
+        if rt.merge_stage_active(n):
+            return "busy"
+        latest = rt.index.latest_for_issue(n)
+        if latest is not None and latest.status != "queued" and is_active(latest.status):
+            return "busy"
+        started = lvl.costs.get(n, 0.0) > 0 or (latest is not None and bool(latest.started_at))
+        if started or lvl.name not in ("work", "all") or (lvl.name == "work" and (n == contract_ticket or n in fix)):
+            return "busy"
+        held = True
+    return "held" if held else "done"
+
+
+def stalled(rt: Any, umbrella: int, branch: str) -> bool:
+    """What is left only waits for the money: the gate checks what there is (#1532)."""
+    return left(rt, umbrella, branch) == "held"
+
+
 # ------------------------------------------------------------------ the gate in the scheduler
 
 

@@ -13,6 +13,16 @@ from .autonomous import LogKind as LogKind
 from .autonomous import StartCheck as StartCheck
 from .autonomous import TicketText as TicketText
 from .autonomous import RaiseLimitRequest as RaiseLimitRequest
+from .umbrella_result import UmbrellaFixRequest as UmbrellaFixRequest
+from .umbrella_result import UmbrellaDropRequest as UmbrellaDropRequest
+from .umbrella_result import ResultPromise as ResultPromise
+from .umbrella_result import ResultPerson as ResultPerson
+from .umbrella_result import ResultProblem as ResultProblem
+from .umbrella_result import ResultChange as ResultChange
+from .umbrella_result import ResultDecision as ResultDecision
+from .umbrella_result import ResultAside as ResultAside
+from .umbrella_result import ResultTicket as ResultTicket
+from .umbrella_result import UmbrellaResult as UmbrellaResult
 from .autonomous import UmbrellaEstimate as UmbrellaEstimate
 from .autonomous import UmbrellaLog as UmbrellaLog
 from .autonomous import UmbrellaLogEntry as UmbrellaLogEntry

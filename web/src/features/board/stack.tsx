@@ -342,7 +342,7 @@ export function StackBadge({ cardNumber, on, url, label = 'on' }: { cardNumber: 
 }
 
 export const PHASE_TEXT: Record<string, string> = {
-  subs: 'sub-tickets merging into the branch', pr: 'opening the final PR', checks: 'final checks', fixing: 'fixing the final checks',
+  subs: 'sub-tickets merging into the branch', pr: 'opening the final PR', checks: 'final checks', fixing: 'fixing the final checks', your_turn: 'ready for you',
   merging: 'final PR in the merge line', stuck: 'final checks need you', closing: 'closing the sub-tickets', done: 'merged',
 }
 
