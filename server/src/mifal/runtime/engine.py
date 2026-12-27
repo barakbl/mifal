@@ -2009,11 +2009,18 @@ class Runtime:
         return None
 
     def _note_slot_waiters(self, waiting: list[RunRecord], rows: dict[int, IssueRow]) -> None:
-        """Per umbrella: the fresh sub-ticket runs that could start now and wait only for a free slot."""
+        """Per umbrella: the fresh sub-ticket runs (and unstarted feedback runs that show "Waiting for a slot", not conflict
+        runs: those show "Restacking") that could start now and wait only for a free slot."""
         counts: dict[int, int] = {}
         for r in waiting:
             row = rows.get(int(r.ticket)) if r.ticket.isdigit() else None
-            if r.kind == "issue" and self._fresh_issue_run(r) and row is not None and row.parent is not None:
+            if row is None or row.parent is None:
+                continue
+            fresh_feedback = (
+                r.kind == "feedback" and r.status == "queued" and not r.started_at
+                and not (r.feedback and r.feedback.kind == "conflict")
+            )
+            if self._fresh_issue_run(r) or fresh_feedback:
                 counts[row.parent] = counts.get(row.parent, 0) + 1
         self._slot_wait = counts
 

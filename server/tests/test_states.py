@@ -92,8 +92,12 @@ def test_an_open_blocker_holds_a_ticket_back() -> None:
     assert states.ticket_state(issue_state="open", run_status="queued", started=True, open_blocked=True) == "waiting_owner"
 
 
-def test_only_an_issue_run_waits_for_a_slot() -> None:
-    assert states.ticket_state(issue_state="open", run_status="queued", kind="feedback") == "running"
+def test_which_queued_runs_wait_for_a_slot() -> None:
+    for blocked in (False, True):
+        assert states.ticket_state(issue_state="open", run_status="queued", kind="feedback", open_blocked=blocked) == "waiting_slot"
+    assert states.ticket_state(issue_state="open", run_status="queued", kind="feedback", started=True) == "waiting_owner"
+    assert states.ticket_state(issue_state="open", run_status="queued", kind="explore") == "running"
+    assert states.ticket_state(issue_state="open", run_status="queued", kind="verify") == "running"
     assert states.ticket_state(issue_state="open", run_status="queued", kind="issue") == "waiting_slot"
 
 

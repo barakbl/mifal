@@ -66,7 +66,7 @@ It takes plain values, not rows. Its merge state is read from the merge tables t
 
 The board's placement of a card in the column of its workflow node is not a ticket state and stays in `board.py`.
 
-Extra inputs that the table below does not vary: `trigger` (the issue carries the workflow's trigger label: `ready` for a ticket with no active run), `open_blocked` (an open blocker: `waiting_blocker` for a ticket with no run or a run that never started), `kind` (only an `issue` run waits for a slot; any other queued run is `running`) and `closed_is_final` (False: a closed issue is judged by its run, which is what the home page does).
+Extra inputs that the table below does not vary: `trigger` (the issue carries the workflow's trigger label: `ready` for a ticket with no active run), `open_blocked` (an open blocker: `waiting_blocker` for a ticket with no run or an `issue` run that never started; a `feedback` run is not held back for a blocker), `kind` (a queued run that never started: an `issue` run is `waiting_blocker` or `waiting_slot`, a `feedback` run, such as a send-back, is `waiting_slot` also with an open blocker, any other kind is `running`) and `closed_is_final` (False: a closed issue is judged by its run, which is what the home page does).
 
 ## Truth table
 
