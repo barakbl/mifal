@@ -53,6 +53,8 @@ const STATES: { name: string; nets: unknown[]; loop?: unknown; expect: string }[
   }) },
 ]
 
+const stateLoop = (name: string) => STATES.find((s) => s.name === name)?.loop
+
 async function stub(page: Page, nets: unknown[], state?: unknown) {
   await page.route('**/api/repos/alpha/net', (route) => route.fulfill({ json: nets }))
   if (state) await page.route(/\/api\/repos\/alpha\/net\/\d+\/loop$/, (route) => route.fulfill({ json: state }))
@@ -80,7 +82,7 @@ test.describe('the gauges page', () => {
   }
 
   test('the gauges and their history have words and numbers for a screen reader', async ({ page }) => {
-    await stub(page, [net()], STATES[3].loop)
+    await stub(page, [net()], stateLoop('running'))
     await page.goto(rp('/net/gauges'))
     await expect(page.getByRole('img', { name: 'Things it does: 71%, target 100%, +33 points since the last round' })).toBeVisible()
     await expect(page.getByRole('img', { name: 'Things it does over 2 rounds: round 1: 38%, round 2: 71%' })).toBeVisible()
@@ -90,7 +92,7 @@ test.describe('the gauges page', () => {
 
   test('a gauge that cannot be measured says why on a phone', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 780 })
-    await stub(page, [net()], STATES[6].loop)
+    await stub(page, [net()], stateLoop('cannot-measure'))
     await page.goto(rp('/net/gauges'))
     await expect(page.getByTestId('gauge-mutation-why')).toContainText('the test command failed on the untouched code')
     await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()

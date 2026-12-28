@@ -47,6 +47,18 @@ describe('the net program page', () => {
     expect(screen.getByRole('link', { name: 'Coverage gauges' })).toHaveAttribute('data-action', 'nav')
   })
 
+  it('shows a net closed mid-round as closed, with nothing still running', async () => {
+    m.getNet.mockResolvedValue(net({ state: 'closed' }))
+    m.getNetLoop.mockResolvedValue(loop({ stop: { state: 'running', reason: '' }, children: [child({ status: 'in_progress' })] }))
+    renderPage()
+    const banner = await screen.findByTestId('net-state-closed')
+    expect(banner).toHaveTextContent('Closed')
+    expect(banner).toHaveTextContent('closed before it finished')
+    expect(screen.queryByTestId('net-state-running')).toBeNull()
+    expect(banner).not.toHaveTextContent('in flight')
+    expect(banner.querySelector('.animate-spin')).toBeNull()
+  })
+
   it('shows a round in flight with gauges, deltas and rounds (R9, R29, R31)', async () => {
     m.getNetLoop.mockResolvedValue(loop({
       gauges: { surface: 60, reach: 70, mutation: null }, rounds, spent_usd: 3.5, unavailable: { mutation: 'no mutation adapter for go' },

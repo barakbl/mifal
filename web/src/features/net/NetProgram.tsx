@@ -50,6 +50,18 @@ function detail(loop: NetLoopState, net: NetView): string {
 
 export function StopBanner({ loop, net }: { loop: NetLoopState; net: NetView }) {
   const repo = useOptionalRepoId()
+  if (net.state === 'closed' && !TERMINAL.includes(loop.stop.state)) {
+    // closed before it finished: nothing runs any more, so no spinner, no tickets in flight, no Go on
+    return (
+      <div role="status" aria-live="polite" data-testid="net-state-closed" data-reason="closed" className="flex items-start gap-3 rounded-2xl border border-status-warn/40 bg-status-warn/5 p-4">
+        <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-background/70" aria-hidden><PauseCircleIcon className="size-4" /></span>
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold">Closed</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">This safety net was closed before it finished. Build a new one to start again.</p>
+        </div>
+      </div>
+    )
+  }
   const t = TONES[loop.stop.state]
   const state = loop.stop.state === 'paused' && loop.paused_reason ? `paused-${loop.paused_reason}` : loop.stop.state
   return (

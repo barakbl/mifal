@@ -51,9 +51,9 @@ net:
 
 Unknown keys are ignored; a bad value is an error naming the key.
 
-## Endpoints, screens and what is not built yet
+## Endpoints and screens
 
-- `POST /net`, `GET /net`, `GET /net/{issue}`, `POST /net/{issue}/survey/retry` (from `failed`, else 409 `not_failed`), `POST /net/{issue}/approve`, `POST /net/{issue}/close`.
+- `POST /net`, `GET /net`, `GET /net/{issue}`, `POST /net/{issue}/survey/retry` (from `failed`, else 409 `not_failed`), `POST /net/{issue}/approve`, `POST /net/{issue}/close`, `PUT /net/{issue}/settings` (the "Check new routes in" folders).
 - Screens: `/r/<repo>/net` (list and the Build dialog), `/r/<repo>/net/<issue>` (the survey, and once the net runs its program page), `/r/<repo>/net/<issue>/surface` (the surface map), `/r/<repo>/net/<issue>/findings` (findings), `/r/<repo>/net/gauges` (the gauges page, see "The rounds run by themselves (#1480)"; the program page and the board card show the same gauges).
 - A net runs until it is **closed**: only a `failed` or `closed` net lets a new one start. A `surveying` record with no live survey in this server (it stopped) is read as `failed` and can be retried.
 - The survey is a heuristic scan of the sources (no agent yet); surface counts are approximate.
@@ -108,7 +108,7 @@ by themselves (#1480)"); `POST /net/{issue}/loop/tick` only asks the loop for a 
   `{"suspected_bugs": [{"id", "scenario", "observed", "why"}], "dead_code": [{"id", "file", "lines": [n], "reason"}]}`.
   Dead code is out of the reach denominator at once (`waiting`); `confirm` keeps it out, `reject` counts it again and files
   a gap ticket. `POST .../loop/bugs/{id}/ticket` opens a ticket for a suspected bug (once).
-- Endpoints: `GET /net/{issue}/loop`, `POST /net/{issue}/loop/tick`, `POST /net/{issue}/loop/dead-code/{id}/{confirm|reject}`,
+- Endpoints: `GET /net/{issue}/loop`, `POST /net/{issue}/loop/tick`, `POST /net/{issue}/loop/pause`, `POST /net/{issue}/loop/resume`, `POST /net/{issue}/loop/dead-code/{id}/{confirm|reject}`,
   `POST /net/{issue}/loop/bugs/{id}/ticket`.
 - Reach (#701): `HubLoopEnv.run_reach` runs the `reach.<language>` recipe of `<folder>/harness/harness.json`:
   `{"reach": {"python": {"command": "coverage run -m pytest e2e/net && coverage json -o {report}", "report": "reach.json"}}}`.

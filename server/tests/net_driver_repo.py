@@ -17,20 +17,20 @@ API = {"a": '@r.get("/a")\ndef a(x):\n    return x > 1\n', "b": '@r.get("/b")\nd
 #: what the harness command checks: the program is as written. A mutant is "killed" because the command fails on it.
 CHECK = '''import pathlib, sys
 API = %r
-import os, subprocess, urllib.request
+import os, signal, subprocess, urllib.request
 if not all(pathlib.Path(f"app/{k}/api.py").read_text() == v for k, v in API.items()):
     sys.exit(1)
 server = os.environ.get("MIFAL_NET_SERVER")
 if server:  # the same test against the program the harness was told to start
-    proc = subprocess.Popen(server, shell=True, stdout=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(server, shell=True, stdout=subprocess.PIPE, text=True, start_new_session=True)
     try:
         port = int(proc.stdout.readline())
         urllib.request.urlopen(f"http://127.0.0.1:{port}/a", timeout=30).read()
     except Exception as exc:
         print("scenario a.spec.ts failed:", exc)
         sys.exit(1)
-    finally:
-        proc.kill()
+    finally:  # the whole group: a shell that does not exec its command would leave the server holding our output open
+        os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
 ''' % API
 
