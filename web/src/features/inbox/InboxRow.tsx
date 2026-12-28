@@ -1,4 +1,4 @@
-import { BookOpenIcon, ChartNoAxesGanttIcon, CheckIcon, CircleAlertIcon, CircleHelpIcon, CompassIcon, FlaskConicalIcon, GitPullRequestArrowIcon, GlobeIcon, HourglassIcon, LoaderCircleIcon, MessageSquareIcon, OctagonXIcon, PackageIcon, PauseIcon, SettingsIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
+import { BookOpenIcon, ChartNoAxesGanttIcon, CheckIcon, CircleAlertIcon, CircleHelpIcon, CompassIcon, FlaskConicalIcon, GitPullRequestArrowIcon, GlobeIcon, HourglassIcon, ShieldCheckIcon, LoaderCircleIcon, MessageSquareIcon, OctagonXIcon, PackageIcon, PauseIcon, SettingsIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
@@ -45,6 +45,7 @@ const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
   challenger_action: { icon: CircleHelpIcon, cls: 'text-brand' },
   tip_compare: { icon: ChartNoAxesGanttIcon, cls: 'text-brand' },
   lab: { icon: FlaskConicalIcon, cls: 'text-brand' },
+  net_result: { icon: ShieldCheckIcon, cls: 'text-brand' },
   agents_killed: { icon: OctagonXIcon, cls: 'text-status-warn-text' },
 }
 

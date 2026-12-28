@@ -51,10 +51,10 @@ net:
 
 Unknown keys are ignored; a bad value is an error naming the key.
 
-## Endpoints, screens and what is not built yet
+## Endpoints and screens
 
-- `POST /net`, `GET /net`, `GET /net/{issue}`, `POST /net/{issue}/survey/retry` (from `failed`, else 409 `not_failed`), `POST /net/{issue}/approve`, `POST /net/{issue}/close`.
-- Screens: `/r/<repo>/net` (list and the Build dialog), `/r/<repo>/net/<issue>` (the survey, and once the net runs its program page), `/r/<repo>/net/<issue>/surface` (the surface map), `/r/<repo>/net/<issue>/findings` (findings), `/r/<repo>/net/gauges` (a landmark page only: it says the gauges appear after the first round; the gauges themselves are on the program page and the board card).
+- `POST /net`, `GET /net`, `GET /net/{issue}`, `POST /net/{issue}/survey/retry` (from `failed`, else 409 `not_failed`), `POST /net/{issue}/approve`, `POST /net/{issue}/close`, `PUT /net/{issue}/settings` (the "Check new routes in" folders).
+- Screens: `/r/<repo>/net` (list and the Build dialog), `/r/<repo>/net/<issue>` (the survey, and once the net runs its program page), `/r/<repo>/net/<issue>/surface` (the surface map), `/r/<repo>/net/<issue>/findings` (findings), `/r/<repo>/net/gauges` (the gauges page, see "The rounds run by themselves (#1480)"; the program page and the board card show the same gauges).
 - A net runs until it is **closed**: only a `failed` or `closed` net lets a new one start. A `surveying` record with no live survey in this server (it stopped) is read as `failed` and can be retried.
 - The survey is a heuristic scan of the sources (no agent yet); surface counts are approximate.
 
@@ -75,8 +75,8 @@ Where a person follows a running net (`web/src/features/net/`):
 
 ## Gauge loop (#690)
 
-After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. It has no timer: the route
-`POST /net/{issue}/loop/tick` (and, later, the engine wiring) calls it, and a tick is idempotent.
+After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. The engine's `net` loop calls it (see "The rounds run
+by themselves (#1480)"); `POST /net/{issue}/loop/tick` only asks the loop for a step now. A tick is idempotent.
 
 - **State** is `<repo>/.mifal/net/<issue>.loop.json` (`NetLoopState`): rounds with the three gauges and their change
   since the last round, child tickets (kind `harness`/`scenario`/`gap`, status, PR, cost), spent USD, suspected bugs, dead
@@ -108,15 +108,75 @@ After approval, `NetLoop.tick(issue)` (`net_loop.py`) drives the net. It has no 
   `{"suspected_bugs": [{"id", "scenario", "observed", "why"}], "dead_code": [{"id", "file", "lines": [n], "reason"}]}`.
   Dead code is out of the reach denominator at once (`waiting`); `confirm` keeps it out, `reject` counts it again and files
   a gap ticket. `POST .../loop/bugs/{id}/ticket` opens a ticket for a suspected bug (once).
-- Endpoints: `GET /net/{issue}/loop`, `POST /net/{issue}/loop/tick`, `POST /net/{issue}/loop/dead-code/{id}/{confirm|reject}`,
+- Endpoints: `GET /net/{issue}/loop`, `POST /net/{issue}/loop/tick`, `POST /net/{issue}/loop/pause`, `POST /net/{issue}/loop/resume`, `POST /net/{issue}/loop/dead-code/{id}/{confirm|reject}`,
   `POST /net/{issue}/loop/bugs/{id}/ticket`.
 - Reach (#701): `HubLoopEnv.run_reach` runs the `reach.<language>` recipe of `<folder>/harness/harness.json`:
   `{"reach": {"python": {"command": "coverage run -m pytest e2e/net && coverage json -o {report}", "report": "reach.json"}}}`.
   The command runs in the repo root (`{report}` is the report path, which must stay inside the repo); the JSON report is
   read by the reach adapter. No recipe, a failing or timed-out command or a bad report leaves the gauge blank with the reason in `unavailable`.
-- Not yet: running the mutation tool in a real repo (`HubLoopEnv.run_mutants` reports "not
-  available" until wired), writing `<n>.passes` (the 3-pass count, bound to the PR head), and calling `tick` from the
-  engine/board.
+
+
+
+## The rounds run by themselves (#1480)
+
+**The loop.** The engine loop `mifal-net` (`net_driver.NetDriver`, name `net` in `engine.LOOPS`) moves the repo's one approved
+net forward. It wakes when mifal starts, when a ticket is closed or merged (the sync pass), when the Claude limit lifts, when a
+person presses Go on or approves the net, and every 5 minutes. A step is `NetLoop.tick` on a thread of its own (`mifal-net`), never
+on the event loop and never on the API's pool. Only one step of a repo runs at a time (`net_loop.step_lock`, not waiting: a second
+caller reads the state); two repos measure at once. The record is locked only for the short load, change and save, never while a
+command runs, so the pages and the API answer as always, and a pause, a dead-code decision or a bug ticket made during a round
+survives it. Stopping mifal kills the running command's process group (`net_proc.Canceller`) and joins the thread. After a step
+the loop queues each net ticket that has no run yet (on `lean`, else the default workflow); a ticket that cannot be queued is a
+reason on the page.
+
+**Measuring.** A round measures a detached checkout of `origin/<base>` (`net_tree.measure_tree`, under
+`.mifal/runtime/net/<issue>/tree`, removed after the step, every `node_modules` linked in), never the owner's checkout, which can lack
+the merged tickets. Coverage paths are made relative to that tree and a path outside it is dropped, so a mutant never writes outside
+its copy. Commands run with the scrubbed child environment. When the checkout cannot be made the net stops as `cannot_measure`.
+
+**Waiting.** `stop.state` `paused` with `paused_reason` `queued` (the repo's tickets wait for a slot), `usage_limit` or `user`
+(**Pause**: `POST /net/{issue}/loop/pause`, then `.../loop/resume`, "Go on"). Pause stops measuring and filing, running tickets finish,
+and a round being measured is thrown away. The loop state carries `next_step`, what comes next in plain words.
+
+**Stopping.** Targets met, budget used, no more progress, or the net is closed: the loop does nothing more and sends the result
+once, as a comment on the umbrella (marker `<!-- mifal:net-result -->`; the flag `result_sent` and the marker both guard a restart) and an
+Inbox item (kind `net_result`, which opens the gauges page and clears when the net is closed). A person's close also leaves a
+`<issue>.close-notice` file so a restart before the comment still sends it. `cannot_measure` is a hold, not a result: every
+gauge says why and what to do, the Inbox item asks for a look, and Go on tries again.
+
+**A blank gauge always says why.** `unavailable[gauge]` is `"<reason>. Next: <what to do>"`, for example "the test command failed on
+the untouched code (exit 1). Next: make `npx playwright test` pass on the base branch; it is tried again in the next round". Surface
+too: "no route, command or page was found. Next: check the folders under Check new routes in".
+
+**Reach per scenario and the three passes.** When the reach recipe's command holds `{scenarios}`, it runs once for all of them and
+once per scenario, and `.mifal/net/reach.json` records `{scenario: {files, surfaces}}` (it is written only by the rounds; the
+Coder's worktree cannot narrow the check). The Safety net check reads it first, else the committed `<folder>/reach.json` at the
+base; a scenario with no entry always runs. For every open net ticket whose PR changes only the net folder and has a new head, the
+step runs its changed scenarios three times at that head and writes `<n>.passes` (`{"passes", "sha"}`). The merge guard counts mifal's
+own Code review on the current head (the ticket's latest run succeeded, delivered that head, last reviewer verdict `approve`) as
+the one approval, since mifal posts no GitHub review. A head that has a result (also a failed one, `passes` 0) is not run again: a
+push is a new head. The page names a PR whose scenarios fail, and a ticket of the net whose run failed or asks a question
+("Needs you: ..."). The step also wakes when a run ends and when the merge stage pushes a rebased head, and the passes run while
+other tickets wait for a slot (they use none).
+
+**When a round cannot be measured.** A bad `net:` setting or any error while measuring ends in the state `cannot_measure`: every
+gauge says what went wrong and "Next: ...", and Go on tries again. A closed net is shown as closed on the gauges page, never as
+running.
+
+**Check new routes in.** `NetView.check_folders` (set on approval and by `PUT /net/{issue}/settings`, empty = the whole repo): the
+Safety net check judges new routes only in those folders, and the surface gauge, reach and mutation tickets use the same folders. A second
+program in its own folder (a rewrite in another language) can stay out until it is ready.
+
+**The same tests against another program.** `harness.json` may hold `"targets": {"python": {"command": "..."}, "go": {"command": "..."}}`
+(a value may also be the command itself). Each round runs `harness_command` once per program with `MIFAL_NET_TARGET` (its name) and
+`MIFAL_NET_SERVER` (the command that starts it). `programs` in the loop state holds `{name, passed, failed, reason}` per program; reach
+and mutation belong to the first program (`measured_on`); a failing second program is shown and blocks nothing.
+
+**The gauges page** (`/r/<repo>/net/gauges`): the three gauges in plain words with target and change since the last round, a small
+line per gauge over all rounds (each with a text alternative), what is still missing, the latest findings, the result per program,
+Pause / Go on, and the "Check new routes in" field. States: no net (what a net is and the Build button), getting ready, building the
+harness, first round, running, waiting (why and next), done (a calm summary, no controls and no internal words) and cannot measure.
+It shows the running net, else the newest closed one. API: `docs/api/1480-net-run/openapi.yaml`.
 
 ## Intake, the stage and the harness child (#697)
 
@@ -165,8 +225,9 @@ a second click changes nothing.
   net (`scope: area`, or `paths` when the files share no folder) if none runs, and goes to the person (`fail` leads to Planner
   questions) with "Building the area net (#n)". They answer when the net is ready and the Planner plans again. A refactor plan that
   names no files stops the same way. Other tickets pass with a note.
-- Not yet: recording `reach.json` (the reach gauge does not write it, so the check falls back to the surface tags), approving
-  the area net automatically (a person approves its survey), and fake-mode agent rules for each state.
+- The round records the reach of each scenario (`.mifal/net/reach.json`, see below), so the check runs only the scenarios a
+  change can reach. Not yet: approving the area net automatically (a person approves its survey), and fake-mode agent rules for
+  each state.
 
 The two steps show on the run page: Net first as "Building the area net" or "Net ready · Coder started · net frozen", the check
 as Passed (with the scenarios it ran), "A scenario broke · back to the Coder", "A new surface has no scenario · back to the

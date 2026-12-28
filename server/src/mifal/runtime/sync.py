@@ -282,6 +282,7 @@ class Syncer:
                 log.info("sync: #%s closed (list=%d, get_issue=closed, confirmed)", number, len(issues))
                 self._confirmed_detail[number] = detail
                 closed.add(number)
+                rt.net_driver.kick()  # a ticket of the safety net may be this one (a merged PR closes it)
             else:
                 log.info("sync: #%s missing from the open list (list=%d) but get_issue=%s: kept", number, len(issues), detail.state)
         return closed
@@ -524,6 +525,7 @@ class Syncer:
         notify = getattr(self.rt, "on_issue_closed", None)
         if newly_closed:
             self._cleanup_due = True
+            self.rt.net_driver.kick()  # a ticket of the safety net may be one of them
         if newly_closed and notify is not None:  # usually a merged PR: let self-update look for new commits
             notify()
 

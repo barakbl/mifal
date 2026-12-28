@@ -141,3 +141,32 @@ def test_surface_and_add_check_routes(api) -> None:
     assert [i["id"] for i in items] == ["http_route:/items"] and items[0]["status"] == "missing"
     first = api.post(f"{R}/net/{issue}/loop/add-check").json()["check_step"]
     assert first is not None and api.post(f"{R}/net/{issue}/loop/add-check").json()["check_step"] == first
+
+
+def test_pause_go_on_and_settings_routes(api, project: Project) -> None:
+    issue = api.post(f"{R}/net", json={"scope": "repo"}).json()["issue"]
+    assert api.post(f"{R}/net/{issue}/loop/pause").json()["reason"] == "not_approved"  # a survey is not a net that runs
+    assert api.post(f"{R}/net/999/loop/pause").status_code == 404
+    api.post(f"{R}/net/{issue}/approve", json={})
+    paused = api.post(f"{R}/net/{issue}/loop/pause").json()
+    assert paused["user_paused"] is True and paused["paused_reason"] == "user" and "Go on" in paused["next_step"]
+    assert api.post(f"{R}/net/{issue}/loop/tick").json()["user_paused"] is True  # a tick does not undo it
+    resumed = api.post(f"{R}/net/{issue}/loop/resume").json()
+    assert resumed["user_paused"] is False and resumed["paused_reason"] is None
+    (project.root / "server").mkdir(exist_ok=True)
+    ok = api.put(f"{R}/net/{issue}/settings", json={"check_folders": ["server/", " "]})
+    assert ok.status_code == 200 and ok.json()["check_folders"] == ["server"]
+    assert api.get(f"{R}/net/{issue}").json()["check_folders"] == ["server"]
+    assert api.put(f"{R}/net/{issue}/settings", json={"check_folders": ["../x"]}).status_code == 422
+    assert api.put(f"{R}/net/{issue}/settings", json={"check_folders": ["/etc"]}).status_code == 422
+    assert api.put(f"{R}/net/{issue}/settings", json={"check_folders": ["nowhere"]}).json()["reason"] == "no_such_folder"
+    assert api.put(f"{R}/net/{issue}/settings", json={"check_folders": []}).json()["check_folders"] == []  # the whole repo
+    assert api.put(f"{R}/net/999/settings", json={"check_folders": []}).status_code == 404
+    api.post(f"{R}/net/{issue}/close")
+    assert api.put(f"{R}/net/{issue}/settings", json={"check_folders": []}).status_code == 409
+
+
+def test_approve_takes_the_check_folders(api, project: Project) -> None:
+    (project.root / "server").mkdir(exist_ok=True)
+    issue = api.post(f"{R}/net", json={"scope": "repo"}).json()["issue"]
+    assert api.post(f"{R}/net/{issue}/approve", json={"check_folders": ["server"]}).json()["check_folders"] == ["server"]

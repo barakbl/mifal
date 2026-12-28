@@ -30,6 +30,7 @@ const PHRASE: Record<AttentionKind, [string, string]> = {
   tip_compare: ['effort comparison to look at', 'effort comparisons to look at'],
   more_time: ['step that needs more time', 'steps that need more time'],
   lab: ['experiment', 'experiments'],
+  net_result: ['safety net result', 'safety net results'],
 }
 
 /** "1 merge failed · 2 need review": the kinds behind a count, in the inbox order. */

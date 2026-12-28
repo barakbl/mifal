@@ -474,7 +474,15 @@
       "featureDirs": [
         "web/src/features/net/"
       ],
-      "noOpens": "coverage gauges and links: nothing opens"
+      "opens": [
+        {
+          "label": "Build safety net",
+          "click": [
+            "[data-testid=\"gauges-build\"]"
+          ],
+          "expect": "[data-testid=\"net-dialog\"]"
+        }
+      ]
     },
     {
       "pattern": "/r/:repo/net/:issue/surface",

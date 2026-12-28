@@ -830,3 +830,31 @@ def test_a_run_that_failed_alone_keeps_its_own_card(client, ctx):
     failed = items(client, "run_failed")
     assert [i["issue_number"] for i in failed] == [21]
     assert failed[0]["summary"] == "Run 1 failed: an agent was stopped from outside twice, probably by `killall node` (Coder of #9)"
+
+
+def _net(ctx, state: str, view_state: str = "approved") -> None:
+    from mifal.schemas import Gauges, NetLoopState, NetView, Round, StopStatus
+
+    d = ctx.project.mifal_dir / "net"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "5.json").write_text(NetView(issue=5, state=view_state, scope="repo").model_dump_json(), encoding="utf-8")  # type: ignore[arg-type]
+    loop = NetLoopState(issue=5, stop=StopStatus(state=state, reason="No gauge could be measured."), gauges=Gauges(surface=100, reach=95, mutation=85),  # type: ignore[arg-type]
+                        rounds=[Round(n=1, at="2026-12-28T10:00:00+00:00")])
+    (d / "5.loop.json").write_text(loop.model_dump_json(), encoding="utf-8")
+
+
+def test_a_net_that_stopped_is_one_item_that_opens_its_gauges_and_goes_when_it_is_closed(client, ctx):
+    _net(ctx, "running")
+    assert items(client, "net_result") == []
+    _net(ctx, "targets_met")
+    card = items(client, "net_result")[0]
+    assert card["action"] == "open_board" and card["link"] == f"/r/{ctx.id}/net/gauges" and card["title"] == "The safety net has a result"
+    assert "every target is met" in card["summary"] and "Things it does 100%" in card["summary"]
+    _net(ctx, "targets_met", view_state="closed")
+    assert items(client, "net_result") == []
+
+
+def test_a_net_that_cannot_be_measured_asks_for_a_look(client, ctx):
+    _net(ctx, "cannot_measure")
+    card = items(client, "net_result")[0]
+    assert card["title"] == "The safety net cannot be measured" and card["summary"] == "No gauge could be measured."

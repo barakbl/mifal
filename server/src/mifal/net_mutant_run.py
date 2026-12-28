@@ -68,18 +68,20 @@ def prepare_copy(root: Path, dest: Path) -> None:
 
 
 def judge(root: Path, command: str, mutants: list[Mutant], *, run: Runner = subprocess_runner,
-          timeout: float = MUTANT_TIMEOUT, budget_s: float = MAX_TOTAL_S) -> list[Mutant]:
+          timeout: float = MUTANT_TIMEOUT, budget_s: float = MAX_TOTAL_S, reasons: list[str] | None = None) -> list[Mutant]:
     """Run `command` on the unmutated copy (it must pass), then on each mutant: a failing run (or a hang) kills it.
     A mutant that cannot be launched, or that is left when `budget_s` runs out, stays unjudged (`killed=None`). A failing
-    baseline judges nothing. One copy of the repo serves every mutant: each is written into it and put back after."""
+    baseline judges nothing; the reason goes to `reasons`. One copy of the repo serves every mutant: each is written into it and put back after."""
     if not mutants:
         return []
     try:
         argv = shlex.split(command)
     except ValueError as exc:
         log.warning("harness command %r cannot be parsed: %s", command, exc)
+        _why(reasons, f"the test command cannot be read: {exc}")
         return []
     if not argv:
+        _why(reasons, "the test command is empty")
         return []
     with tempfile.TemporaryDirectory(prefix="mifal-mutants-") as tmp:
         base = Path(tmp) / "base"
@@ -88,12 +90,15 @@ def judge(root: Path, command: str, mutants: list[Mutant], *, run: Runner = subp
             code = run(argv, base, timeout * 2)
         except subprocess.TimeoutExpired:
             log.warning("the harness timed out on the unmutated tree; no mutant judged")
+            _why(reasons, "the test command timed out on the untouched code")
             return []
         except OSError as exc:
             log.warning("the harness could not run on the unmutated tree: %s", exc)
+            _why(reasons, f"the test command could not start: {exc}")
             return []
         if code != 0:
             log.warning("the harness fails on the unmutated tree (exit %s); no mutant judged", code)
+            _why(reasons, f"the test command failed on the untouched code (exit {code})")
             return []
         out: list[Mutant] = []
         deadline = time.monotonic() + budget_s
@@ -106,8 +111,16 @@ def judge(root: Path, command: str, mutants: list[Mutant], *, run: Runner = subp
         return out
 
 
+def _why(reasons: list[str] | None, text: str) -> None:
+    if reasons is not None:
+        reasons.append(text)
+
+
 def _judge_one(argv: list[str], m: Mutant, copy: Path, run: Runner, timeout: float) -> bool | None:
     """Write the mutant into `copy`, run the harness, put the file back."""
+    if Path(m.file).is_absolute() or ".." in Path(m.file).parts:  # never write outside the copy
+        log.warning("mutant file %s is outside the copy: not judged", m.file)
+        return None
     target = copy / m.file
     try:
         original = target.read_text(encoding="utf-8")

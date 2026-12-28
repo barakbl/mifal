@@ -63,6 +63,15 @@ def base_reach_text(worktree: Path, base_sha: str, folder: str) -> str:
     return shown.stdout if shown.returncode == 0 else ""
 
 
+def recorded_reach_text(project) -> str:
+    """`.mifal/net/reach.json`, which the net's rounds write (the reach of each scenario, measured on the base branch); ""
+    when no round recorded one. The Coder's worktree cannot change it."""
+    try:
+        return (project.mifal_dir / "net" / net_check.REACH_FILE).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
 async def run_harness(command: str, worktree: Path, files: list[str]) -> tuple[int, str]:
     """Run the harness command on the scenario files: (exit code, output). Replaced in tests."""
     proc = await asyncio.create_subprocess_shell(
@@ -107,11 +116,19 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
         return _skip(ex, step, f"no scenarios under {cfg.folder}")
     diff = await asyncio.to_thread(diff_entries, worktree, r.base_sha)
     code = [p for _s, p in diff if not net_check.in_folder(p, cfg.folder) and (worktree / p).is_file()]
-    head = {i.id for i in await asyncio.to_thread(scan_surfaces, worktree, [worktree / p for p in code], cfg.folder)}
-    base = await asyncio.to_thread(base_surface_ids, worktree, r.base_sha, code, cfg.folder)
+    head_all = {i.id for i in await asyncio.to_thread(scan_surfaces, worktree, [worktree / p for p in code], cfg.folder)}
+    # "Check new routes in": only a new surface in these folders needs a scenario; a left-out folder (a program not ready yet) does not
+    judged = [p for p in code if net_check.in_checked_folder(p, approved[0].check_folders)]
+    if len(judged) == len(code):
+        head, base_files = head_all, code
+    else:
+        head = {i.id for i in await asyncio.to_thread(scan_surfaces, worktree, [worktree / p for p in judged], cfg.folder)}
+        base_files = judged
+    base = await asyncio.to_thread(base_surface_ids, worktree, r.base_sha, base_files, cfg.folder)
     tagged = await asyncio.to_thread(scenario_tags, folder_path)
-    reach = net_check.read_reach(await asyncio.to_thread(base_reach_text, worktree, r.base_sha, cfg.folder))
-    affected, fallback = net_check.affected_scenarios(code, head, tags, reach)
+    reach_text = await asyncio.to_thread(recorded_reach_text, project) or await asyncio.to_thread(base_reach_text, worktree, r.base_sha, cfg.folder)
+    reach = net_check.read_reach(reach_text)
+    affected, fallback = net_check.affected_scenarios(code, head_all, tags, reach)
     failed: list[str] = []
     if affected:
         files = [f"{cfg.folder.rstrip('/')}/{a}" for a in affected]

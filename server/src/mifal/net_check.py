@@ -30,6 +30,12 @@ def in_folder(path: str, folder: str) -> bool:
     return path.startswith(folder.rstrip("/") + "/")
 
 
+def in_checked_folder(path: str, folders: list[str]) -> bool:
+    """A file is judged for new surfaces when no folders are set (the whole repo) or it is under one of them."""
+    clean = [f.strip().strip("/") for f in folders if f.strip().strip("/")]
+    return not clean or any(path == f or path.startswith(f + "/") for f in clean)
+
+
 def scenario_surfaces(folder: Path) -> dict[str, set[str]]:
     """Scenario file (relative to the net folder) -> the surfaces it tags."""
     out: dict[str, set[str]] = {}
@@ -63,13 +69,15 @@ def affected_scenarios(
 ) -> tuple[list[str], str]:
     """(the scenarios to run, why the whole suite runs instead: "" when the reach or tags picked them).
 
-    A scenario is affected when its recorded reach contains a changed file or surface, or it tags a changed surface. With
-    no recorded reach and no tag match the whole suite runs: the check never silently runs nothing."""
+    A scenario is affected when its recorded reach contains a changed file or surface, or it tags a changed surface. Once a
+    reach is recorded, a scenario with no entry of its own always runs (it was added or failed to record since: its reach is
+    not known). With no recorded reach and no tag match the whole suite runs: the check never silently runs nothing."""
     changed = set(changed_files)
     hit = {
         s for s in tags
         if (r := reach.get(s)) is not None and (changed & set(r["files"]) or changed_surfaces & set(r["surfaces"]))
         or changed_surfaces & tags[s]
+        or (bool(reach) and s not in reach)
     }
     if hit:
         return sorted(hit), ""

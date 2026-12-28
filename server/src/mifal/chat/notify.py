@@ -50,6 +50,7 @@ SWITCHES = {
     "challenge": "notify_run_failed",  # a Challenger card (#1208) is a decision for the owner
     "stub": "notify_run_failed",  # an orphaned stub (#651) needs a decision like a failed run
     "brain_recurring": "notify_run_failed",  # "fix the source" (#1041): a decision for the owner, like a manager item
+    "net_result": "notify_needs_review",  # #1480: the safety net has a result: a look, not an emergency
     "agents_killed": "notify_run_failed",  # several agents stopped from outside (#1490): the owner should know
     "manager": "notify_run_failed",  # the manager's suggestion replaces the plain item a failed run would push (#411)
 }
@@ -64,9 +65,9 @@ SUMMARY_LINES = 15
 MAX_ANSWER = 8000  # AnswerReviewRequest.note
 HANDLED = "Nothing to do: this was already handled"
 RESOLVED_NOTE = "Handled: this no longer waits for you."
-_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "brain_recurring": "🔁", "stub": "🪧", "web_access": "🌐", "more_time": "⏳", "umbrella_stuck": "🧱", "umbrella_turn": "🏁", "design_check": "🎨", "challenge": "🤔", "lab": "🧪", "agents_killed": "🛑", "author_ok": "🙋"}
+_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "brain_recurring": "🔁", "stub": "🪧", "web_access": "🌐", "more_time": "⏳", "umbrella_stuck": "🧱", "umbrella_turn": "🏁", "design_check": "🎨", "challenge": "🤔", "lab": "🧪", "agents_killed": "🛑", "net_result": "🕸", "author_ok": "🙋"}
 _LABEL = {"question": "Question", "environment": "Environment problem", "run_failed": "Run failed",
-          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "brain_recurring": "Fix the source", "stub": "Orphaned stub", "web_access": "Web access", "more_time": "More time", "umbrella_stuck": "Umbrella stuck", "umbrella_turn": "Umbrella ready for you", "design_check": "Design check missing", "challenge": "Challenge", "lab": "Lab", "agents_killed": "Agents stopped from outside", "author_ok": "Waiting for your OK"}
+          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "brain_recurring": "Fix the source", "stub": "Orphaned stub", "web_access": "Web access", "more_time": "More time", "umbrella_stuck": "Umbrella stuck", "umbrella_turn": "Umbrella ready for you", "design_check": "Design check missing", "challenge": "Challenge", "lab": "Lab", "agents_killed": "Agents stopped from outside", "net_result": "Safety net", "author_ok": "Waiting for your OK"}
 ENDED_NOTE = "mifal resumed: the Claude usage limit is over."
 
 

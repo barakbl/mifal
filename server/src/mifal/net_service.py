@@ -162,7 +162,33 @@ class NetService:
             view = self.get(issue)
             if view.state == "closed":
                 raise NetError(409, "the net is already closed", "already_closed")
-            return self._save(view.model_copy(update={"state": "closed"}))
+            saved = self._save(view.model_copy(update={"state": "closed"}))
+            (self._dir / f"{issue}.close-notice").write_text("", encoding="utf-8")  # the driver owes the person one message
+            return saved
+
+    def _checked(self, folders: list[str]) -> list[str]:
+        """The folders a person typed, as clean repo-relative paths; a folder that is not in the repo is an error."""
+        clean: list[str] = []
+        for raw in folders:
+            f = raw.strip().strip("/")
+            if not f:
+                continue
+            if raw.strip().startswith(("/", "~")) or "\\" in f or ".." in f.split("/"):
+                raise NetError(422, f"`{raw}` is not a folder inside the repo", "bad_folder")
+            if not (self.project.root / f).is_dir():
+                raise NetError(422, f"there is no folder `{f}` in the repo", "no_such_folder")
+            if f not in clean:
+                clean.append(f)
+        return clean
+
+    def set_check_folders(self, issue: int, folders: list[str]) -> NetView:
+        """"Check new routes in": the folders the check judges new surfaces in. Empty = the whole repo."""
+        clean = self._checked(folders)
+        with _lock:
+            view = self.get(issue)
+            if view.state in ("closed", "failed", "surveying"):
+                raise NetError(409, "the net cannot be changed now", "not_changeable")
+            return self._save(view.model_copy(update={"check_folders": clean}))
 
     def _survey(self, view: NetView, cfg: NetConfig) -> NetView:
         only = view.paths if view.scope == "paths" else ([view.area] if view.scope == "area" else [])
@@ -192,6 +218,7 @@ class NetService:
         if view.state != "ready" or view.survey is None:
             raise NetError(409, "the survey is not ready", "not_ready")
         survey = view.survey
+        folders = view.check_folders if req.check_folders is None else self._checked(req.check_folders)  # before anything is written
         targets = req.targets or survey.targets
         plateau = req.plateau_rounds or survey.plateau_rounds
         budget = req.budget_usd or survey.budget_usd
@@ -202,14 +229,18 @@ class NetService:
             harness_issue = self.github.create_issue(
                 f"Safety net harness (umbrella #{issue})",
                 f"Build the Playwright harness under `{survey.harness.folder}/` (a `harness.json` manifest, fixtures, "
-                f"the runner command) for the safety net #{issue}. One harness per repo; later nets reuse it.",
+                f"the runner command) for the safety net #{issue}. One harness per repo; later nets reuse it. To run the same tests against "
+                f"more than one program, list them under `targets` in `harness.json` (`{{\"name\": {{\"command\": \"<starts the server>\"}}}}`): "
+                f"the runner command is run once per program with `MIFAL_NET_TARGET` (its name) and `MIFAL_NET_SERVER` (that command) set. "
+                f"To measure reach per scenario, put `{{scenarios}}` in the reach command.",
                 self._harness_labels(),
             ).number
             # save the number first: if linking fails, a retry reuses this ticket instead of opening a second one
             self._save(view.model_copy(update={"harness_issue": harness_issue}))
             self._link(issue, harness_issue)
         survey = survey.model_copy(update={"targets": targets, "plateau_rounds": plateau, "budget_usd": budget, "allowed_differences": diffs})
-        return self._save(view.model_copy(update={"state": "approved", "survey": survey, "harness_issue": harness_issue}))
+        return self._save(view.model_copy(update={"state": "approved", "survey": survey, "harness_issue": harness_issue,
+                                                  "check_folders": folders}))
 
     def _link(self, umbrella: int, child: int) -> None:
         """Make the child a sub-issue of the umbrella, as other umbrellas do; a failure is logged, the net goes on."""

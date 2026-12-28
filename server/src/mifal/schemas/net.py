@@ -82,6 +82,8 @@ class NetView(BaseModel):
     area: str = ""
     harness_issue: int | None = None
     survey: Survey | None = None
+    #: "Check new routes in": folders the Safety net check judges new surfaces in; empty = the whole repo
+    check_folders: list[str] = []
 
 
 class StartNetRequest(BaseModel):
@@ -97,3 +99,8 @@ class ApproveNetRequest(BaseModel):
     plateau_rounds: int | None = Field(None, ge=1, le=20)
     budget_usd: float | None = Field(None, gt=0)
     allowed_differences: list[str] | None = None
+    check_folders: list[str] | None = None
+
+
+class NetSettingsRequest(BaseModel):
+    check_folders: list[str]

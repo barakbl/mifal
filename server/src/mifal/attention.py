@@ -882,6 +882,31 @@ def _lab_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     return out
 
 
+def _net_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    """#1480: an approved safety net that stopped, or cannot be measured, is one item that opens its gauges page. It is gone
+    once the net is closed (a close sends the comment only)."""
+    from .net_driver import result_text
+    from .net_loop import HELD, NetLoop
+    from .net_service import NetService
+
+    out: list[AttentionItem] = []
+    for view in NetService(ctx.project, None).list():
+        if view.state != "approved":
+            continue
+        state = NetLoop(ctx.project, None, None).get(view.issue)  # type: ignore[arg-type]
+        if state.stop.state not in HELD:
+            continue
+        stuck = state.stop.state == "cannot_measure"
+        out.append(AttentionItem(
+            id=_id("net_result", ctx.id, view.issue, state.stop.state), kind="net_result", repo=ctx.id, repo_name=name,
+            title="The safety net cannot be measured" if stuck else "The safety net has a result",
+            since=state.rounds[-1].at if state.rounds else None,
+            summary=(state.stop.reason or state.next_step) if stuck else result_text(view, state, False),
+            action="open_board", link=repo_link(ctx.id, "/net/gauges"),
+        ))
+    return out
+
+
 def _manager_kind(row: Any) -> str:
     """`brain_recurring` for the "fix the source" offer (a fact the brain keeps re-learning), else `manager`."""
     if row.kind == "track_record" and store_detail(row).get("track_record") == "brain_recurring":
@@ -995,7 +1020,7 @@ def build_repo(
                       ("flaky_env", lambda: _flaky_env_items(ctx, name)),
                       ("challenges", lambda: _challenge_items(ctx, name)),
                       ("challenger actions", lambda: _challenger_action_items(ctx, name)),
-                      ("lab", lambda: _lab_items(ctx, name))):
+                      ("lab", lambda: _lab_items(ctx, name)), ("safety net", lambda: _net_items(ctx, name))):
         try:
             out.extend(fn())
         except Exception:

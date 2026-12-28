@@ -115,6 +115,7 @@ from .net import HarnessPlan as HarnessPlan
 from .net import LanguageGauges as LanguageGauges
 from .net import NetConfig as NetConfig
 from .net import NetScope as NetScope
+from .net import NetSettingsRequest as NetSettingsRequest
 from .net import NetState as NetState
 from .net import NetTargets as NetTargets
 from .net import NetView as NetView
@@ -138,6 +139,7 @@ from .net_surface_map import SurfaceMap as SurfaceMap
 from .net_loop import ChildKind as ChildKind
 from .net_loop import ChildStatus as ChildStatus
 from .net_loop import ChildTicket as ChildTicket
+from .net_loop import ProgramResult as ProgramResult
 from .net_loop import DeadCode as DeadCode
 from .net_loop import DeadCodeStatus as DeadCodeStatus
 from .net_loop import Gauges as Gauges

@@ -13,8 +13,9 @@ const STATE: Record<LoopStatus, { label: string; tone: string }> = {
   targets_met: { label: 'Done · targets met', tone: 'text-status-ok-text' },
   plateau: { label: 'Done · plateau', tone: 'text-status-warn-text' },
   budget: { label: 'Done · budget spent', tone: 'text-status-warn-text' },
+  cannot_measure: { label: 'Cannot measure', tone: 'text-status-warn-text' },
 }
-const PAUSE = { queued: 'waiting for a run slot', usage_limit: 'Claude usage limit' } as const
+const PAUSE = { queued: 'waiting for a run slot', usage_limit: 'Claude usage limit', user: 'paused by you' } as const
 
 /** The safety net on its umbrella card: state, the three gauges, the round and the tickets, and a link to the program page. */
 export function NetCardBody({ net }: { net: NetView }) {

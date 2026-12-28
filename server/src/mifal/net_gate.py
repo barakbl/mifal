@@ -123,16 +123,21 @@ def lint_pr(files: Iterable[str], folder: str, read) -> list[str]:
     return issues
 
 
-def read_passes(project: Project, issue: int, head_sha: str) -> int:
-    """Passes against the base, from `<mifal dir>/net/<n>.passes` = `{"passes": n, "sha": "<PR head the passes were run on>"}`.
-    Passes of another head (or an unbound count) are worth 0."""
+def recorded_passes(project: Project, issue: int, head_sha: str) -> int | None:
+    """The passes recorded for exactly this head (a failed run is a recorded 0), or None when nothing was run on it yet."""
     try:
         raw = json.loads((project.mifal_dir / "net" / f"{issue}.passes").read_text(encoding="utf-8"))
         if isinstance(raw, dict) and head_sha and raw.get("sha") == head_sha:
             return max(0, int(raw.get("passes", 0)))
     except (OSError, ValueError, TypeError):
         pass
-    return 0
+    return None
+
+
+def read_passes(project: Project, issue: int, head_sha: str) -> int:
+    """Passes against the base, from `<mifal dir>/net/<n>.passes` = `{"passes": n, "sha": "<PR head the passes were run on>"}`.
+    Passes of another head (or an unbound count) are worth 0."""
+    return recorded_passes(project, issue, head_sha) or 0
 
 
 def live_approvals(gh: Any, pr_number: int, head_sha: str) -> int:
@@ -142,6 +147,26 @@ def live_approvals(gh: Any, pr_number: int, head_sha: str) -> int:
         if r.state in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
             latest[r.author or ""] = (r.state, r.commit_id)
     return sum(1 for state, sha in latest.values() if state == "APPROVED" and sha == head_sha)
+
+
+def mifal_review_approval(project: Project, issue: int, head_sha: str) -> int:
+    """1 when mifal's own review approved this head: the ticket's latest run succeeded, delivered exactly `head_sha`, and
+    its last reviewer verdict is an approval. mifal posts no GitHub review, so this is the approval a net ticket has."""
+    from .runtime.paths import RuntimePaths
+    from .schemas import RunRecord
+
+    paths = RuntimePaths(project)
+    try:
+        seqs = paths.list_seqs(str(issue))
+        if not seqs or not head_sha:
+            return 0
+        record = RunRecord.model_validate_json(paths.run_json(str(issue), seqs[-1]).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if record.status != "succeeded" or record.verified_sha != head_sha:
+        return 0
+    verdicts = [s.verdict for s in sorted(record.steps, key=lambda step: step.index) if s.verdict is not None]
+    return 1 if verdicts and verdicts[-1] == "approve" else 0
 
 
 def check_pr(files: Iterable[str], folder: str, passes_on_base: int, lint_issues: list[str], approvals: int) -> GateResult:
@@ -186,7 +211,7 @@ def merge_gate(project: Project, gh: Any, issue: int, pr_number: int,
         head = gh.get_pr(pr_number).head_sha
         if not head:
             return GateResult(ok=False, reasons=["the PR has no head commit to judge"])
-        approvals = live_approvals(gh, pr_number, head)
+        approvals = live_approvals(gh, pr_number, head) or mifal_review_approval(project, issue, head)
         lint = lint_pr(files, cfg.folder, reader(project.root, head, pr_number))
     except (NetConfigError, Exception) as exc:  # noqa: BLE001 - never auto-merge on a read failure
         log.warning("net gate: could not judge #%s", issue, exc_info=True)

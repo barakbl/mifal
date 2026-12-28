@@ -14,17 +14,21 @@ export const pct = (v: number | null | undefined) => (v == null ? '—' : `${Num
 export const signed = (v: number | null | undefined) => (v == null ? '' : `${v > 0 ? '+' : ''}${Number(v.toFixed(1))}`)
 
 /** One gauge as a half ring with a tick at the target; a gauge that cannot be measured says why instead of showing 0. */
-export function Gauge({ name, value, target, delta, unavailable }: {
+export function Gauge({ name, value, target, delta, unavailable, label, hint }: {
   name: GaugeName; value: number | null; target: number; delta?: number | null; unavailable?: string
+  /** the gauge's name in plain words (the gauges page shows it to people outside the team) */
+  label?: string; hint?: string
 }) {
+  const title = label ?? GAUGE_LABEL[name]
   const met = value != null && value >= target
   const tick = [point(target, R - 7), point(target, R + 6)]
   const shown = value == null ? 0 : Math.max(0, Math.min(100, value))
   return (
     <div className="flex flex-col items-center rounded-2xl border bg-card p-4" data-testid={`gauge-${name}`} data-available={value != null}>
-      <h3 className="text-sm font-medium">{GAUGE_LABEL[name]}</h3>
+      <h3 className="text-sm font-medium">{title}</h3>
+      {hint && <p className="mt-0.5 text-center text-xs text-muted-foreground">{hint}</p>}
       <div className="relative mt-2 w-full max-w-44">
-        <svg viewBox="0 0 100 58" className="w-full" role="img" aria-label={value == null ? `${GAUGE_LABEL[name]}: not available` : `${GAUGE_LABEL[name]}: ${pct(value)}, target ${target}%`}>
+        <svg viewBox="0 0 100 58" className="w-full" role="img" aria-label={value == null ? `${title}: not available${unavailable ? `. ${unavailable}` : ''}` : `${title}: ${pct(value)}, target ${target}%${delta ? `, ${signed(delta)} points since the last round` : ''}`}>
           <path d="M10 50 A40 40 0 0 1 90 50" pathLength={100} fill="none" strokeWidth={9} strokeLinecap="round" className="stroke-muted" />
           {value != null && shown > 0 && (
             <path d="M10 50 A40 40 0 0 1 90 50" pathLength={100} fill="none" strokeWidth={9} strokeLinecap="round" strokeDasharray={`${shown} 100`}
