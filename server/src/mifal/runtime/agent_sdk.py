@@ -1119,10 +1119,10 @@ def _box_hook(req: AgentRequest) -> Any:
 
     async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
         name = str(input_data.get("tool_name", ""))
-        if lab_tools.allowed(name, req.output_schema):
+        if lab_tools.allowed(name, req.output_schema, req.box):
             return {}
         req.box.log.refuse(name, tool_use_id)
-        return _deny(f"{name} is not available: this agent works only in its box, with {', '.join(lab_tools.NAMES)}")
+        return _deny(f"{name} is not available: this agent works only in its box, with {', '.join(lab_tools.names(req.box))}")
 
     return hook
 
@@ -1145,7 +1145,7 @@ def _box_kwargs(req: AgentRequest) -> dict[str, Any]:
         cwd=str(req.cwd),
         model=req.model,
         tools=[],  # no built-in tool definition reaches the model
-        allowed_tools=list(lab_tools.NAMES),
+        allowed_tools=lab_tools.names(box),
         disallowed_tools=list(lab_tools.BUILTIN_NAMES),
         mcp_servers={lab_tools.SERVER: lab_tools.server(box)},
         strict_mcp_config=True,  # no other MCP server, whatever the host's files say
@@ -1311,7 +1311,7 @@ def _count_refused(state: _State, block: Any) -> None:
     the box's tools is counted here too (once per call id)."""
     from .. import lab_tools
 
-    if not lab_tools.allowed(block.name, state.output_schema):
+    if not lab_tools.allowed(block.name, state.output_schema, state.box):
         state.box.log.refuse(block.name, block.id)
 
 

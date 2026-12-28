@@ -12,6 +12,9 @@ from .lab_box import Box
 
 SERVER = "box"
 TOOLS = ("run", "read", "write", "edit", "search")
+#: #1464: the sixth tool, only for a box that has a `status` (an Explore's): what time and money are left. It reads mifal's own
+#: numbers; it reaches nothing outside the box.
+LEFT = "left"
 #: the names the model sees and the permission list holds
 NAMES = [f"mcp__{SERVER}__{t}" for t in TOOLS]
 #: the names of the built-in tools, listed as denied as well (`tools=[]` already leaves them out)
@@ -35,6 +38,7 @@ DESCRIPTIONS = {
     "write": "Write a text file in the box (it is replaced; folders are made). A relative path starts in /work.",
     "edit": "Replace exact text in a file in the box. `old` must match once, unless `all` is true.",
     "search": "Search files in the box for a regular expression. Optional `path` (default /work) and `glob` (a file name pattern).",
+    LEFT: "Say how much time and money are left for this work. Free; use it now and then, and write your report before they run out.",
 }
 SCHEMAS: dict[str, dict[str, Any]] = {
     "run": {"type": "object", "properties": {"command": {"type": "string"}, "timeout": {"type": "number"}}, "required": ["command"]},
@@ -45,10 +49,26 @@ SCHEMAS: dict[str, dict[str, Any]] = {
 }
 
 
-def allowed(name: str, output_schema: Any = None) -> bool:
-    """The one gate: the five box tools, and the structured answer only when the request has a schema. Everything else
-    (a built-in tool, another MCP server's tool, a name nobody knows) is refused."""
-    return name in NAMES or (name == STRUCTURED_OUTPUT and bool(output_schema))
+def names(box: Any = None) -> list[str]:
+    """The tool names of one box: the five, and `left` when the box can say what is left."""
+    return [*NAMES, f"mcp__{SERVER}__{LEFT}"] if getattr(box, "status", None) is not None else list(NAMES)
+
+
+def allowed(name: str, output_schema: Any = None, box: Any = None) -> bool:
+    """The one gate: the box's tools (the five, and `left` when the box has a `status`), and the structured answer only when the
+    request has a schema. Everything else (a built-in tool, another MCP server's tool, a name nobody knows) is refused."""
+    return name in names(box) or (name == STRUCTURED_OUTPUT and bool(output_schema))
+
+
+def with_note(box: Any, text: str) -> str:
+    """The answer of a tool with the box's note under it (an Explore's agent is told when its time or money is nearly used)."""
+    note = getattr(box, "note", None)
+    extra = note() if note is not None else ""
+    return f"{text}\n\n{extra}" if extra else text
+
+
+def left_text(box: Any) -> str:
+    return str(box.status()) if getattr(box, "status", None) is not None else "error: nothing is left to tell"
 
 
 def answer_text(op: str, answer: dict[str, Any]) -> tuple[str, bool]:
@@ -76,11 +96,18 @@ def make_tools(box: Box) -> list[SdkMcpTool[Any]]:
             except Exception as e:  # a failed tool call is an answer for the model, not a crash of the step
                 answer = {"ok": False, "error": getattr(e, "what", None) or f"{type(e).__name__}: {e}"}
             text, is_error = answer_text(op, answer)
-            return {"content": [{"type": "text", "text": text}], **({"is_error": True} if is_error else {})}
+            return {"content": [{"type": "text", "text": with_note(box, text)}], **({"is_error": True} if is_error else {})}
 
         return handler
 
-    return [make(t) for t in TOOLS]
+    def left() -> SdkMcpTool[Any]:
+        @tool(LEFT, DESCRIPTIONS[LEFT], {"type": "object", "properties": {}}, annotations=ToolAnnotations(maxResultSizeChars=2000))
+        async def handler(args: dict[str, Any]) -> dict[str, Any]:
+            return {"content": [{"type": "text", "text": with_note(box, left_text(box))}]}
+
+        return handler
+
+    return [*[make(t) for t in TOOLS], *([left()] if getattr(box, "status", None) is not None else [])]
 
 
 def server(box: Box) -> Any:

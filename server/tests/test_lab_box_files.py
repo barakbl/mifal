@@ -423,6 +423,7 @@ class FakeBox:
         self.copies_at_put: list[Path] = []
         self.base: Path | None = None
         self.out: Done = Done(0, b"", b'{"left_out": [], "more": 0}\n')
+        self.ended: list[bool] = []
 
     async def put(self, tar: Path) -> None:
         self.entered.set()
@@ -434,7 +435,8 @@ class FakeBox:
             raise self.fail
         self.tar = Path(tar).read_bytes()
 
-    async def take(self) -> Done:
+    async def take(self, end: bool = True) -> Done:
+        self.ended.append(end)
         return self.out
 
 
@@ -649,6 +651,35 @@ def test_collect_reads_checks_and_stores_what_the_box_gives(project: Project, fa
     assert {i["path"] for i in got.left_out} == {"pipe", "link.txt", "../escape.txt"}
     assert TOKEN not in (got.folder / "files" / "report.md").read_text()
     assert not (project.root / ".mifal" / "runtime" / "escape.txt").exists() and not (got.folder / "escape.txt").exists()
+
+
+def test_a_snapshot_collects_without_ending_anything_and_the_stored_files_go_back_under_out(project: Project, fake_box: FakeBox, tmp_path: Path) -> None:
+    fake_box.out = Done(0, make_tar([reg("report.md", "one\n"), reg("drafts/1.yaml", "two\n"), HOSTILE["link.txt"]]), b'{"left_out": [], "more": 0}\n')
+    run(lab_files.collect(project, EXPERIMENT, fake_box, end=False))  # type: ignore[arg-type]
+    run(lab_files.collect(project, EXPERIMENT, fake_box))  # type: ignore[arg-type]
+    assert fake_box.ended == [False, True]
+    assert lab_files.stored_files(project, EXPERIMENT) == {"report.md": "one\n", "drafts/1.yaml": "two\n"}
+    tar = tmp_path / "out.tar"
+    assert lab_files.restore_tar(project, EXPERIMENT, tar) == 2
+    with tarfile.open(tar) as tf:
+        members = {m.name: (tf.extractfile(m).read() if m.isfile() and tf.extractfile(m) else None) for m in tf}  # type: ignore[union-attr]
+    assert members == {"out": None, "out/report.md": b"one\n", "out/drafts": None, "out/drafts/1.yaml": b"two\n"}
+    assert all(m.uid == lab_files.OWNER for m in tarfile.open(tar))  # the box's tool user owns them
+
+
+def test_nothing_stored_means_nothing_to_restore_and_no_file(project: Project, tmp_path: Path) -> None:
+    assert lab_files.stored_files(project, EXPERIMENT) == {}
+    assert lab_files.restore_tar(project, EXPERIMENT, tmp_path / "out.tar") == 0 and not (tmp_path / "out.tar").exists()
+
+
+def test_a_link_in_the_stored_results_is_never_read(project: Project, tmp_path: Path) -> None:
+    folder = RuntimePaths(project).lab_dir(EXPERIMENT) / "results" / "files"
+    folder.mkdir(parents=True)
+    secret = tmp_path / "secret.txt"
+    secret.write_text("secret\n")
+    (folder / "ok.txt").write_text("fine\n")
+    (folder / "link.txt").symlink_to(secret)
+    assert lab_files.stored_files(project, EXPERIMENT) == {"ok.txt": "fine\n"}
 
 
 def test_a_collection_that_is_stopped_leaves_no_staging_folder(project: Project, fake_box: FakeBox, monkeypatch: pytest.MonkeyPatch) -> None:

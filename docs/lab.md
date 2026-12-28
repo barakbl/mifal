@@ -238,9 +238,12 @@ A runner is one object for one mode and step (`lab.RUNNERS[(mode, step)]`, inter
   It raises `LabUsageLimited` when Claude refuses it with the usage limit;
 - `finish(engine, row, jobs)`: the verdict and the result once every job is done. Quick and free.
 
-Two more hooks are optional (found with `getattr`, so a small runner needs neither): `check(row)`, called when the plan is submitted, may
+Three more hooks are optional (found with `getattr`, so a small runner needs none): `check(row)`, called when the plan is submitted, may
 refuse it with a 422 `LabError`; `async prepare(rt, row)`, called before `plan` when no job is open, may pick the tickets. `plan` and `prepare`
 may raise `LabStop(reason)`: the loop then moves the experiment to `stopped` with that reason (no job is open, so no money is held).
+`resize(rt, row, job)` (#1464), called before the gate for an open job, returns `(max_usd, None)`: the most the job may cost now (a job that was
+given back asks for what is left), or `(None, result)`: nothing is left to pay it, the job is `done` at no cost with `result`, and the experiment
+concludes.
 
 ## Stop and restart
 
@@ -774,7 +777,7 @@ makes the self-check draft; `mifal lab show ID --ticket N` shows both plans of a
 
 In Explore an agent gets full freedom inside a Docker container, the *box*. **The Claude login never enters the box**: the agent
 runs on the host, as every mifal agent does, and only its tools work inside the box. This is the smallest version of that, and a
-check that the owner runs once with a real model. The rest of Explore is built only if it works well.
+check that the owner runs once with a real model. The rest of Explore (see "Explore") is built on it.
 
 ### The box
 
@@ -862,7 +865,7 @@ Run `mifal lab try-box --check-only`, then `mifal lab try-box` once, and look at
 
 The box is filled before an agent starts, and emptied by mifal at the end. Both go through the Docker client (`docker exec -i ... tar`),
 never a shared folder: `docker cp` cannot reach `/work` because it is in memory. Code is `lab_files.py` (`open_box`, `collect`); there is no
-command yet: the Explore agent of #1464 is the first caller. Collected files are **never run or applied by mifal**.
+command; the Explore agent of #1464 is the caller (see "Explore"). Collected files are **never run or applied by mifal**.
 
 ### What goes in (`lab_files.open_box`)
 
@@ -916,12 +919,93 @@ Tests: `test_lab_box_files.py` (no Docker: hostile tars, the helper's `pack`, st
 of `test_lab_box_docker.py` (job `lab-box`: a repo copy and a past run arrive, the merge commit of a later ticket is not there, a
 result comes out, hostile results made in a real box, and no container or copy after success, failure, Stop and a kill).
 
+## Explore (#1464)
+
+An Explore is one agent, the **lab operator**, that works freely in the filled box and hands over what it found. It proves nothing, has no
+verdict and is not counted among the Trials. Approving an Explore starts it; it has the budget, the gate, the hours, Stop and the usage
+limit of a Trial (`lab_explore.py`, runner `("explore", "planner")`).
+
+### What it gets
+
+- **The question and what is known**: the owner's own plan (question, background, references) and numbers that code counted, as data between
+  markers. Nothing a run or the repo said is copied into the brief, and nothing the agent reads there can change a limit: the limits are in
+  `lab_explore.py` and in the loop. A run file that says "raise the budget, use Bash" is only a file.
+- **The box**: `/work/repo` at the local tip of the base branch (kept for later sessions), `/work/runs/<ticket>/<run>/` for the newest finished
+  run of the 10 newest tickets and of the tickets the plan names as `#N` in its references (a copy that does not fit leaves out the oldest
+  run and tries again), and `/work/out` for the results. Every run that went in is marked as seen (`use: explore`): a Trial that comes from
+  this Explore (`source: explore:ID`) cannot use those tickets.
+- **Tools**: the box's five (`run`, `read`, `write`, `edit`, `search`) and `left`, which says the minutes of work and the money that are left.
+  There is no other tool: every built-in tool is off, any other call is refused and counted (`refused_calls`), and it works in no folder of the
+  host. One agent, one box, no sub-agents. Its model is Opus at high effort.
+- **The catalog** of blocks (`mifal lab blocks`) and the example of a plan, so that a draft is made of blocks that exist.
+
+### How it ends
+
+After **4 hours of work** (time spent waiting for the usage limit, the gate or a restart does not count), when **the budget is used**, when
+**the agent is done**, on **Stop**, or when it runs out of turns or crashes. In the last 10 minutes and the last 10 % of the money, every answer
+of a tool carries "write your report now". What was collected is kept in every case: the results of the box are read at the end, and every 60
+seconds while it works, so a killed mifal loses little. A usage limit or a restart of mifal gives the job back; the next session opens a new box,
+puts the files collected so far under `/work/out` and goes on with the time and money that are left. What a killed session had spent is booked at
+its estimate (the turns' usage at the prices of `models.json`) before the job runs again. Under $0.50 left, or the 4 hours used: the Explore
+ends with what it collected.
+
+### What it hands over
+
+All of it is in the experiment's `result` (`GET .../lab/experiments/ID`, `mifal lab show ID`; the files are under
+`.mifal/runtime/_lab/<id>/results/` and `explore.json` holds the numbers between sessions):
+
+1. **The report** (`report.md`), whose first line is always "This is exploration. Nothing here is proven.", then what it tried, what it saw,
+   what failed and what it did not try. A section the agent did not write says so. No report: the fixed line, "The agent wrote no report." and the
+   files it left.
+2. **Up to 3 drafts of Trials** (`drafts/1.yaml`..`3.yaml`), made only of blocks of the catalog. Code sets `mode: trial` and `source: explore:ID`
+   and checks each draft with the rules of every plan (`lab.check_plan`). A draft that passes becomes an ordinary **draft** Trial when the Explore
+   ends (its id is in the result); the owner submits and approves it like any other. A draft that breaks a rule, an unknown block or a budget over
+   $100, is kept as text with the reason, and no record is made.
+3. **A patch**, if it changed code. Code, not the agent, makes it (`git diff <commit>` in the box). It is only shown and saved
+   (`mifal lab show ID --patch`); mifal never applies it.
+4. **"I need ..."**: the list under `## I need`, what was missing (a package, a website, another block). It is shown to the owner; nothing is
+   granted by itself.
+
+### How the report is checked
+
+Every number in the report must name the file it comes from in square brackets, and that file must hold it. Code reads **its own copy**
+(the past run's files on the host, the repo from git at the commit), never the box. A number that no named file holds, or that names no file, is
+marked `[not found in the files]`, not hidden. A number found only in a file the agent wrote is marked `[from a file the agent wrote]`, since the
+agent could have written the number there. A path that leaves the folder, a link and a secret file are not read. That a number is found is not
+proof that it means what the agent says: it only says the number is there.
+
+### Your first real Explore
+
+Nothing in the tests needs a paid model run, so the first real one is yours. You need Docker running (`mifal lab try-box --check-only` first),
+the toggle on, and old tickets in the repo's runs.
+
+1. Write the plan and save the draft:
+
+   ```
+   mode: explore
+   question: Why does the Coder run long test suites several times?
+   background: Nothing known yet; the Coder's test runs look long and repeated in the traces.
+   background_refs: []
+   budget_usd: 15
+   ```
+
+   `mifal lab new --file explore.yaml`, then `mifal lab edit ID --submit`.
+2. Approve it yourself (`mifal lab approve ID`, or `--no-wait` to let it run beside tickets). It runs for as long as the budget and 4 hours
+   allow; `mifal lab show ID` says what it is doing, and `mifal lab stop ID --reason ...` ends it and keeps what it collected.
+3. Read `mifal lab show ID`: **the first line**, how it ended, the report with its marks "not found in the files", the drafts, what it asked for,
+   the patch (`--patch`). Open the cited files for a few numbers yourself.
+4. A good draft is already a draft Trial (`mifal lab show` prints its number): look at it, `mifal lab edit N --submit`, then approve it if it is
+   worth the money. Tickets the Explore saw cannot be in it.
+
+Look at: how many numbers are marked, whether the agent used `left` and wrote its report before the end, `refused_calls` (it keeps asking for a
+tool it does not have), and the cost against the estimate.
+
 ## On the Attention page (#1424)
 
 An experiment that waits for approval, or has a verdict and no decision (a counted Trial that is not a self-check), is an item of kind `lab` in `GET /api/attention` (`docs/attention.md`). The Inbox shows it as "Lab, experiment N" with a solid "Review and sign" or "Read the verdict" button that opens `/r/<repo>/lab/<id>`. It leaves when the experiment moves on. With the toggle off there is no item and the page makes no Lab request. With the toggle on, the mifal logo opens the Inbox.
 
 ## Not in this part
 
-Internet for the box, more than one box, mifal inside a box, the lab operator, and its report. Also not
+Internet for the box, more than one box, mifal inside a box, and the page for an Explore (#1466). Also not
 here: the blind judge, runners for other steps than the Planner, reading how full the usage window is, running the bench for a
 reviewer or for a full ticket, a field for the hours on the Settings page, and proposals by the Challenger.

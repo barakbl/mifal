@@ -73,3 +73,15 @@ def price_ratio() -> dict[str, float]:
     """Output price of each family relative to Sonnet (Opus is 2x)."""
     base = FAMILIES["sonnet"]["price_out"]
     return {f: FAMILIES[f]["price_out"] / base for f in MOVABLE}
+
+
+def turn_usd(model: str | None, tokens: dict[str, int]) -> float:
+    """What one turn costs by the prices of `models.json` (dollars per million tokens): input, cache read at a tenth of the input
+    price, cache write at 1.25 times it, and output. A model that is not a known family is priced as Opus, so the estimate is never
+    too low. It is an estimate: the agent's own total replaces it when the agent says one."""
+    fam = family_of(model) or "opus"
+    price_in, price_out = float(FAMILIES[fam]["price_in"]), float(FAMILIES[fam]["price_out"])
+    return (
+        tokens.get("input", 0) * price_in + tokens.get("cache_read", 0) * price_in * 0.1
+        + tokens.get("cache_write", 0) * price_in * 1.25 + tokens.get("output", 0) * price_out
+    ) / 1_000_000

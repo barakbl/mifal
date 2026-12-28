@@ -423,9 +423,11 @@ async def _box_call(req: AgentRequest, tool_id: str, call: dict[str, Any]) -> li
     name = str(call.get("tool", "Tool"))
     tool_input = call.get("input") if isinstance(call.get("input"), dict) else {}
     entries = [TraceEntry(seq=0, ts="", kind="tool_use", tool=name, tool_use_id=tool_id, input=tool_input)]
-    if not lab_tools.allowed(name, req.output_schema):
+    if not lab_tools.allowed(name, req.output_schema, req.box):
         req.box.log.refuse(name, tool_id)
-        text, is_error = f"{name} is not available: this agent works only in its box, with {', '.join(lab_tools.NAMES)}", True
+        text, is_error = f"{name} is not available: this agent works only in its box, with {', '.join(lab_tools.names(req.box))}", True
+    elif name.rsplit("__", 1)[-1] == lab_tools.LEFT:
+        text, is_error = lab_tools.with_note(req.box, lab_tools.left_text(req.box)), False
     else:
         op = name.rsplit("__", 1)[-1]
         given = {k: tool_input[k] for k in lab_tools.KEYS.get(op, ()) if k in tool_input}
@@ -434,6 +436,7 @@ async def _box_call(req: AgentRequest, tool_id: str, call: dict[str, Any]) -> li
         except Exception as e:  # a failed call is an answer, as in the real server
             answer = {"ok": False, "error": getattr(e, "what", None) or f"{type(e).__name__}: {e}"}
         text, is_error = lab_tools.answer_text(op, answer)
+        text = lab_tools.with_note(req.box, text)
     entries.append(TraceEntry(seq=0, ts="", kind="tool_result", tool=name, tool_use_id=tool_id, text=text, is_error=is_error))
     return entries
 
@@ -837,6 +840,21 @@ def _lab_ask_default(req: AgentRequest) -> _Base:
     return _Base(text="", structured=out)
 
 
+def _explore_default() -> _Base:
+    """The lab operator of an Explore, scripted: it writes a short report and one draft of a Trial in the box, then says it is done."""
+    from .. import lab
+
+    draft = lab.TEMPLATE
+    report = (
+        "## What it tried\n\nIt read the files in the box.\n\n## What it saw\n\nNothing that proves anything.\n\n"
+        "## What failed\n\nNothing failed.\n\n## What it did not try\n\nIt did not run the test suite.\n\n## I need\n\n- nothing\n"
+    )
+    return _Base(text="Done.", tool_calls=[
+        {"tool": "mcp__box__write", "input": {"path": "/work/out/report.md", "content": report}},
+        {"tool": "mcp__box__write", "input": {"path": "/work/out/drafts/1.yaml", "content": draft}},
+    ])
+
+
 def _role_default(req: AgentRequest) -> _Base:
     if req.ticket == "lab-try-box":  # the fixed task of `mifal lab try-box` (lab_try.py): a scripted run of it
         from .. import lab_try
@@ -844,6 +862,8 @@ def _role_default(req: AgentRequest) -> _Base:
         return _Base(text=lab_try.FAKE_SUMMARY, tool_calls=lab_try.fake_calls())
     if req.ticket == "daily":
         return _daily_default(req)
+    if req.ticket.startswith("lab-explore-"):  # an Explore (lab_explore.py): a scripted run that writes a report and one draft
+        return _explore_default()
     if req.ticket == "lab-ask":  # a question of `mifal lab ask` (lab_ask.py)
         return _lab_ask_default(req)
     design = _design_default(req)

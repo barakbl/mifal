@@ -191,6 +191,12 @@ async def _work(rt: Runtime, row: LabExperimentRow) -> bool:
     if job is None:
         await _conclude(rt, runner, row)
         return False
+    resize = getattr(runner, "resize", None)
+    if resize is not None:  # a job that was given back may need less now (#1464); None: nothing is left to pay it with
+        job = _resized(rt, resize, row, job)
+        if job is None:
+            await _conclude(rt, runner, lab.get_row(engine, row.id or 0))
+            return False
     # from here to the start of the job there is no `await`: nothing can change between the gate and the reservation
     row = lab.get_row(engine, row.id or 0)
     if row.state not in ("running", "paused"):
@@ -211,6 +217,19 @@ async def _work(rt: Runtime, row: LabExperimentRow) -> bool:
     job = lab_budget.get_job(engine, job.id or 0) or job
     await _drive(rt, runner, lab.get_row(engine, row.id or 0), job, billing)
     return True
+
+
+def _resized(rt: Runtime, resize: Any, row: LabExperimentRow, job: LabJobRow) -> LabJobRow | None:
+    """Ask the runner what the open job may cost now. A number becomes the job's maximum; a runner that returns `(None, result)` drops
+    the job: it is done at no cost with that result, and the loop concludes the experiment."""
+    new, result = resize(rt, row, job)
+    if new is None:
+        lab_budget.drop_job(rt.engine, job.id or 0, result, _now())
+        return None
+    if abs(new - job.max_usd) > lab_budget.EPS:
+        lab_budget.resize_job(rt.engine, job.id or 0, new)
+        return lab_budget.get_job(rt.engine, job.id or 0) or job
+    return job
 
 
 def _stop(rt: Runtime, row: LabExperimentRow, reason: str) -> None:

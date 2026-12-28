@@ -640,3 +640,46 @@ def test_a_step_that_fails_is_logged_and_the_loop_goes_on(tmp_path, runner, monk
 
     run(main())
     assert any("lab step failed" in r.getMessage() for r in caplog.records)
+
+
+# -- the runner may resize a job that was given back, or drop it (#1464) ------------------------------------------------------
+
+
+class Resizing(FakeRunner):
+    def __init__(self, answers: list[tuple[float | None, object]]) -> None:
+        super().__init__(keys=("a",), max_usd=2.0)
+        self.answers, self.asked = answers, []
+
+    def resize(self, rt, row, job):
+        self.asked.append((job.key, job.max_usd))
+        return self.answers.pop(0)
+
+
+def test_a_runner_that_resizes_gives_the_job_the_money_that_is_left(tmp_path, monkeypatch):
+    async def main():
+        runner = install(monkeypatch, Resizing([(1.25, None)]))
+        h = make(tmp_path)
+        i = approved(h.engine, budget_usd=10)
+        await h.rt.start()
+        await until(lambda: state(h, i) == "counted", "the experiment counts")
+        await h.rt.stop()
+        assert runner.asked[0] == ("a", 2.0) and [j.max_usd for j in lab_budget.jobs_of(h.engine, i)] == [1.25]
+        assert rows(h) == [("booked", 1.0)]
+
+    run(main())
+
+
+def test_a_runner_that_drops_the_job_ends_the_experiment_with_its_result_and_no_money_is_held(tmp_path, monkeypatch):
+    async def main():
+        runner = install(monkeypatch, Resizing([(None, {"dropped": True})]))
+        runner.verdict = "clear"
+        h = make(tmp_path)
+        i = approved(h.engine, budget_usd=10)
+        await h.rt.start()
+        await until(lambda: state(h, i) == "counted", "the experiment counts")
+        await h.rt.stop()
+        job = lab_budget.jobs_of(h.engine, i)[0]
+        assert (job.status, job.cost_usd, job.result_json) == ("done", 0.0, '{"dropped": true}')
+        assert runner.calls == {} and rows(h) == [] and runner.finished_with == [i]  # the job never ran, and nothing was held
+
+    run(main())

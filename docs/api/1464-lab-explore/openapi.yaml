@@ -1,0 +1,64 @@
+openapi: 3.1.0
+info: {title: Lab Explore outcome, version: '1'}
+paths:
+  /api/repos/{repo}/lab/experiments/{id}:
+    get:
+      summary: One experiment. An Explore carries its outcome in `result`, its patch in `patch_text`.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: Additive fields on the existing detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mode: {type: string}
+                  verdict: {type: ['string', 'null']}
+                  patch_text: {type: ['string', 'null']}
+                  result:
+                    type: ['object', 'null']
+                    properties:
+                      report: {type: string}
+                      end_reason: {type: string}
+                      drafts:
+                        type: array
+                        maxItems: 3
+                        items:
+                          type: object
+                          required: [ok, text]
+                          properties:
+                            ok: {type: boolean}
+                            text: {type: string}
+                            reason: {type: string}
+                            id: {type: ['integer', 'null']}
+                      needs: {type: array, items: {type: string}}
+                      patch:
+                        type: ['object', 'null']
+                        properties:
+                          path: {type: string}
+                          lines: {type: integer}
+                      refused_calls: {type: integer}
+                      left_out:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            path: {type: string}
+                            why: {type: string}
+              examples:
+                finished:
+                  value:
+                    mode: explore
+                    verdict: null
+                    patch_text: null
+                    result:
+                      report: "This is exploration. Nothing here is proven.\n\n## What it tried\n..."
+                      end_reason: the agent was done
+                      drafts: [{ok: true, text: 'question: Does effort help?', reason: '', id: 8}]
+                      needs: [a package index]
+                      patch: null
+                      refused_calls: 0
+                      left_out: []

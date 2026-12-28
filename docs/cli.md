@@ -71,6 +71,8 @@ A command's runtime imports must be listed in `[project]` dependencies in `serve
 
 `mifal lab approve ID --no-wait` and `mifal lab no-wait ID [--off]` (a person only, each with `--dry-run` and `--json`) let one Lab experiment run without waiting for tickets; both print the warning that it now shares the usage limit with running tickets, and `lab show` / `lab list` say "does not wait for tickets" (docs/lab.md, "The gate"). Both end with `{schema, ok, id, state, version, no_wait, warnings[]}`.
 
+`mifal lab show ID` of an Explore (#1464) prints how it ended, its report (first line: "This is exploration. Nothing here is proven."; a number no cited file holds is marked "not found in the files"), its drafts (the draft Trial's number, or the reason it is only text), what it asked for (never granted) and the path of its patch; `--patch` prints the patch, which mifal only shows and never applies; `--json` has `result{report,end_reason,drafts[],needs[],patch,refused_calls,left_out[]}` and `patch_text`.
+
 Every command except `completion`, `serve` (and its alias `ui`), `tui` and `phone-audit` takes `--json`. `phone-audit` audits six sizes in two engines (Chromium: 360, 390, 768; WebKit: `iphone-closed`, `iphone-open`, `iphone-open-portrait`); an iPhone size asked for in `--sizes` without WebKit installed is `error: ... next: cd web && npx playwright install webkit`, exit 2 (docs/phone-audit.md). Their agent help says `json: not available: <reason>` (a shell script, a server log, a full-screen app, screenshots).
 
 - stdout holds one JSON document, or, for a stream (`issue watch`, `service logs -f`), JSON Lines: one object per line. Nothing else is printed on stdout. Progress and warnings (for example the `mifal run` log) go to stderr.
