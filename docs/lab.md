@@ -947,7 +947,13 @@ of a tool carries "write your report now". What was collected is kept in every c
 seconds while it works, so a killed mifal loses little. A usage limit or a restart of mifal gives the job back; the next session opens a new box,
 puts the files collected so far under `/work/out` and goes on with the time and money that are left. What a killed session had spent is booked at
 its estimate (the turns' usage at the prices of `models.json`) before the job runs again. Under $0.50 left, or the 4 hours used: the Explore
-ends with what it collected.
+ends with what it collected. An Explore needs a budget of at least $1. A session that fails before the agent runs (Docker, the image) books
+nothing. If the agent crashes, what it had written is still read out of the box.
+
+**Stop** hands over what was collected also when no session runs: an Explore that waits for the usage limit, the hours or a ticket, or that was
+stopped while mifal was down, gets its report, drafts and patch from the stored files on the next step of the Lab. The patch is cumulative: a
+new session puts the earlier patch back into its copy of the repo (`git apply`) before the agent starts; one that does not apply is kept as
+`changes-earlier.patch` and the report's `end_reason` says so.
 
 ### What it hands over
 
@@ -971,7 +977,10 @@ All of it is in the experiment's `result` (`GET .../lab/experiments/ID`, `mifal 
 Every number in the report must name the file it comes from in square brackets, and that file must hold it. Code reads **its own copy**
 (the past run's files on the host, the repo from git at the commit), never the box. A number that no named file holds, or that names no file, is
 marked `[not found in the files]`, not hidden. A number found only in a file the agent wrote is marked `[from a file the agent wrote]`, since the
-agent could have written the number there. A path that leaves the folder, a link and a secret file are not read. That a number is found is not
+agent could have written the number there. A number may carry a short unit (`300s`, `12ms`, `4x`, `5KB`): the digits are
+checked, and the mark goes after the unit. A path that leaves the folder, a link and a secret file are not read. The work is bounded: the first
+200 KB of the report, 2000 numbers (the rest are marked, not skipped) and 50 distinct cited files. A draft file that cannot be read at all
+(odd YAML, odd keys) is kept as text with the reason. That a number is found is not
 proof that it means what the agent says: it only says the number is there.
 
 ### Your first real Explore

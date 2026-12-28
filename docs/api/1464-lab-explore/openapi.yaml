@@ -41,6 +41,18 @@ paths:
                           path: {type: string}
                           lines: {type: integer}
                       refused_calls: {type: integer}
+                      files: {type: array, items: {type: string}, description: the files the agent left, without the patch}
+                      numbers_not_found: {type: integer, description: numbers marked as not found in the files}
+                      sessions: {type: integer}
+                      hours: {type: number, description: hours of work, over all sessions}
+                      commit: {type: ['string', 'null']}
+                      runs:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            ticket: {type: integer}
+                            run: {type: integer}
                       left_out:
                         type: array
                         items:

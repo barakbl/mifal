@@ -29,6 +29,9 @@ REPORT = "report.md"
 PATCH = "changes.patch"
 MAX_DRAFTS = 3
 MAX_NEEDS = 20
+MAX_REPORT_CHARS = 200_000  # the report is checked up to here; the rest is cut, and the report says so
+MAX_NUMBERS = 2000  # numbers checked in one report; a number past it is marked, not skipped
+MAX_FILES = 50  # distinct files one report may cite
 NEED_CHARS = 200
 SECTIONS = (
     ("What it tried", r"tried"), ("What it saw", r"saw"), ("What failed", r"fail"), ("What it did not try", r"did not try|not tried"),
@@ -39,7 +42,10 @@ _FENCE = re.compile(r"^\s*(```|~~~)")
 _CODE = re.compile(r"`[^`\n]*`")
 _CITE = re.compile(r"\[([^\[\]\s]+)\]")
 _MARK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
-_NUMBER = re.compile(r"(?<![\w.#/:-])(\d[\d,]*(?:\.\d+)?)(%?)(?![\w/])")
+_UNIT = r"(?:ms|secs?|min|mins|hrs?|[smhxk]|[KMG]B|[kmg]b)"
+#: a number, with a short unit after it (`300s`, `4x`, `12KB`): only the digits are checked, the mark goes after the unit
+_NUMBER = re.compile(rf"(?<![\w.#/:-])(\d[\d,]*(?:\.\d+)?)(%?)(?:{_UNIT})?(?![\w/])")
+_TOKEN = re.compile(rf"(?<![\w.])\d[\d,]*(?:\.\d+)?(?={_UNIT}?(?![\w]|\.\d))")
 _PATH_TAIL = re.compile(r"(?::\d+(?:-\d+)?|#L\d+(?:-L?\d+)?)$")
 _DRAFT = re.compile(r"^drafts/([^/]+)\.ya?ml$")
 
@@ -77,18 +83,33 @@ def _path_of(cite: str) -> str | None:
 
 
 Reader = Callable[[str], "tuple[str, bool] | None"]
+Cache = dict[str, "tuple[frozenset[str], bool] | None"]
 
 
-def _holds(text: str, number: str) -> bool:
+def tokens_of(text: str) -> frozenset[str]:
+    """Every number a file holds as a whole token, without its commas (`1,234` is `1234`); the parts of a comma list count too."""
+    found: set[str] = set()
+    for m in _TOKEN.finditer(text):
+        raw = m.group(0).rstrip(",")
+        found.add(raw.replace(",", ""))
+        if "," in raw:
+            found.update(part for part in raw.split(",") if part)
+    return frozenset(found)
+
+
+def _holds(tokens: frozenset[str], number: str) -> bool:
     """The file holds this number as a whole token (`1,234` and `1234` are the same)."""
-    plain = number.replace(",", "")
-    shapes = {number, plain}
-    if "." not in plain and len(plain) > 3:
-        shapes.add(f"{int(plain):,}")
-    return any(re.search(rf"(?<![\w.]){re.escape(s)}(?![\w]|\.\d)", text) for s in shapes)
+    return number.rstrip(",").replace(",", "") in tokens
 
 
-def _check_line(line: str, read: Reader, cache: dict[str, tuple[str, bool] | None]) -> tuple[str, int]:
+class _Budget:
+    """The work one report may cost: how many numbers are checked and how many distinct files are read."""
+
+    def __init__(self) -> None:
+        self.numbers = 0
+
+
+def _check_line(line: str, read: Reader, cache: Cache, budget: _Budget) -> tuple[str, int]:
     """One line of the report with every number checked. A number with no named file, or that its files do not hold, gets
     `[not found in the files]`; one found only in a file the agent wrote gets `[from a file the agent wrote]`."""
     cited: list[str] = []
@@ -105,7 +126,8 @@ def _check_line(line: str, read: Reader, cache: dict[str, tuple[str, bool] | Non
         start, end = m.span()
         if start < marker_at or any(a <= start < b for a, b in spans):
             continue
-        found = _where(m.group(1), cited, read, cache)
+        budget.numbers += 1
+        found = _where(m.group(1), cited, read, cache) if budget.numbers <= MAX_NUMBERS else "none"
         if found == "original":
             continue
         pieces.append(line[last:end])
@@ -116,16 +138,18 @@ def _check_line(line: str, read: Reader, cache: dict[str, tuple[str, bool] | Non
     return "".join(pieces), marked
 
 
-def _where(number: str, cited: list[str], read: Reader, cache: dict[str, tuple[str, bool] | None]) -> str:
-    """`original` (a file of the repo or of a past run holds it), `agent` (only a file the agent wrote does) or `none`."""
+def _where(number: str, cited: list[str], read: Reader, cache: Cache) -> str:
+    """`original` (a file of the repo or of a past run holds it), `agent` (only a file the agent wrote does) or `none`. Each cited file
+    is read and tokenised once; past `MAX_FILES` distinct files a file is not read."""
     agent = False
     for path in cited:
         if path not in cache:
-            cache[path] = read(path)
-        got = cache[path]
-        if got is None or not _holds(got[0], number):
+            got = read(path) if len(cache) < MAX_FILES else None
+            cache[path] = (tokens_of(got[0]), got[1]) if got is not None else None
+        got_tokens = cache[path]
+        if got_tokens is None or not _holds(got_tokens[0], number):
             continue
-        if got[1]:
+        if got_tokens[1]:
             return "original"
         agent = True
     return "agent" if agent else "none"
@@ -134,7 +158,8 @@ def _where(number: str, cited: list[str], read: Reader, cache: dict[str, tuple[s
 def check_text(text: str, read: Reader) -> tuple[str, int]:
     """The report with each number checked (not in a heading, a code block or a code span)."""
     out: list[str] = []
-    cache: dict[str, tuple[str, bool] | None] = {}
+    cache: Cache = {}
+    budget = _Budget()
     fenced, marked = False, 0
     for line in text.splitlines():
         if _FENCE.match(line):
@@ -143,7 +168,7 @@ def check_text(text: str, read: Reader) -> tuple[str, int]:
         elif fenced or _HEADING.match(line):
             out.append(line)
         else:
-            new, n = _check_line(line, read, cache)
+            new, n = _check_line(line, read, cache, budget)
             out.append(new)
             marked += n
     return "\n".join(out), marked
@@ -190,7 +215,10 @@ def build_report(raw: str | None, read: Reader, files: list[str]) -> tuple[str, 
     first, _, rest = body.partition("\n")
     if first.strip() == FIRST_LINE:
         body = rest.strip()
-    checked, marked = check_text(body, read)
+    cut = len(body) > MAX_REPORT_CHARS
+    checked, marked = check_text(body[:MAX_REPORT_CHARS], read)
+    if cut:
+        checked += f"\n\n[The report is longer than {MAX_REPORT_CHARS // 1000} KB; the rest is in report.md and was not checked.]"
     parts = [FIRST_LINE, "", checked]
     for title, word in SECTIONS:
         if not _has_section(body, word):
@@ -204,6 +232,13 @@ def build_report(raw: str | None, read: Reader, files: list[str]) -> tuple[str, 
 def check_draft(text: str, project: Project, repo: str, explore_id: int) -> Draft:
     """One draft file. It is a Trial (never an Explore), its source is this Explore whatever the file says, and it passes every rule of
     a plan (the catalog's blocks, the budget). A draft that fails is kept as the agent wrote it, with the reason."""
+    try:
+        return _check_draft(text, project, repo, explore_id)
+    except Exception as exc:  # noqa: BLE001 - whatever a strange file makes the loader or the rules raise, it is kept as text with the reason
+        return Draft(False, text, f"it could not be checked: {(str(exc) or type(exc).__name__).splitlines()[0][:200]}")
+
+
+def _check_draft(text: str, project: Project, repo: str, explore_id: int) -> Draft:
     try:
         data = yamlio.load(text)
     except yamlio.YAMLError as exc:
@@ -257,7 +292,7 @@ class Sources:
     def _repo(self, rel: str) -> tuple[str, bool] | None:
         try:
             done = subprocess.run(
-                ["git", "-C", str(self.project.root), "show", f"{self.commit}:{rel}"], capture_output=True, timeout=30, check=False,
+                ["git", "-C", str(self.project.root), "show", f"{self.commit}:{rel}"], capture_output=True, timeout=10, check=False,
             )
         except (OSError, subprocess.SubprocessError):
             return None

@@ -13,7 +13,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from sqlalchemy import Engine, update
+from sqlalchemy import Engine, and_, or_, update
 from sqlmodel import Session, col, select
 
 from . import features, lab_blocks, lab_budget, yamlio
@@ -1017,6 +1017,17 @@ def live_rows(engine: Engine) -> list[LabExperimentRow]:
     with Session(engine) as s:
         return list(s.exec(select(LabExperimentRow).where(col(LabExperimentRow.state).in_(("running", "paused")))
                            .order_by(col(LabExperimentRow.locked_at), col(LabExperimentRow.id))).all())
+
+
+def loop_rows(engine: Engine) -> tuple[list[LabExperimentRow], list[LabExperimentRow]]:
+    """What the loop looks at, in one query: (the live rows as `live_rows`, the Explores that were approved, are stopped and have no
+    outcome yet (#1464): the loop hands over what they collected). Once the outcome is written a row no longer matches."""
+    stopped = and_(LabExperimentRow.mode == "explore", LabExperimentRow.state == "stopped", col(LabExperimentRow.locked_at).is_not(None),
+                   col(LabExperimentRow.result_json).in_(("null", "")))
+    with Session(engine) as s:
+        rows = list(s.exec(select(LabExperimentRow).where(or_(col(LabExperimentRow.state).in_(("running", "paused")), stopped))
+                           .order_by(col(LabExperimentRow.locked_at), col(LabExperimentRow.id))).all())
+    return [r for r in rows if r.state != "stopped"], [r for r in rows if r.state == "stopped"]
 
 
 def budget_reason(row: LabExperimentRow, summary: dict[str, Any], max_usd: float) -> str:

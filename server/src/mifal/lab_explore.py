@@ -50,6 +50,7 @@ MAX_WORK_S = 4 * 3600
 LAST_S = 600  # in the last 10 minutes the agent is told to write its report
 LAST_SHARE = 0.10  # and in the last 10 % of the money
 MIN_LEFT_USD = 0.50  # less than this is not enough for another session
+NO_PATCH_NOTE = "the patch could not be made, so none is shown"
 MARGIN_USD = 0.50  # the SDK stops only after a turn: its limit sits this far (or 5 %) under the job's maximum
 MIN_BUDGET_USD = 1.0
 MAX_TURNS = 500
@@ -61,8 +62,14 @@ STATE_FILE = "explore.json"
 PATCH_LIMIT = 200 * 1024
 WRITE_NOW = "Write your report now: your time or your money is nearly used. Finish /work/out/report.md and the drafts, then stop."
 _PATCH_FILE = "/work/out/" + lab_report.PATCH
-#: an empty diff leaves no file, so a patch the agent wrote itself never stays
-PATCH_COMMAND = "cd /work/repo && git add -A -N && git diff {commit} > " + _PATCH_FILE + "; [ -s " + _PATCH_FILE + " ] || rm -f " + _PATCH_FILE
+#: the file is removed first and an empty diff leaves none, so a patch the agent wrote itself never stays, also when git fails; the
+#: exit code is git's. The repo holds the earlier sessions' patch (`APPLY_COMMAND`), so the diff is the sum of all sessions.
+PATCH_COMMAND = (
+    "rm -f " + _PATCH_FILE + "; cd /work/repo && git add -A -N && git diff {commit} > " + _PATCH_FILE
+    + "; rc=$?; [ -s " + _PATCH_FILE + " ] || rm -f " + _PATCH_FILE + "; exit $rc"
+)
+EARLIER_FILE = "/work/out/changes-earlier.patch"
+APPLY_COMMAND = "cd /work/repo && git apply --whitespace=nowarn " + _PATCH_FILE
 _REF = re.compile(r"#(\d+)")
 
 SYSTEM = """You are the lab operator of mifal's Lab. You do an Explore: you work freely in a locked box to answer one question, and you hand over what you found. Nothing you do is proof of anything; a Trial, which code counts, is the proof.
@@ -246,7 +253,7 @@ class Explore:
         state = load_state(rt.project, row.id or 0)
         state["end_reason"] = f"it stopped with an error: {failed[-1].error}"[:300]
         await asyncio.to_thread(save_state, rt.project, row.id or 0, state)
-        self._keep_outcome(rt, row, state)
+        await self._keep_outcome(rt, row, state)
         raise LabStop(f"the agent's work failed: {failed[-1].error}")
 
     async def plan(self, engine: Engine, row: LabExperimentRow, jobs: list[LabJobRow]) -> list[JobSpec]:
@@ -255,16 +262,16 @@ class Explore:
             return []
         return [JobSpec(key=KEY, title="explore", max_usd=lab_budget.left(engine, row))]
 
-    def resize(self, rt: Any, row: LabExperimentRow, job: LabJobRow) -> tuple[float | None, Any]:
+    async def resize(self, rt: Any, row: LabExperimentRow, job: LabJobRow) -> tuple[float | None, Any]:
         """Before a session starts again: book what a killed session spent, and ask for what is left. Nothing left (time or money):
         the job is dropped with the outcome, so the Explore ends with what it collected."""
         project, exp = rt.project, row.id or 0
-        state = load_state(project, exp)
+        state = await asyncio.to_thread(load_state, project, exp)
         extra = float(state.get("open") or 0.0)
         if extra > 0:  # the last session never closed (a killed process): its estimate is booked
             lab_budget.book_extra(rt.engine, exp, job.id or 0, extra, self.billing, _now())
             state["open"] = None
-            save_state(project, exp, state)
+            await asyncio.to_thread(save_state, project, exp, state)
         left = lab_budget.left(rt.engine, row)
         if float(state.get("seconds") or 0.0) >= MAX_WORK_S:
             state["end_reason"] = "4 hours of work were used"
@@ -272,8 +279,8 @@ class Explore:
             state["end_reason"] = "the budget was used"
         else:
             return left, None
-        save_state(project, exp, state)
-        return None, self._outcome(project, row, state)
+        await asyncio.to_thread(save_state, project, exp, state)
+        return None, await asyncio.to_thread(self._outcome, project, row, state)
 
     async def finish(self, engine: Engine, row: LabExperimentRow, jobs: list[LabJobRow]) -> tuple[None, dict[str, Any]]:
         """No verdict. The result is the outcome the job (or the drop of the job) wrote."""
@@ -287,10 +294,17 @@ class Explore:
             "patch": None, "refused_calls": 0, "left_out": [],
         }
 
+    async def stopped(self, rt: Any, row: LabExperimentRow) -> None:
+        """The loop's hook for an Explore that was stopped while no job of it ran (paused by the usage limit, the hours or a ticket, or a
+        restart before the next session): what the earlier sessions collected is handed over now. The job of a running session writes its
+        own outcome when it is cancelled (`_after_cancel`); `set_explore_result` writes only once, so the two cannot overwrite each other."""
+        await asyncio.to_thread(self._write_stopped, rt, row.id or 0, load_state(rt.project, row.id or 0))
+
     # -- one session ------------------------------------------------------------------------------------------------
 
     async def run(self, job: LabJobRow, ctx: JobContext) -> JobResult:
         rt, project, exp = ctx.rt, ctx.rt.project, job.experiment_id
+        ctx.report_cost(0.0)  # a session that fails before the agent runs (no Docker, no image) books what it spent, which is nothing
         row = lab.get_row(rt.engine, exp)
         state = await asyncio.to_thread(load_state, project, exp)
         used = float(state.get("seconds") or 0.0)
@@ -306,7 +320,7 @@ class Explore:
         try:
             result = await self._session(rt, ctx, row, state, session, commit, runs, number)
         except asyncio.CancelledError:
-            self._after_cancel(rt, row, state)  # the owner stopped it: the outcome now; a shutdown keeps only the files
+            await self._after_cancel(rt, row, state)  # the owner stopped it: the outcome now; a shutdown keeps only the files
             raise
         return await self._ended(rt, ctx, row, state, session, result)
 
@@ -322,7 +336,7 @@ class Explore:
                     await asyncio.to_thread(lab.mark_seen, rt.engine, exp, ref.ticket, ref.run)
                 except lab.LabError as exc:
                     log.info("lab explore %s: ticket %s was not marked seen: %s", exp, ref.ticket, exc.message)
-            await self._restore(project, exp, filled.box)
+            await self._restore(project, exp, filled.box, state)
             filled.box.status, filled.box.note = session.status, session.note
             await asyncio.to_thread(save_state, project, exp, {**state, "open": 0.0})
             return await self._work(rt, ctx, row, filled, session, state, number)
@@ -338,12 +352,30 @@ class Explore:
                 log.info("lab explore %s: the copy did not fit with %d runs: %s", exp, len(runs), exc.what)
                 runs = runs[:-1]
 
-    async def _restore(self, project: Project, exp: int, box: Any) -> None:
-        """Put what the earlier sessions collected back under `/work/out`."""
+    async def _restore(self, project: Project, exp: int, box: Any, state: dict[str, Any]) -> None:
+        """Put what the earlier sessions collected back under `/work/out`, and the code they changed back in `/work/repo` (the patch is
+        applied), so that this session's patch holds all the changes. A patch that does not apply is kept as `changes-earlier.patch`."""
         with tempfile.TemporaryDirectory(prefix="mifal-lab-restore-") as folder:
             tar = Path(folder) / "out.tar"
-            if await asyncio.to_thread(lab_files.restore_tar, project, exp, tar):
-                await box.put(tar)
+            if not await asyncio.to_thread(lab_files.restore_tar, project, exp, tar):
+                return
+            await box.put(tar)
+        if lab_report.PATCH not in await asyncio.to_thread(lab_files.stored_files, project, exp):
+            return
+        try:
+            answer = await box.call("run", {"command": APPLY_COMMAND, "timeout": 120})
+            ok = bool(answer.get("ok")) and answer.get("exit_code") in (0, None)
+            detail = str(answer.get("output") or answer.get("error") or "")[:200]
+        except lab_box.BoxError as exc:
+            ok, detail = False, exc.what
+        if ok:
+            return
+        log.warning("lab explore %s: the patch of the earlier sessions did not apply: %s", exp, detail)
+        _note(state, "the patch of an earlier session did not apply to the new copy of the repo; it is kept as changes-earlier.patch")
+        try:
+            await box.call("run", {"command": f"mv {_PATCH_FILE} {EARLIER_FILE}", "timeout": 30})
+        except lab_box.BoxError as exc:
+            log.warning("lab explore %s: the earlier patch was not kept apart: %s", exp, exc.what)
 
     async def _work(
         self, rt: Any, ctx: JobContext, row: LabExperimentRow, filled: Any, session: Session, state: dict[str, Any], number: int,
@@ -361,40 +393,51 @@ class Explore:
             max_budget_usd=max(0.01, ctx.max_usd - min(MARGIN_USD, 0.05 * ctx.max_usd)), ticket=f"{TICKET}{exp}", box=box, effort=EFFORT,
         )
         writer = TraceWriter(folder, project_redactor(project))
-        keeper = asyncio.get_running_loop().create_task(self._keep(project, exp, box, session, state), name="mifal-lab-explore-keeper")
+        keeper = asyncio.get_running_loop().create_task(self._keep(project, exp, box, session, state, filled.commit), name="mifal-lab-explore-keeper")
         try:
-            result = await rt.ports.agents.run(req, Sink(writer, session, ctx))
-        except asyncio.CancelledError:
-            await _always(self._close(rt, row, filled, session, state, cancelled=True))
-            raise
+            try:
+                result = await rt.ports.agents.run(req, Sink(writer, session, ctx))
+            except BaseException:  # a cancel or an error: what there is goes out of the box first; a failure of that is logged, never raised over the cause
+                await self._end_keeper(keeper)
+                await _always(self._close(rt, row, filled, session, state, quiet=True))
+                raise
+            await self._end_keeper(keeper)
+            await self._close(rt, row, filled, session, state)
         finally:
-            keeper.cancel()
-            await asyncio.gather(keeper, return_exceptions=True)
+            await self._end_keeper(keeper)
             writer.close()
-        await self._close(rt, row, filled, session, state)
         return result
 
-    async def _keep(self, project: Project, exp: int, box: Any, session: Session, state: dict[str, Any]) -> None:
-        """A snapshot of the results every `snapshot_s`, with the time and the cost so far, so that a killed process loses little."""
+    @staticmethod
+    async def _end_keeper(keeper: asyncio.Task[Any]) -> None:
+        keeper.cancel()
+        await asyncio.gather(keeper, return_exceptions=True)
+
+    async def _keep(self, project: Project, exp: int, box: Any, session: Session, state: dict[str, Any], commit: str | None = None) -> None:
+        """A snapshot of the results every `snapshot_s`, with the time and the cost so far, so that a killed process loses little. With
+        a `commit`, code makes the patch first, so that the snapshot holds the code's patch and never one the agent wrote."""
         while True:
             await asyncio.sleep(self.snapshot_s)
             try:
+                if commit:
+                    await self._patch(box, commit)
                 await self.collect(project, exp, box, end=False)
                 await asyncio.to_thread(save_state, project, exp, {**state, "seconds": session.used_s(), "open": round(session.estimate, 6)})
             except (lab_box.BoxError, OSError) as exc:
                 log.warning("lab explore %s: a snapshot failed: %s", exp, getattr(exc, "what", exc))
 
-    async def _close(self, rt: Any, row: LabExperimentRow, filled: Any, session: Session, state: dict[str, Any], cancelled: bool = False) -> None:
-        """The patch, then the results out of the box (every process in it ended), then the numbers. On a cancel a failure is logged,
-        never raised over the cancel."""
+    async def _close(self, rt: Any, row: LabExperimentRow, filled: Any, session: Session, state: dict[str, Any], quiet: bool = False) -> None:
+        """The patch, then the results out of the box (every process in it ended), then the numbers. When the agent was cancelled or
+        failed (`quiet`) a failure here is logged, never raised over the cause."""
         project, exp, box = rt.project, row.id or 0, filled.box
         try:
-            await self._patch(box, filled.commit)
+            if not await self._patch(box, filled.commit):
+                _note(state, NO_PATCH_NOTE)
             await self.collect(project, exp, box)
         except (lab_box.BoxError, OSError) as exc:
-            if not cancelled:
+            if not quiet:
                 raise
-            log.warning("lab explore %s: the results were not collected after a cancel: %s", exp, getattr(exc, "what", exc))
+            log.warning("lab explore %s: the results were not collected after the agent ended early: %s", exp, getattr(exc, "what", exc))
         finally:
             state["seconds"] = session.used_s()
             state["refused"] = int(state.get("refused") or 0) + len(box.log.refused)
@@ -402,34 +445,47 @@ class Explore:
             with contextlib.suppress(OSError):
                 await asyncio.to_thread(save_state, project, exp, state)
 
-    async def _patch(self, box: Any, commit: str) -> None:
-        """Code makes the patch of what changed in the repo, in the box (the agent never writes it). An empty file is no patch."""
+    async def _patch(self, box: Any, commit: str) -> bool:
+        """Code makes the patch of what changed in the repo, in the box (the agent never writes it). An empty file is no patch. False
+        when it could not be made: there is then no patch file."""
         try:
             answer = await box.call("run", {"command": PATCH_COMMAND.format(commit=commit), "timeout": 120})
         except lab_box.BoxError as exc:
             log.warning("the patch could not be made: %s", exc.what)
-            return
+            return False
         if not answer.get("ok") or answer.get("exit_code") not in (0, None):
             log.warning("the patch could not be made: %s", str(answer.get("output") or answer.get("error"))[:200])
+            return False
+        return True
 
-    def _after_cancel(self, rt: Any, row: LabExperimentRow, state: dict[str, Any]) -> None:
+    async def _after_cancel(self, rt: Any, row: LabExperimentRow, state: dict[str, Any]) -> None:
         """A cancel because the owner stopped the Explore: the outcome is written now, from what was collected. A shutdown or the Lab
         being turned off keeps only the files: the Explore goes on from them."""
-        exp = row.id or 0
+        await asyncio.to_thread(self._write_stopped, rt, row.id or 0, state)
+
+    def _write_stopped(self, rt: Any, exp: int, state: dict[str, Any]) -> None:
+        """The outcome of a stopped Explore, from the stored files. Only when it is stopped; the first outcome stays (`set_explore_result`).
+        A failure is logged: the loop tries again for a stopped Explore that has none. Runs in a thread."""
         try:
-            if lab.get_row(rt.engine, exp).state != "stopped":
+            row = lab.get_row(rt.engine, exp)
+            if row.state != "stopped":
                 return
-            state["end_reason"] = "it was stopped by the owner"
+            if not state.get("end_reason"):
+                state["end_reason"] = "it was stopped by the owner"
             save_state(rt.project, exp, state)
-            lab.set_explore_result(rt.engine, exp, self._outcome(rt.project, lab.get_row(rt.engine, exp), state))
+            lab.set_explore_result(rt.engine, exp, self._outcome(rt.project, row, state))
         except (lab.LabError, OSError) as exc:
             log.warning("lab explore %s: the outcome of a stopped Explore was not kept: %s", exp, getattr(exc, "message", exc))
 
-    def _keep_outcome(self, rt: Any, row: LabExperimentRow, state: dict[str, Any]) -> None:
+    async def _keep_outcome(self, rt: Any, row: LabExperimentRow, state: dict[str, Any]) -> None:
+        """The outcome of an Explore whose job failed. Whatever goes wrong is logged: the loop must not be stuck on it."""
         try:
-            lab.set_explore_result(rt.engine, row.id or 0, self._outcome(rt.project, row, state))
+            outcome = await asyncio.to_thread(self._outcome, rt.project, row, state)
+            lab.set_explore_result(rt.engine, row.id or 0, outcome)
         except lab.LabError as exc:
             log.warning("lab explore %s: the outcome was not kept: %s", row.id, exc.message)
+        except Exception:  # noqa: BLE001 - a report that cannot be built must not keep the Explore running for ever
+            log.exception("lab explore %s: the outcome could not be built", row.id)
 
     async def _ended(self, rt: Any, ctx: JobContext, row: LabExperimentRow, state: dict[str, Any], session: Session, result: Any) -> JobResult:
         """The agent returned: book what it cost, and either give the job back (the usage limit) or end the Explore with its outcome."""
@@ -471,7 +527,7 @@ class Explore:
         except (OSError, ValueError):
             pass
         return {
-            "report": checked.report, "end_reason": str(state.get("end_reason") or ""), "drafts": [d.view() for d in checked.drafts],
+            "report": checked.report, "end_reason": _end_text(state), "drafts": [d.view() for d in checked.drafts],
             "needs": checked.needs, "patch": checked.patch, "refused_calls": int(state.get("refused") or 0), "left_out": left,
             "files": sorted(f for f in files if f != lab_report.PATCH), "numbers_not_found": checked.marked, "sessions": int(state.get("sessions") or 0),
             "hours": round(float(state.get("seconds") or 0.0) / 3600, 3), "commit": state.get("commit"),
@@ -498,6 +554,18 @@ class Explore:
             "# Your task\n\nAnswer the question in `Data` by working in the box. Write /work/out/report.md early and keep it up to date."
         )
         return SYSTEM, prompt
+
+
+def _note(state: dict[str, Any], text: str) -> None:
+    notes = state.setdefault("notes", [])
+    if text not in notes:
+        notes.append(text)
+
+
+def _end_text(state: dict[str, Any]) -> str:
+    """Why it ended, and what went wrong on the way (a patch that did not apply)."""
+    notes = [n for n in state.get("notes") or [] if isinstance(n, str)]
+    return "; ".join([str(state.get("end_reason") or ""), *notes]).strip("; ")
 
 
 def _now() -> datetime:

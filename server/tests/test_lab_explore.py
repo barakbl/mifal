@@ -82,6 +82,7 @@ class StandInBox:
         self.patch = ""
         self.taken: list[bool] = []
         self.put_files: dict[str, str] = {}
+        self.apply_fails = False
 
     async def call(self, op: str, args: dict[str, Any]) -> dict[str, Any]:
         self.calls.append((op, args))
@@ -90,6 +91,13 @@ class StandInBox:
             path = str(args["path"])
             assert path.startswith("/work/out/"), path
             self.files[path.removeprefix("/work/out/")] = str(args["content"])
+        command = str(args.get("command"))
+        if op == "run" and command.startswith("cd /work/repo && git apply"):  # the earlier patch goes back into the repo
+            if self.apply_fails:
+                return {"ok": True, "output": "error: patch failed", "exit_code": 1}
+            self.patch = self.files.get("changes.patch", "")
+        if op == "run" and command.startswith("mv /work/out/changes.patch "):
+            self.files["changes-earlier.patch"] = self.files.pop("changes.patch")
         if op == "run" and "git diff" in str(args.get("command")):  # code's patch: an empty diff leaves no file
             if self.patch:
                 self.files["changes.patch"] = self.patch
@@ -162,10 +170,14 @@ class World:
         monkeypatch.setitem(lab.RUNNERS, ("explore", "planner"), self.explore)
         monkeypatch.setitem(lab.RUNNERS, ("trial", "planner"), lab_trial.PlannerTrial())
         self.held: dict[str, str] = {}
+        self.patches: list[str] = []  # the diff the repo of each opened box shows, in order
+        self.apply_fails = False
 
     @contextlib.asynccontextmanager
     async def open_box(self, project: Any, experiment: int, commit: str, runs: Any, say: Any):
         box = StandInBox()
+        box.patch = self.patches[len(self.boxes)] if len(self.boxes) < len(self.patches) else ""
+        box.apply_fails = self.apply_fails
         self.boxes.append(box)
         self.opened.append({"commit": commit, "runs": list(runs)})
         yield SimpleNamespace(
@@ -366,16 +378,19 @@ def test_a_shutdown_in_the_middle_keeps_the_files_and_the_next_start_goes_on_fro
 
 
 def test_a_session_a_killed_process_left_is_booked_at_its_estimate_before_the_job_runs_again(tmp_path, monkeypatch):
-    w = world(tmp_path, monkeypatch)
-    i = w.explore_row()
-    lab_explore.save_state(w.h.project, i, {"commit": w.base, "runs": [[3, 1]], "seconds": 600.0, "open": 0.7, "sessions": 1})
-    lab_budget.add_jobs(w.h.engine, i, [SimpleNamespace(key="explore", title="explore", max_usd=5.0, payload={})], NOON)  # type: ignore[list-item]
-    job = lab_budget.next_open(w.h.engine, i)
-    new, result = w.explore.resize(w.h.rt, w.row(i), job)
-    assert result is None and new == pytest.approx(5.0 - 0.7)
-    assert ledger(w) == [("booked", 0.7)] and lab_explore.load_state(w.h.project, i)["open"] is None
-    assert w.explore.resize(w.h.rt, w.row(i), job)[0] == pytest.approx(5.0 - 0.7)  # a second look books nothing more
-    assert ledger(w) == [("booked", 0.7)]
+    async def main():
+        w = world(tmp_path, monkeypatch)
+        i = w.explore_row()
+        lab_explore.save_state(w.h.project, i, {"commit": w.base, "runs": [[3, 1]], "seconds": 600.0, "open": 0.7, "sessions": 1})
+        lab_budget.add_jobs(w.h.engine, i, [SimpleNamespace(key="explore", title="explore", max_usd=5.0, payload={})], NOON)  # type: ignore[list-item]
+        job = lab_budget.next_open(w.h.engine, i)
+        new, result = await w.explore.resize(w.h.rt, w.row(i), job)
+        assert result is None and new == pytest.approx(5.0 - 0.7)
+        assert ledger(w) == [("booked", 0.7)] and lab_explore.load_state(w.h.project, i)["open"] is None
+        assert (await w.explore.resize(w.h.rt, w.row(i), job))[0] == pytest.approx(5.0 - 0.7)  # a second look books nothing more
+        assert ledger(w) == [("booked", 0.7)]
+
+    run(main())
 
 
 def test_four_hours_of_work_or_less_than_fifty_cents_left_drop_the_job_and_the_loop_ends_the_explore_with_the_files(tmp_path, monkeypatch):
@@ -841,3 +856,256 @@ def test_the_fake_agent_writes_a_report_and_a_draft_in_the_box(tmp_path):
         assert out.report.splitlines()[0] == FIRST
 
     run(main())
+
+
+# -- what the review of #1464 found ---------------------------------------------------------------------------------------------
+
+
+def test_stop_of_an_explore_that_waits_for_the_usage_limit_hands_over_the_files_of_the_first_session(tmp_path, monkeypatch):
+    async def main():
+        clock = type("C", (), {"at": NOON, "__call__": lambda self: self.at})()
+        w = world(tmp_path, monkeypatch, {
+            "files": {"report.md": GOOD_REPORT, "drafts/1.yaml": yaml.safe_dump(DRAFT)},
+            "result": AgentResult(status="usage_limited", error="limit", limit_until=NOON + timedelta(hours=3), cost_usd=0.6),
+        })
+        w.h.rt.usage_limit = UsageLimit(clock)
+        i = w.explore_row()
+        await w.h.rt.start()
+        await until(lambda: w.row(i).pause_code == "usage_limit", "the Lab waits for the limit")
+        assert json.loads(w.row(i).result_json) is None  # nothing is handed over while it waits
+        lab.stop(w.h.engine, REPO, i, "enough", "owner")
+        await until(lambda: json.loads(w.row(i).result_json or "null"), "the outcome of the stopped Explore")
+        await w.h.rt.stop()
+        out = w.result(i)
+        assert w.row(i).state == "stopped" and out["end_reason"] == "it was stopped by the owner"
+        assert "It read the run" in out["report"] and out["files"] == ["drafts/1.yaml", "report.md"]
+        assert out["drafts"][0]["ok"] and out["drafts"][0]["id"] and len(w.operator.requests) == 1  # no second session
+
+    run(main())
+
+
+def test_stop_between_a_restart_and_the_next_session_hands_over_the_files(tmp_path, monkeypatch):
+    async def main():
+        hold = asyncio.Event()
+        w = world(tmp_path, monkeypatch, {"files": {"report.md": GOOD_REPORT}, "hold": hold})
+        i = w.explore_row()
+        await w.h.rt.start()
+        await until(lambda: w.operator.reached.is_set(), "the agent works")
+        await w.h.rt.stop()  # a restart: the job goes back to open
+        lab.stop(w.h.engine, REPO, i, "enough", "owner")  # stopped before mifal is up again
+        assert json.loads(w.row(i).result_json) is None
+        w.h.rt = w.h.make_runtime()
+        w.h.rt.lab_clock = lambda: NOON
+        w.h.rt.ports.agents = w.operator  # type: ignore[assignment]
+        await w.h.rt.start()
+        await until(lambda: json.loads(w.row(i).result_json or "null"), "the outcome of the stopped Explore")
+        await w.h.rt.stop()
+        assert "It read the run" in w.result(i)["report"] and len(w.operator.requests) == 1  # the job did not run again
+
+    run(main())
+
+
+def test_a_stopped_explore_that_never_ran_gets_the_fixed_report_once(tmp_path, monkeypatch):
+    async def main():
+        w = world(tmp_path, monkeypatch)
+        i = w.explore_row()
+        lab.stop(w.h.engine, REPO, i, "changed my mind", "owner")
+        await w.h.rt.start()
+        await until(lambda: json.loads(w.row(i).result_json or "null"), "the outcome")
+        first = w.row(i).result_json
+        await w.h.rt.stop()
+        assert w.result(i)["report"] == f"{FIRST}\n\n{lab_report.NO_REPORT}\n" and lab.loop_rows(w.h.engine)[1] == []
+        assert w.row(i).result_json == first
+
+    run(main())
+
+
+def test_a_patch_of_the_first_session_stays_when_the_second_session_changes_no_code(tmp_path, monkeypatch):
+    async def main():
+        patch = "diff --git a/server/x.py b/server/x.py\n--- a/server/x.py\n+++ b/server/x.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"
+        clock = type("C", (), {"at": NOON, "__call__": lambda self: self.at})()
+        w = world(
+            tmp_path, monkeypatch,
+            {"files": {"notes.txt": "first\n"}, "result": AgentResult(status="usage_limited", error="limit", limit_until=NOON + timedelta(hours=3), cost_usd=0.6)},
+            {"files": {"report.md": GOOD_REPORT}},
+        )
+        w.patches = [patch]  # the first box's repo shows a change; the second one starts from a fresh copy
+        w.h.rt.usage_limit = UsageLimit(clock)
+        i = w.explore_row()
+        await w.h.rt.start()
+        await until(lambda: w.row(i).pause_code == "usage_limit", "the Lab waits for the limit")
+        clock.at = NOON + timedelta(hours=4)
+        assert w.h.rt.usage_limit.end()
+        await until(lambda: w.row(i).state == "counted", "the Explore goes on and is counted")
+        await w.h.rt.stop()
+        assert [c[1]["command"] for c in w.boxes[1].calls if c[0] == "run"][0] == lab_explore.APPLY_COMMAND  # the earlier patch goes back in
+        assert w.result(i)["patch"]["lines"] == 6 and lab_explore.patch_text(w.h.project, w.row(i)) == patch
+
+    run(main())
+
+
+def test_an_earlier_patch_that_does_not_apply_is_kept_apart_and_the_report_says_so(tmp_path, monkeypatch):
+    async def main():
+        patch = "diff --git a/server/x.py b/server/x.py\n--- a/server/x.py\n+++ b/server/x.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"
+        clock = type("C", (), {"at": NOON, "__call__": lambda self: self.at})()
+        w = world(
+            tmp_path, monkeypatch,
+            {"files": {"notes.txt": "first\n"}, "result": AgentResult(status="usage_limited", error="limit", limit_until=NOON + timedelta(hours=3), cost_usd=0.6)},
+            {"files": {"report.md": GOOD_REPORT}},
+        )
+        w.patches = [patch]
+        w.h.rt.usage_limit = UsageLimit(clock)
+        i = w.explore_row()
+        await w.h.rt.start()
+        await until(lambda: w.row(i).pause_code == "usage_limit", "the Lab waits for the limit")
+        w.apply_fails = True
+        clock.at = NOON + timedelta(hours=4)
+        assert w.h.rt.usage_limit.end()
+        await until(lambda: w.row(i).state == "counted", "the Explore goes on and is counted")
+        await w.h.rt.stop()
+        out = w.result(i)
+        assert "changes-earlier.patch" in out["files"] and "did not apply" in out["end_reason"] and out["patch"] is None
+
+    run(main())
+
+
+def test_a_session_that_fails_before_the_agent_runs_books_nothing_it_did_not_spend(tmp_path, monkeypatch):
+    async def main():
+        w = world(tmp_path, monkeypatch)
+
+        @contextlib.asynccontextmanager
+        async def broken(*a: Any):
+            raise lab_box.BoxError("Docker is not running", "start Docker")
+            yield
+
+        w.explore.open_box = broken
+        i = w.explore_row()
+        await w.h.rt.start()
+        await until(lambda: w.row(i).state == "stopped", "the Explore stops")
+        await w.h.rt.stop()
+        assert ("booked", 5.0) not in ledger(w) and sum(a for st, a in ledger(w) if st == "booked") == 0.0
+
+    run(main())
+
+
+class Crash(Operator):
+    async def run(self, req: AgentRequest, on_trace: Any) -> AgentResult:
+        await super().run(req, on_trace)
+        raise RuntimeError("the agent broke")
+
+
+def test_an_agent_that_writes_a_report_and_then_fails_still_hands_over_the_report_and_the_patch(tmp_path, monkeypatch):
+    async def main():
+        patch = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-1\n+2\n"
+        w = World(tmp_path, monkeypatch, Crash({"files": {"report.md": GOOD_REPORT}}))
+        w.patches = [patch]
+        i = w.explore_row()
+        await w.h.rt.start()
+        await until(lambda: json.loads(w.row(i).result_json or "null"), "the outcome of the failed Explore")
+        await w.h.rt.stop()
+        out = w.result(i)
+        assert "It read the run" in out["report"] and "the agent broke" in out["end_reason"] and out["patch"]["lines"] == 6
+        assert w.boxes[0].taken == [True]  # the results were read after every process in the box ended
+        assert lab_explore.load_state(w.h.project, i)["open"] is None  # the session was closed, not left open
+
+    run(main())
+
+
+def test_a_snapshot_asks_code_for_the_patch_before_it_reads_the_results(tmp_path, monkeypatch):
+    async def main():
+        w = world(tmp_path, monkeypatch)
+        i = w.explore_row()
+        box = StandInBox({"report.md": GOOD_REPORT, "changes.patch": "the agent's own idea\n"})
+        session = lab_explore.Session(lambda: 0.0, 0.0, 5.0, 5.0, lab_explore.MODEL)
+        w.explore.snapshot_s = 0.0
+        second = asyncio.Event()
+        n = []
+
+        async def collect_once(project: Any, exp: int, b: Any, *, end: bool = True) -> Any:
+            n.append(end)
+            if len(n) > 1:
+                second.set()
+                await asyncio.Event().wait()
+            return await lab_files.collect(project, exp, b, end=end)
+
+        w.explore.collect = collect_once
+        keeper = asyncio.get_running_loop().create_task(w.explore._keep(w.h.project, i, box, session, {"commit": w.base}, w.base))
+        await until(second.is_set, "the second snapshot starts")
+        keeper.cancel()
+        await asyncio.gather(keeper, return_exceptions=True)
+        assert "changes.patch" not in lab_files.stored_files(w.h.project, i)  # code's diff was empty: the agent's file did not stay
+
+    run(main())
+
+
+def test_the_patch_command_never_leaves_a_file_the_agent_wrote(tmp_path):
+    import subprocess
+
+    work = tmp_path / "work"
+    (work / "repo").mkdir(parents=True)
+    (work / "out").mkdir()
+    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x", "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"}
+
+    def sh(command: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["sh", "-c", command.replace("/work/", f"{work}/")], capture_output=True, text=True, env=env, check=False)
+
+    sh("cd /work/repo && git init -q && echo 1 > a.txt && git add a.txt && git commit -q -m one")
+    commit = sh("cd /work/repo && git rev-parse HEAD").stdout.strip()
+    patch = work / "out" / "changes.patch"
+    patch.write_text("the agent's own idea\n")
+    done = sh(lab_explore.PATCH_COMMAND.format(commit=commit))
+    assert done.returncode == 0 and not patch.exists()  # no change: no file
+    sh("cd /work/repo && echo 2 > a.txt && echo new > b.txt")
+    done = sh(lab_explore.PATCH_COMMAND.format(commit=commit))
+    assert done.returncode == 0 and "+2" in patch.read_text() and "b.txt" in patch.read_text()
+    sh("rm -rf /work/repo/.git")
+    patch.write_text("the agent's own idea\n")
+    done = sh(lab_explore.PATCH_COMMAND.format(commit=commit))
+    assert done.returncode != 0 and not patch.exists()  # git failed: the agent's file did not stay either
+
+
+# -- the report check: units, strange drafts and the work it may cost ---------------------------------------------------------------
+
+
+def test_a_number_with_a_unit_is_checked_by_its_digits_and_marked_after_the_unit(tmp_path, monkeypatch):
+    w = world(tmp_path, monkeypatch)
+    i = w.explore_row()
+    report = (
+        "## What it tried\n\n- The suite took 300s [out/notes.txt] and 12ms [out/notes.txt] and 4x [out/notes.txt].\n"
+        "- It took 900s [out/notes.txt] and 40ms with no file and 5x [out/notes.txt] and step3 and v2 and 3a.\n"
+    )
+    out = checked(w, i, {"report.md": report, "notes.txt": "it ran 300s, 12 ms, 4x\n"})
+    first, second = [ln for ln in out.report.splitlines() if ln.startswith("- ")]
+    assert first.count(lab_report.FROM_AGENT) == 3 and lab_report.NOT_FOUND not in first  # found, in a file the agent wrote
+    assert f"900s {lab_report.NOT_FOUND}" in second and f"40ms {lab_report.NOT_FOUND}" in second and f"5x {lab_report.NOT_FOUND}" in second
+    assert second.count(lab_report.NOT_FOUND) == 3  # step3, v2 and 3a are not numbers
+    assert out.marked == 3
+
+
+@pytest.mark.parametrize("text", ["question: x\n1: a\nfoo: b\n", "question: x\nwhen: 2026-13-01\n", "- 1\n- [2\n", "mode: trial\nchange: [1, 2]\n"])
+def test_a_draft_that_makes_the_loader_or_the_rules_raise_is_kept_as_text_with_the_reason(tmp_path, monkeypatch, text):
+    w = world(tmp_path, monkeypatch)
+    draft = lab_report.check_draft(text, w.h.project, REPO, 1)
+    assert draft.ok is False and draft.text == text and draft.reason
+
+
+def test_a_report_checks_a_bounded_number_of_numbers_and_files_and_marks_the_rest(tmp_path, monkeypatch):
+    monkeypatch.setattr(lab_report, "MAX_NUMBERS", 2)
+    monkeypatch.setattr(lab_report, "MAX_FILES", 1)
+    reads: list[str] = []
+
+    def read(path: str) -> tuple[str, bool]:
+        reads.append(path)
+        return "1 2 3 4 5", True
+
+    text, marked = lab_report.check_text("1 2 3 4 [a/x] and 5 [b/y]\n", read)
+    assert marked == 3 and text.count(lab_report.NOT_FOUND) == 3  # the numbers past the cap are marked, not skipped
+    text, marked = lab_report.check_text("1 [a/x]\n2 [b/y]\n", read)
+    assert marked == 1 and "b/y" not in reads  # a second distinct file is not read
+
+
+def test_a_long_report_is_cut_for_the_check_and_says_so(monkeypatch):
+    monkeypatch.setattr(lab_report, "MAX_REPORT_CHARS", 100)
+    raw = "## What it tried\n\n" + "word " * 100
+    report, _ = lab_report.build_report(raw, lambda p: None, [])
+    assert "was not checked" in report
