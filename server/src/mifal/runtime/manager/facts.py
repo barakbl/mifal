@@ -221,7 +221,7 @@ def process_lines(rt: Runtime, record: RunRecord, step: StepRecord) -> list[str]
 class StepWait:
     """What a running step waits for, and whether the wait is progressing (the one seam to replace when #472 lands)."""
 
-    kind: str  # "baseline" | "slot"
+    kind: str  # "baseline" | "slot" | "main"
     since: str | None = None
     sha: str | None = None
     ahead: int | None = None
@@ -230,7 +230,8 @@ class StepWait:
     over_limit: bool = False
 
     def text(self) -> str:
-        what = f"the baseline of the base branch ({self.sha})" if self.kind == "baseline" else "a check slot"
+        what = {"baseline": f"the baseline of the base branch ({self.sha})",
+                "main": f"the base branch to lose a failure it has too ({self.sha})"}.get(self.kind, "a check slot")
         extra = f", {self.ahead} check(s) ahead in the queue" if self.ahead is not None else ""
         state = "stalled" if not self.moving else "progressing"
         return (f"The step is waiting for {what}{extra}; since {self.since or 'unknown'}; "
@@ -245,6 +246,11 @@ def _declared_wait(rt: Runtime, step: StepRecord, now: datetime) -> StepWait:
     assert w is not None
     since = _when(w.since)
     waited = max(0.0, (now - since).total_seconds()) if since is not None else 0.0
+    if w.kind == "main":  # #1507: the CI step waits for main at most 2 h per run, and polls every minute
+        from ..ci_main import WAIT_MAX_S
+
+        return StepWait("main", since=w.since, sha=w.sha, progress="main has the same failure as the PR",
+                        moving=waited < WAIT_MAX_S + 300.0, over_limit=waited >= WAIT_MAX_S + 300.0)
     limit_s = load_settings(rt.project).baseline_timeout_min * 60.0 + 300.0  # the step stops the wait itself at the limit
     snap = progress.snapshot(rt.project.root, BASELINE_TICKET, 0, w.sha) or {}
     since_move = _age_s(snap.get("last_move_at"), now)

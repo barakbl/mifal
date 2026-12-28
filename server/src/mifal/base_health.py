@@ -90,14 +90,15 @@ def _base_checks(hub: GitHub, checks: list[GhCheck]) -> list[GhCheck]:
     return kept
 
 
-def _read(hub: GitHub, branch: str | None = None) -> tuple[BaseHealth, int | None, bool, list[GhCheck]]:
+def _read(hub: GitHub, branch: str | None = None) -> tuple[BaseHealth, int | None, bool, list[GhCheck], list[GhCheck]]:
     """`read`, the workflow run of the head's checks whatever their state (the test times come from it), whether a
-    counted check is still pending, and the counted checks (the job times come from them)."""
+    counted check is still pending, and the counted checks (the job times come from them), and the head's checks with the nightly runs' too (`main_failures`)."""
     from . import merge_ci
 
     branch = branch or hub.default_branch()
     sha = hub.get_ref_sha(branch)
-    checks = _base_checks(hub, mm.counted(hub.list_checks(sha)))
+    everything = hub.list_checks(sha)
+    checks = _base_checks(hub, mm.counted(everything))
     failed = [c for c in checks if c.state == "failure"]
     pending = any(c.state == "pending" for c in checks)
     if failed:
@@ -113,7 +114,7 @@ def _read(hub: GitHub, branch: str | None = None) -> tuple[BaseHealth, int | Non
     m = _RUN_URL.match(url)
     health = BaseHealth(sha=sha, short_sha=sha[:7], branch=branch, state=state, checks_failed=[c.name for c in failed],
                         run_id=run_id, run_url=m.group(1) if m else url)
-    return health, any_run_id, pending, checks
+    return health, any_run_id, pending, checks, everything
 
 
 def _update(engine: Engine, sha: str, **fields: Any) -> dict[str, Any]:
@@ -151,10 +152,11 @@ def evaluate(hub: GitHub, engine: Engine, rules: MergeRules) -> BaseHealth:
     """Read the base, save the snapshot and decide `paused`. Raises GitHubError. A red head whose run has completed is
     rerun (up to `base_rerun_limit` times, only when GitHub accepted it); green after a rerun records the failing tests
     as flakes; red after the reruns stays paused unless every failing test is known flaky."""
-    from . import flaky, flaky_guard
+    from . import flaky, flaky_guard, main_failures
 
-    health, any_run_id, pending, checks = _read(hub)
+    health, any_run_id, pending, checks, everything = _read(hub)
     sha = health.sha
+    main_failures.note(hub, engine, health.branch, sha, everything)  # #1507: before a rerun erases the failure of this attempt
     mine = dict(_load(engine)["commits"].get(sha) or {})
     complete = health.state == "red" and not pending and health.run_id is not None
     if mine.get("awaiting"):
@@ -250,7 +252,7 @@ def rerun_now(hub: GitHub, engine: Engine) -> BaseHealth:
     red and complete, GitHubError when GitHub refuses."""
     from . import merge_ci
 
-    health, _, pending, _ = _read(hub)
+    health, _, pending, _, _ = _read(hub)
     if health.state != "red" or health.run_id is None:
         raise NotRed("main is not red at that commit any more.")
     if pending:

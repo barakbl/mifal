@@ -441,6 +441,10 @@ class Git(Protocol):
 
     def fetch(self, branch: str) -> None: ...
 
+    def recent_first_parent(self, ref: str, limit: int) -> list[tuple[str, str, str]]:
+        """The newest `limit` first-parent commits of `ref` as (sha, committed-at ISO, subject), newest first."""
+        ...
+
     def rev_parse(self, ref: str, cwd: Path | None = None) -> str: ...
 
     def save_ref(self, sha: str, ref: str) -> None:

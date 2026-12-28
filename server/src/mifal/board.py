@@ -353,6 +353,8 @@ def _row_risk(row: RunRow) -> Risk | None:
 
 
 def _ci_line(step: StepRecord) -> str:
+    if step.waiting_on is not None and step.waiting_on.kind == "main":
+        return "Waiting for main: it has the same failure"
     done, total = (step.ci_checks + [0, 0])[:2]
     text = f"Waiting for CI, {done} of {total}" if total else "Waiting for CI to start"
     return text + (" · re-ran the failed jobs" if step.ci_reran else "")

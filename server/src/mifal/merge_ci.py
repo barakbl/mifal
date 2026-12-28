@@ -133,19 +133,27 @@ def _left_out_promises(engine: Any, number: int, worktree: Any = None) -> list[A
 
 
 async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None = None) -> ReportRead:
+    """`read_report_sync` on a worker thread."""
+    return await asyncio.to_thread(read_report_sync, hub, head, prior_failed)
+
+
+def read_report_sync(
+    hub: Any, head: str, prior_failed: dict[str, Any] | None = None, checks: list[GhCheck] | None = None,
+) -> ReportRead:
     """Read the CI run of `head`: the failing tests (the JUnit report; the failed jobs' log when there is none), the tests
     that failed and then passed, and an excerpt. Shared by the merge stage's `CiRecovery.scan` and the `ci` step of a run
     (#393). `prior_failed`: the tests that failed on this head before (one that passes now is a rerun's flake).
+    `checks`: read only these checks of the commit (#1507: one run of main), not all of its counted checks.
     Raises `GitHubError` when GitHub cannot be read."""
     prior = prior_failed or {}
     scan = CiScan()
-    checks = mm.counted(await asyncio.to_thread(hub.list_checks, head))
+    checks = mm.counted(hub.list_checks(head)) if checks is None else checks
     scan.run_id, scan.run_url = run_id_of(checks)
     scan.job = ", ".join(c.name for c in checks if c.state == "failure")
     out = ReportRead(scan)
     if scan.run_id is None:
         return out
-    report = await asyncio.to_thread(hub.run_report, scan.run_id, TEST_REPORT)
+    report = hub.run_report(scan.run_id, TEST_REPORT)
     out.report = report
     text = ""
     results = None
@@ -156,7 +164,7 @@ async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None =
             log.warning("merge: the JUnit report of run %s is unreadable: %s", scan.run_id, exc)
     if results is not None and any(r.flaky for r in results):
         try:
-            out.retried = junit.parse_rerun_text(await asyncio.to_thread(hub.run_report, scan.run_id, RERUN_TEXT))
+            out.retried = junit.parse_rerun_text(hub.run_report(scan.run_id, RERUN_TEXT))
         except Exception:  # noqa: BLE001 - the text is a bonus: a flake is recorded without it
             log.exception("merge: could not read the retried-attempt text of run %s", scan.run_id)
     if results is not None:
@@ -174,7 +182,7 @@ async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None =
     if scan.job:
         # no usable report: the failed jobs' log says which tests failed. With a report (it holds the server shards
         # only), the log adds the tests of jobs it does not cover: a failing vitest job has no JUnit (#849)
-        log_text = await asyncio.to_thread(hub.failed_job_log, scan.run_id)
+        log_text = hub.failed_job_log(scan.run_id)
         out.error = (log_text or "")[-ERROR_TAIL:]
         out.unreadable_jobs = junit.unreadable_jobs(log_text or "")
         out.step_tail = junit.failed_step_text(log_text or "")[-ERROR_TAIL:]

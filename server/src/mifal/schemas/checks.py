@@ -57,7 +57,7 @@ class CheckRunResult(CheckResult):
 class WaitingOn(BaseModel):
     """#472: what a running step waits for (`StepRecord.waiting_on`), with the live counts of the baseline run."""
 
-    kind: Literal["baseline", "slot"]
+    kind: Literal["baseline", "slot", "main"]
     sha: str = ""
     since: str = ""
     ahead: int | None = None

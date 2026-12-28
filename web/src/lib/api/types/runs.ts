@@ -349,7 +349,7 @@ export interface TraceEntry {
 /** #303: the live state of a running test step (in memory on the server, sent as `progress` events, never stored) */
 /** #472: what a running step waits for; `ahead` set = the baseline run itself waits for a test slot */
 export interface WaitingOn {
-  kind: 'baseline' | 'slot'
+  kind: 'baseline' | 'slot' | 'main'
   sha: string
   since: string
   ahead?: number | null

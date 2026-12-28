@@ -474,3 +474,14 @@ def test_a_card_in_a_hidden_column_brings_the_column_back(project, engine, runti
     assert "node:n_tests" in {c.id for c in board.columns}
     assert cards_by_number(board)[31].column == "node:n_tests"
     assert next(c for c in board.columns if c.id == "node:n_tests").count == 1
+
+
+def test_the_card_of_a_ci_step_that_waits_for_main_says_so():
+    from mifal.board import _ci_line
+    from mifal.schemas import StepRecord, WaitingOn
+
+    ci = StepRecord(id="09-ci", index=9, node_id="ci", node_type="check", node_name="GitHub CI", check_kind="ci", status="running",
+                    ci_checks=[3, 3])
+    assert _ci_line(ci) == "Waiting for CI, 3 of 3"
+    ci.waiting_on = WaitingOn(kind="main", sha="7aec988", since="2026-12-26T10:00:00+00:00")
+    assert _ci_line(ci) == "Waiting for main: it has the same failure"
