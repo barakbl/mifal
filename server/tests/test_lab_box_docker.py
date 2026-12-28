@@ -17,9 +17,12 @@ import pytest
 from engine_stubs import wait_for_sync
 from runner_helpers import Collector, agent_request
 
-from mifal import lab_box, lab_tools, lab_try
+from lab_helpers import commit, git, make_repo
+from mifal import lab_box, lab_copy, lab_files, lab_tools, lab_try
+from mifal.config import Project
 from mifal.lab_box import Box, BoxLocked
 from mifal.runtime.agent_fake import FakeAgentRunner
+from mifal.runtime.paths import RuntimePaths
 
 pytestmark = pytest.mark.timeout(300)
 
@@ -400,3 +403,231 @@ def test_a_fake_agent_asking_for_the_hosts_shell_is_refused_and_counted_with_a_r
     assert run(go()) == ["Bash"]
     assert not canary.exists()  # neither the refused `Bash` nor the box's `touch` (a path that is not in the box) wrote on the host
     assert gone("t-fakeshell")
+
+
+# ---- files in and results out (#1463) ----
+
+TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" * 2
+
+
+class Past:
+    """A repo with a start commit, a later commit that only exists as an object, and a past run of ticket 9 with a secret in it."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.repo = make_repo(tmp_path / "real")
+        commit(self.repo, {"server/a.py": "a = 1\n"}, "start (#1)")
+        self.start = git(self.repo, "rev-parse", "HEAD")
+        self.later = commit(self.repo, {"server/answer.py": "the answer\n"}, "Merge the fix (#2)")
+        git(self.repo, "reset", "-q", "--hard", self.start)
+        run_dir = self.repo / ".mifal" / "runtime" / "9" / "runs" / "1"
+        run_dir.mkdir(parents=True)
+        (run_dir / "run.json").write_text(f'{{"note": "key {TOKEN}"}}\n')
+        (run_dir / ".env").write_text("A=1\n")
+        self.project = Project(root=self.repo, config={})
+        self.base = tmp_path / "copies"
+
+    def open(self, experiment: int, **kwargs: Any) -> Any:
+        return lab_files.open_box(self.project, experiment, self.start, [lab_files.RunRef(9, 1)], base=self.base, **kwargs)
+
+    def leftovers(self) -> list[str]:
+        return sorted(p.name for p in self.base.iterdir()) if self.base.exists() else []
+
+
+@pytest.fixture
+def past(tmp_path: Path) -> Past:
+    return Past(tmp_path)
+
+
+def test_a_repo_copy_and_a_past_run_arrive_and_a_result_comes_out(past: Past) -> None:
+    async def go() -> lab_files.Collected:
+        async with past.open(9101) as filled:
+            box = filled.box
+            assert past.leftovers() == []  # the copy on the host is gone while the box is alive
+            first = await tool(box, "run", command="cd /work/repo && git log --format=%H && git status --porcelain && git remote")
+            assert first["exit_code"] == 0 and first["output"].split() == [past.start, git(past.repo, "rev-parse", f"{past.start}^")]
+            later = await tool(box, "run", command=f"cd /work/repo && git cat-file -e {past.later}")
+            assert later["exit_code"] != 0  # the merge commit of a later ticket cannot be found
+            assert (await tool(box, "run", command=f"cd /work/repo && git log --all --format=%H | grep -c {past.later}"))["output"].strip() == "0"
+            run_file = await tool(box, "read", path="/work/runs/9/1/run.json")
+            assert TOKEN not in run_file["output"] and "«redacted»" in run_file["output"]
+            assert (await tool(box, "run", command="ls -A /work/runs/9/1"))["output"].split() == ["run.json"]  # the .env stayed out
+            assert (await tool(box, "run", command="test -d /work/out && ls -A /work/out | wc -l"))["output"].strip() == "0"
+            await tool(box, "write", path="/work/out/report.md", content=f"found {TOKEN}\n")
+            return await lab_files.collect(past.project, 9101, box)
+
+    got = run(go())
+    assert got.files == ["report.md"] and TOKEN not in (got.folder / "files" / "report.md").read_text()
+    assert got.folder == RuntimePaths(past.project).lab_dir(9101) / "results"
+    assert {i["path"] for i in json.loads((RuntimePaths(past.project).lab_dir(9101) / "inputs.json").read_text())["left_out"]} == {"runs/9/1/.env"}
+    assert gone("9101") and past.leftovers() == []
+
+
+HOSTILE_COMMAND = (
+    "cd /work/out && echo good > good.txt && ln -s /etc/passwd link.txt && mkfifo pipe.txt && truncate -s 10G sparse.bin "
+    "&& mkdir -p sub && echo nested > sub/n.txt && echo 'password=hunter2 " + TOKEN + "' > token.txt "
+    "&& (while :; do echo more >> grow.txt; sleep 0.05; done) >/dev/null 2>&1 &"
+)
+
+
+def test_hostile_results_made_in_a_real_box_write_nothing_outside_the_experiment_folder(past: Past, tmp_path: Path) -> None:
+    async def go() -> lab_files.Collected:
+        async with past.open(9102) as filled:
+            assert (await tool(filled.box, "run", command=HOSTILE_COMMAND))["exit_code"] == 0
+            return await lab_files.collect(past.project, 9102, filled.box)
+
+    host_before = {p for p in tmp_path.rglob("*") if "copies" not in p.parts}
+    got = run(go())
+    assert "good.txt" in got.files and "sub/n.txt" in got.files and "token.txt" in got.files
+    for bad in ("link.txt", "pipe.txt", "sparse.bin"):
+        assert bad not in got.files and bad in {i["path"] for i in got.left_out}, bad
+    assert TOKEN not in (got.folder / "files" / "token.txt").read_text()
+    grown = got.folder / "files" / "grow.txt"  # what a process wrote until it was ended: a plain, finished file
+    assert not grown.exists() or grown.is_file()
+    inside = {p for p in tmp_path.rglob("*") if "copies" not in p.parts} - host_before
+    lab = RuntimePaths(past.project).lab_dir(9102)
+    assert all(lab == p or lab in p.parents or p in lab.parents for p in inside), inside
+    assert gone("9102")
+
+
+def test_more_than_200_result_files_keep_200_and_list_the_rest(past: Past) -> None:
+    async def go() -> lab_files.Collected:
+        async with past.open(9103) as filled:
+            await tool(filled.box, "run", command="cd /work/out && for i in $(seq -w 1 230); do echo x > f$i.txt; done")
+            return await lab_files.collect(past.project, 9103, filled.box)
+
+    got = run(go())
+    assert len(got.files) == 200 and got.files[-1] == "f200.txt"
+    assert [i["why"] for i in got.left_out] == ["over 200 files"] * 30 and got.more == 0
+
+
+def test_a_repo_that_does_not_fit_is_refused_with_both_numbers_before_a_box_is_made(past: Past, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lab_box, "WORK_BYTES", lab_box.WORK_RESERVE_BYTES + 100 * 1024)
+    with pytest.raises(lab_box.BoxError) as caught:
+        run(past.open(9104).__aenter__())
+    assert "needs " in caught.value.what and "has room for" in caught.value.what and caught.value.next
+    assert left("9104") == [] and past.leftovers() == []
+
+
+def test_the_box_has_the_hard_limits_and_a_four_hour_life() -> None:
+    async def go() -> tuple[list[str], dict[str, Any]]:
+        async with Box.open("t-limits") as box:
+            record = await lab_box._inspect(box.id)
+            assert record is not None
+            df = await tool(box, "run", command="df -B1 /work /tmp | tail -2 | awk '{print $2}'")
+            return df["output"].split(), record
+
+    sizes, record = run(go())
+    assert sizes == [str(lab_box.WORK_BYTES), str(lab_box.TMP_BYTES)]
+    assert record["Config"]["Cmd"] == [str(4 * 3600), "cat"] and lab_box.MAX_LIFE_S == 4 * 3600
+    assert lab_box.rule_breaks(record, run(lab_box._image_env())) == []  # the sizes are read back on the container Docker made
+    assert gone("t-limits")
+
+
+def test_a_box_that_is_full_says_so_and_is_removed(past: Past, monkeypatch: pytest.MonkeyPatch) -> None:
+    # a box whose /work is smaller than the copy: the estimate fits (patched room), the real folder does not
+    monkeypatch.setattr(lab_files, "room", lambda: 10 * 1024**3)
+    monkeypatch.setattr(lab_box, "WORK_BYTES", 16 * 1024)
+    with pytest.raises(lab_box.BoxError) as caught:
+        run(past.open(9105).__aenter__())
+    assert "did not fit" in caught.value.what and caught.value.next
+    assert gone("9105") and past.leftovers() == []
+
+
+def test_success_failure_and_stop_leave_no_box_and_no_copy(past: Past) -> None:
+    async def ok() -> None:
+        async with past.open(9110):
+            pass
+
+    run(ok())
+    assert gone("9110") and past.leftovers() == []
+
+    async def fails() -> None:
+        async with past.open(9111):
+            raise RuntimeError("the agent step failed")
+
+    with pytest.raises(RuntimeError):
+        run(fails())
+    assert gone("9111") and past.leftovers() == []
+
+    async def stopped() -> None:
+        started = asyncio.Event()
+
+        async def work() -> None:
+            async with past.open(9112) as filled:
+                started.set()
+                await tool(filled.box, "run", command="sleep 300", timeout=300)
+
+        task = asyncio.ensure_future(work())
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    run(stopped())
+    assert gone("9112") and past.leftovers() == []
+
+
+def test_a_container_without_the_labs_label_is_never_touched_by_a_run(past: Past) -> None:
+    other = subprocess.run(
+        ["docker", "create", "--name", "mifal-test-1463-other", "--pull", "never", lab_box.IMAGE, "true"], capture_output=True, text=True, check=False,
+    )
+    assert other.returncode == 0, other.stderr
+    try:
+        async def go() -> None:
+            async with past.open(9113):
+                pass
+
+        run(go())
+        assert gone("9113")
+        listed = subprocess.run(["docker", "ps", "-a", "-q", "--filter", "name=mifal-test-1463-other"], capture_output=True, text=True, check=False)
+        assert listed.stdout.strip() != ""
+    finally:
+        subprocess.run(["docker", "rm", "-f", "mifal-test-1463-other"], capture_output=True, check=False)
+
+
+KILLED = """
+import asyncio, sys
+from pathlib import Path
+from mifal import lab_box, lab_files
+from mifal.config import Project
+
+repo, experiment, where = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+
+async def stuck(self, tar):
+    print("filling", flush=True)  # the copy is made, the box is up, the files are on their way
+    await asyncio.Event().wait()
+
+async def main():
+    if where == "filling":
+        lab_box.Box.put = stuck
+    async with lab_files.open_box(Project(root=Path(repo), config={}), experiment, "HEAD", []):
+        print("inside", flush=True)
+        await asyncio.Event().wait()
+
+asyncio.run(main())
+"""
+
+
+@pytest.mark.parametrize("where", ["filling", "inside"])
+def test_a_kill_of_mifal_leaves_no_box_and_no_copy_after_the_next_clean_up(past: Past, tmp_path: Path, where: str) -> None:
+    scratch = tmp_path / "tmp"
+    scratch.mkdir()
+    experiment = 9120 if where == "filling" else 9121
+    child = subprocess.Popen(
+        [sys.executable, "-c", KILLED, str(past.repo), str(experiment), where], stdout=subprocess.PIPE, text=True,
+        env={**os.environ, "TMPDIR": str(scratch)},
+    )
+    try:
+        assert child.stdout is not None
+        assert child.stdout.readline().strip() == ("filling" if where == "filling" else "inside")
+        if where == "filling":
+            assert [p.name for p in scratch.iterdir()]  # the copy is on the host while the files go in
+        child.send_signal(signal.SIGKILL)  # no `finally`: the box goes because mifal's pipe closed
+        child.wait(timeout=30)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=30)
+    assert gone(str(experiment))
+    lab_copy.clean_up(scratch)  # what the next start of mifal (or the next box) does
+    assert [p.name for p in scratch.iterdir()] == []

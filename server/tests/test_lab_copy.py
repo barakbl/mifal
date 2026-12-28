@@ -275,6 +275,23 @@ def test_the_server_cleans_up_left_over_copies_only_while_the_toggle_is_on(monke
     run(hub._clean_lab_copies())  # a failure never blocks the start
 
 
+def test_the_server_also_cleans_the_staging_folders_of_every_registered_repo(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from mifal import features, lab, lab_files
+    from mifal.home import Home, home_dir
+    from mifal.hub import Hub
+
+    seen: list[Path] = []
+    monkeypatch.setattr(lab_copy, "clean_up", lambda base=None: [])
+    monkeypatch.setattr(lab_files, "clean_incoming", lambda root: seen.append(root) or [])
+    hub = Hub(Home(home_dir()), background=False)
+    monkeypatch.setattr(hub, "_rows", lambda: [SimpleNamespace(path=str(tmp_path / "a")), SimpleNamespace(path=str(tmp_path / "b"))])
+    features.set_feature(Home(home_dir()), lab.TOGGLE, "on", by="test")
+    run(hub._clean_lab_copies())
+    assert seen == [tmp_path / "a" / ".mifal" / "runtime", tmp_path / "b" / ".mifal" / "runtime"]
+
+
 def test_a_project_root_with_a_space_is_replaced_whole(tmp_path):
     root = tmp_path / "My Projects" / "repo"
     copy, step = Path("/tmp/mifal-lab-x/repo"), Path("/tmp/mifal-lab-x/step")

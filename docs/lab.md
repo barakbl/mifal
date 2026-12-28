@@ -791,16 +791,16 @@ runs in it. A missing field counts as broken.
 | not root, no capability, no new privileges | `--user 10001:10001` (the box's main process) and `1000:1000` (every tool call), `--cap-drop ALL`, `no-new-privileges` |
 | at most 4 CPUs, 4 GB of memory, no swap | `--cpus 4`, `--memory 4g`, `--memory-swap 4g` |
 | a limit on processes | `--pids-limit 512` (where Docker supports it) |
-| a limit on disk | the image is read-only; `/work` (1 GB) and `/tmp` (512 MB) are in memory and count against the 4 GB |
+| a limit on disk | the image is read-only; `/work` (2 GB) and `/tmp` (512 MB) are in memory (`size=` in bytes, a hard limit on every Docker setup), and 4 GB of memory is the box's own limit. The sizes are read back on the created container like every rule |
 | no variable of the host | no `-e` from the host; only `HOME=/tmp` and the proxy names, empty (the Docker client would copy its own proxies in otherwise); the `docker` command itself gets only `PATH`, `HOME`, `USER`, `TMPDIR`, `SSH_AUTH_SOCK` and `DOCKER_*` |
 | one empty working folder | `/work` |
 | the Lab's label | `mifal.lab=1`, `mifal.lab.experiment`, `mifal.lab.host`, `mifal.lab.pid` |
 
 **Nothing is left behind.** Removing and cleaning up touch only containers with the Lab's label (read again on the container
-before `docker rm -f`); an unlabelled container is never touched. The box's main process is `timeout 7200 cat` and mifal holds the
+before `docker rm -f`); an unlabelled container is never touched. The box's main process is `timeout 14400 cat` (a box lives at most 4 hours) and mifal holds the
 stdin of `docker start -ai`: if mifal is killed (even `kill -9`) the pipe closes, `cat` ends and `--rm` removes the container. A
 box that was created and never started, or whose mifal is gone, is removed by the sweep at the next start (a box of a live mifal on
-this host, younger than 2 h, is left alone). Success, failure, Stop and Ctrl-C all remove the box.
+this host, younger than 4 h, the age a box may reach, is left alone). Success, failure, Stop and Ctrl-C all remove the box.
 
 ### The tools
 
@@ -856,7 +856,65 @@ Run `mifal lab try-box --check-only`, then `mifal lab try-box` once, and look at
 5. **The cost**: a small task, so a few cents; far above that means the loop, not the task, is the problem.
 6. **The trace** (`trace.jsonl`): that the model used only `mcp__box__*` tools.
 7. **Nothing is left behind**: `docker ps -a --filter label=mifal.lab` is empty after a normal run, after Ctrl-C and after `kill -9` of mifal (wait a moment after the kill).
-8. The limits you will hit: `/work` lives in memory (1 GB, counted against the 4 GB), there is no network (no `git clone`, no `npm install`), and this is not yet a place to run mifal's own checkout.
+8. The limits you will hit: `/work` lives in memory (2 GB, counted against the 4 GB), there is no network (no `git clone`, no `npm install`), and no package is installed (bash, git, python and node only). The repo and past runs now go in, and results come out: see "Files in and out".
+
+## Files in and out (#1463)
+
+The box is filled before an agent starts, and emptied by mifal at the end. Both go through the Docker client (`docker exec -i ... tar`),
+never a shared folder: `docker cp` cannot reach `/work` because it is in memory. Code is `lab_files.py` (`open_box`, `collect`); there is no
+command yet: the Explore agent of #1464 is the first caller. Collected files are **never run or applied by mifal**.
+
+### What goes in (`lab_files.open_box`)
+
+Before the box exists, in this order: Docker is asked for (missing or not running ends here, before any copy), the Lab's left-over
+copies and staging folders are cleaned, the commit and the runs are checked, the copy is made and measured. Then the box is made
+and checked, one tar is streamed into `/work`, and **the temporary copy on the host is removed before the agent starts** (a box may
+live 4 hours; a kill of mifal while filling is cleaned by the Lab's mark at the next start or box).
+
+| Where in the box | What |
+|---|---|
+| `/work/repo` | a clean copy of the repo at the chosen commit (`lab_copy`): the commit's history and nothing newer, no remote, no `alternates`, one branch `explore`. `git log`, `git status` and `git diff` work. The merge commit of a later ticket cannot be found. The repo's own files are not redacted (it must stay a true git repo), and the box has no network |
+| `/work/runs/<ticket>/<run>/` | a copy of each named past run (its `run.json`, steps, events), from the run's own folder only, never the ticket's worktree. Text is redacted with the redaction mifal already uses (the repo's allowed variables included) |
+| `/work/out` | empty: the one folder for the results |
+
+Left out of the past runs, and listed with the reason (`inputs.json`, and in the answer): a link, a file that is not a regular file, a
+secret file (`.env`, `*.pem`, `*.key`, `id_rsa`, ...), a file over 20 MB, and a file that is not UTF-8 text or has a NUL byte (secrets cannot
+be removed from it). Every file in the box belongs to 1000:1000. `.mifal/runtime/_lab/<experiment>/inputs.json` says what went in
+(commit, runs, number of files, what was left out).
+
+### Room and time
+
+`/work` is 2 GB in memory; 512 MB of it stay free for the agent's work, so the copy of the repo and the runs may take **1.5 GB** (a
+repo with its history of 350 MB fits). The copy is measured first (every file rounded up to 4 KB). A copy that does not fit is
+refused **before any box is made**, with both numbers: `error: the copy of the repo and the past runs needs 1.9 GB, and the box has room
+for 1.5 GB. next: name fewer past runs, or explore a smaller repo; ...`. A copy that still fills the box (`No space left`) gives the same
+kind of error. A box lives at most 4 hours (`timeout 14400`); the sweep treats a box younger than that as alive. Results must be
+collected before the 4 hours end.
+
+### What comes out (`lab_files.collect`)
+
+1. mifal ends every process in the box (the answer must say it succeeded), then the helper writes the regular files of `/work/out` as
+   one tar on its standard output.
+2. **The host treats that tar as hostile** (the helper runs as the agent's own user): it never extracts it. `read_results` reads
+   every member again with `tarfile` and takes only: regular files (no link, hard link, device, pipe or sparse member); a name that
+   is relative, has no empty, `.` or `..` part, no backslash or control character, at most 200 characters and 10 parts, is not a secret
+   file name, has no secret in it, and does not clash with another name (case and Unicode form ignored; a file against a folder
+   too); text only; **at most 200 files and 50 MB in all** (the larger of the raw and the redacted size). Secrets are removed with the same redaction.
+3. A file that does not fit the limits is left out and listed with the reason; smaller files after it are still taken (first the files of
+   the top folder, then by name). A tar that is cut off keeps the good files before the break and says so.
+4. mifal writes new files itself (`O_EXCL`, no link followed, mode 0600) into a staging folder `.incoming-<pid>-...` in the experiment's
+   folder and renames it once to **`.mifal/runtime/_lab/<experiment>/results/`** (`files/` and `manifest.json` with the files, what was left
+   out, and the time). A second collection of the same experiment replaces the first. A link at `_lab` or in the experiment's folder is refused.
+
+### Nothing is left behind
+
+After success, failure, Stop and a kill of mifal: no container with the Lab's label (the box dies with mifal's pipe; the sweep covers the
+rest), no temporary copy (removed before the agent starts; after a kill, `clean_up` at the next start) and no staging folder
+(`clean_incoming`, also at the start of the server). Containers without the Lab's label are never touched.
+
+Tests: `test_lab_box_files.py` (no Docker: hostile tars, the helper's `pack`, storing, going in on a stand-in box) and the Docker tests
+of `test_lab_box_docker.py` (job `lab-box`: a repo copy and a past run arrive, the merge commit of a later ticket is not there, a
+result comes out, hostile results made in a real box, and no container or copy after success, failure, Stop and a kill).
 
 ## On the Attention page (#1424)
 
@@ -864,6 +922,6 @@ An experiment that waits for approval, or has a verdict and no decision (a count
 
 ## Not in this part
 
-Internet for the box, more than one box, mifal inside a box, the lab operator, its report, and collecting files from a box. Also not
+Internet for the box, more than one box, mifal inside a box, the lab operator, and its report. Also not
 here: the blind judge, runners for other steps than the Planner, reading how full the usage window is, running the bench for a
 reviewer or for a full ticket, a field for the hours on the Settings page, and proposals by the Challenger.
