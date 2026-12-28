@@ -31,11 +31,11 @@ import logging
 import os
 import re
 import shutil
-import signal
 import tempfile
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -51,7 +51,7 @@ from .design_layout_checks import SIZES as LAYOUT_CHECK_SIZES, Collector, check_
 from .design_shots import PAGE_TIMEOUT_MS, ChromiumMissing, ShotItem, launched_browser, plan_shots
 from .runtime.design_wiring import load_map
 from .runtime import design_state as ds
-from .runtime import spec_review
+from .runtime import leftovers, proc_group, spec_review, temp_folders
 from . import design_spec_run, tree_env
 from .schemas.studio import Flow
 from .workflows import claim_label
@@ -414,7 +414,9 @@ async def run(rt: Runtime, gh: GitHub, umbrella: Any, source: DesignSource, roun
     wt = _out_dir(rt, umbrella.number, round_no).parent / f"worktree-{round_no}"
     try:
         await asyncio.to_thread(git.ensure_detached_worktree, wt, source.sha)
-        await _check(rt, gh, umbrella, source, round_no, wt)
+        # #1482: every program of the check carries a mark, and a cancel or a timeout ends all of them
+        async with proc_group.work(f"design-check/{umbrella.number}", round_no, "design-check", rt.project.root, rt.project.home):
+            await _check(rt, gh, umbrella, source, round_no, wt)
     finally:
         try:
             await asyncio.to_thread(git.remove_worktree, wt)
@@ -878,11 +880,16 @@ async def _playwright_walker(ctx: Ctx) -> Walk:
     if port in design_spec_run.service_ports():  # the app of the check must never be (or reach) the running mifal
         return Walk(status="unavailable", note=f"`acceptance_url` ({ctx.url}) is the address of the running mifal; the check does not start")
     scratch = Path(tempfile.mkdtemp(prefix="mifal-design-walk-"))
+    temp_folders.mark(scratch)
+    job = uuid.uuid4().hex[:12]
     try:
         env = await asyncio.to_thread(design_spec_run.isolated_env, scratch, tree=Path(ctx.cwd))  # builds a venv, may sync: off the loop
         home = scratch / "home"  # a home of its own: never the registry of the running service
         home.mkdir()
         env["MIFAL_HOME"] = str(home)
+        env[leftovers.JOB_VAR] = job
+        if (w := proc_group.current()) is not None:  # after `isolated_env`: it dropped every MIFAL_* of the service
+            env.update(w.env)
         log_file = (scratch / "app.log").open("wb")
     except OSError as exc:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -912,18 +919,9 @@ async def _playwright_walker(ctx: Ctx) -> Walk:
             return Walk(status="unavailable", note=wrong)
         return await _walk_app(ctx)
     finally:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            pass
-        try:
-            await asyncio.wait_for(proc.wait(), TEARDOWN_GRACE_S)
-        except (asyncio.TimeoutError, TimeoutError):  # the app ignores SIGTERM: kill the whole group
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
-            await proc.wait()
+        # SIGTERM for the app and all it started, up to 10 s, then SIGKILL for what is left (#1482); before the scratch goes
+        await proc_group.end_async(proc, job, TEARDOWN_GRACE_S)
+        await proc.wait()
         log_file.close()
         shutil.rmtree(scratch, ignore_errors=True)
 

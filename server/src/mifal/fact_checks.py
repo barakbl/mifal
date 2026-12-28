@@ -41,7 +41,7 @@ from sqlmodel import Session, col, select
 from . import challenges, fact_check_sandbox
 from .challenges import ChallengeError, refusal
 from .db import ChallengeRow, FactCheckRow, FactCheckRunRow, utcnow
-from .runtime import leftovers
+from .runtime import leftovers, proc_group
 from .runtime.paths import RuntimePaths
 
 log = logging.getLogger("mifal.fact_checks")
@@ -318,6 +318,7 @@ def _execute(
     commit = ""
     pgid: int | None = None
     marker = leftovers.marker_env(LEFTOVER_RUN, check.id or 0, name, paths.project.root)
+    live_run = f"{LEFTOVER_RUN}/{check.id or 0}"
 
     def done(result: str, code: int | None = None, output: str = "") -> RawResult:
         return RawResult(result, code, _tail(output), commit, int((time.monotonic() - started) * 1000))
@@ -325,6 +326,7 @@ def _execute(
     isolation = fact_check_sandbox.check()
     if not isolation.ok or isolation.isolation is None:  # the script is never started without isolation
         return done("error", output=fact_check_sandbox.refusal_text(isolation))
+    proc_group.mark_live(live_run, name)  # #1482: the sweep does not stop a script that is still running
     try:
         try:
             with hold() if hold else contextlib.nullcontext():  # the fetch and the copy touch the shared repository
@@ -378,6 +380,8 @@ def _execute(
             leftovers.reap(f"{LEFTOVER_RUN}/{check.id or 0}", name, paths.project.root, grace_s=1.0)
         except Exception:  # noqa: BLE001 - the result must not be lost
             log.warning("fact check %s: could not reap leftovers", check.id, exc_info=True)
+        finally:
+            proc_group.unmark_live(live_run, name)
         shutil.rmtree(copy, ignore_errors=True)
 
 

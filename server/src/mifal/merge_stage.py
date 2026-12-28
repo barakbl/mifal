@@ -51,7 +51,7 @@ from . import merge_manager as mm
 from . import merge_parts
 from . import profile as repo_profile
 from .runtime.brief import stop_rule, time_limit_text
-from .runtime import explore_after_merge, integration, killed_outside, leftovers, local_tests, port_blocks, targeted_tests, test_outcome, testmap
+from .runtime import explore_after_merge, integration, killed_outside, leftovers, local_tests, port_blocks, proc_group, targeted_tests, test_outcome, testmap
 from .runtime.checks_runner import run_shell, start_progress, stop_progress
 from .runtime.ports import AgentRequest, AgentResult, GhPr, GitError, GitHubError, GitHubRateLimited
 from .runtime.roles import denied_tools_for, step_limits, tools_for
@@ -316,7 +316,12 @@ class MergeStage:
 
     async def run(self) -> None:
         try:
-            await self._run()
+            # #1482: the tests, the checks and the Coder of the stage carry its mark; the sweep leaves them alone while it runs
+            async with proc_group.work(
+                str(self.req.number), self.req.run_seq, MERGE_TESTS_STEP, self.project.root, self.project.home,
+                also=(MERGE_CODER_STEP,),
+            ):
+                await self._run()
         except StageWaiting as w:
             await self._step_aside(str(w))
         except StageFailed as f:

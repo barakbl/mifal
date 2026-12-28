@@ -25,7 +25,7 @@ from sqlmodel import Session, col, select
 from ..db import IssueRow, SettingRow
 from ..schemas import FeedbackRef, PrRef
 from ..settings import load_settings
-from . import port_blocks
+from . import port_blocks, proc_group
 from .checks_runner import run_shell
 from .ports import GitError, GitHubError
 from .runindex import append_event, now_iso
@@ -570,7 +570,8 @@ async def run_checks(rt: Runtime, number: int) -> str | None:
 
     worktree = rt.paths.worktree(str(number))
     env = check_env(dict(load_allowed_env(rt.project)), check_slots=1)
-    async with port_blocks.held(rt.project.home, f"integration #{number} checks") as ports:  # #1348: the e2e starts apps
+    async with proc_group.work(f"integration/{number}", 0, "integration-checks", rt.project.root, rt.project.home), \
+            port_blocks.held(rt.project.home, f"integration #{number} checks") as ports:  # #1348: the e2e starts apps
         env = {**env, **ports.env}
         for command in check_commands(rt):
             result = await run_shell(command, cwd=worktree, env=env, timeout_s=CHECK_TIMEOUT_S)

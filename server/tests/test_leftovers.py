@@ -180,8 +180,20 @@ def test_describe_one_process_and_a_long_command() -> None:
 
 
 def test_marker_env_names_run_step_and_root(tmp_path: Path) -> None:
-    assert leftovers.marker_env("487", 2, "03-coder", tmp_path) == {
-        "MIFAL_RUN": "487/2", "MIFAL_STEP": "03-coder", "MIFAL_ROOT": str(tmp_path)}
+    env = leftovers.marker_env("487", 2, "03-coder", tmp_path)
+    mark = env.pop("MIFAL_MARK")
+    assert env == {"MIFAL_RUN": "487/2", "MIFAL_STEP": "03-coder", "MIFAL_ROOT": str(tmp_path)}
+    parsed = leftovers.parse_mark(mark)
+    assert parsed is not None and parsed.owner_pid == os.getpid()
+    assert parsed.root == leftovers.path_id(tmp_path) and parsed.home == leftovers.path_id(leftovers.home_path())
+    assert str(tmp_path) not in mark  # the mark names a repo by a hash, never by its path
+
+
+def test_the_start_time_comes_from_ps_in_utc() -> None:
+    assert leftovers._lstart("Mon Dec 28 10:11:12 2026".split()) == 1798452672
+    assert leftovers._lstart(["garbage"]) == 0
+    me = os.getpid()
+    assert leftovers._read_starts([me])[me] > 1_700_000_000  # a real reading of this process
 
 
 # ---- the watcher ------------------------------------------------------------------------------------------
@@ -283,3 +295,130 @@ def test_a_command_that_only_names_the_marker_is_not_marked(monkeypatch: pytest.
     monkeypatch.setattr(leftovers, "_ps", lambda args: "7001 zsh -c echo MIFAL_RUN=1/1 HOME=/x")
     monkeypatch.setattr(leftovers, "_known", {})
     assert leftovers._read_ps() == [] and me != 7001
+
+
+# ---- identity: a reused process number is never hit (#1482) -----------------------------------------------
+
+
+def _sent_log(monkeypatch: pytest.MonkeyPatch, starts):
+    sent: list[tuple[int, int]] = []
+    monkeypatch.setattr(leftovers, "read_starts", starts)
+
+    def send(pid: int, sig: int) -> bool:
+        sent.append((pid, sig))
+        return True
+
+    return sent, send
+
+
+def test_a_pid_with_another_start_time_gets_no_signal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The number is the same, the process is another one (it started later): nothing is sent."""
+    sent, send = _sent_log(monkeypatch, lambda pids: {1234: 5000, os.getpid(): 1})
+    p = Proc(1234, 1, "7/1", "03-coder", "/repo", 0.0, 60, "old server", started=1000)
+    leftovers.stop([p], 0.0, alive=lambda pid: True, send=send, sleep=lambda s: None)
+    assert sent == []
+
+
+def test_a_pid_that_is_gone_gets_no_signal(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent, send = _sent_log(monkeypatch, lambda pids: {os.getpid(): 1})
+    p = Proc(1234, 1, "7/1", "03-coder", "/repo", 0.0, 60, "old server", started=1000)
+    leftovers.stop([p], 0.0, alive=lambda pid: True, send=send, sleep=lambda s: None)
+    assert sent == []
+
+
+def test_a_pid_that_changes_hands_between_sigterm_and_sigkill_gets_no_sigkill(monkeypatch: pytest.MonkeyPatch) -> None:
+    readings = iter([1000, 9000])  # the same process at SIGTERM, another one at SIGKILL
+    sent, send = _sent_log(monkeypatch, lambda pids: {1234: next(readings), os.getpid(): 1})
+    p = Proc(1234, 1, "7/1", "03-coder", "/repo", 0.0, 60, "old server", started=1000)
+    leftovers.stop([p], 0.0, alive=lambda pid: True, send=send, sleep=lambda s: None)
+    assert sent == [(1234, signal.SIGTERM)]
+
+
+def test_the_same_process_gets_both_signals(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent, send = _sent_log(monkeypatch, lambda pids: {1234: 1000, os.getpid(): 1})
+    p = Proc(1234, 1, "7/1", "03-coder", "/repo", 0.0, 60, "old server", started=1000)
+    leftovers.stop([p], 0.0, alive=lambda pid: True, send=send, sleep=lambda s: None)
+    assert sent == [(1234, signal.SIGTERM), (1234, signal.SIGKILL)]
+
+
+def test_nothing_is_signalled_when_the_start_times_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent, send = _sent_log(monkeypatch, lambda pids: {})
+    p = Proc(1234, 1, "7/1", "03-coder", "/repo", 0.0, 60, "old server", started=1000)
+    leftovers.stop([p], 0.0, alive=lambda pid: True, send=send, sleep=lambda s: None)
+    assert sent == []
+
+
+@pytest.mark.usefixtures("real_scan")
+def test_a_real_process_with_another_start_time_stays(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(leftovers, "read_starts", leftovers._read_starts)
+    child = subprocess.Popen([sys.executable, "-c", SLEEP])
+    try:
+        real = _poll(lambda: leftovers._read_starts([child.pid]).get(child.pid), "the start time of the child")
+        stale = Proc(child.pid, os.getpid(), "7/1", "03-coder", "/repo", 0.0, 60, "sleep", started=real - 3600)
+        assert leftovers.stop([stale], 0.0) == []
+        assert child.poll() is None  # not signalled
+        same = Proc(child.pid, os.getpid(), "7/1", "03-coder", "/repo", 0.0, 60, "sleep", started=real)
+        assert [p.pid for p in leftovers.stop([same], 5.0)] == [child.pid]
+        child.wait(timeout=20)  # `stop` reaped it itself (`_alive` waits for our own child): the code is lost
+    finally:
+        child.kill()
+        child.wait()
+
+
+# ---- who is left over -------------------------------------------------------------------------------------------
+
+
+HOME, ROOT = "/home/x", "/repo"
+OWNER = (4000, 1000)
+
+
+def _marked(owner: tuple[int, int] = OWNER, *, home: str = HOME, root: str = ROOT, run: str = "7/1", step: str = "05-ui-review") -> Proc:
+    mark = f"{owner[0]}:{owner[1]}:{leftovers.path_id(home)}:{leftovers.path_id(root)}"
+    return Proc(500, 1, run, step, root, 0.0, 600, "uv run mifal serve", mark=mark)
+
+
+def _left(p: Proc, *, live: bool = False, alive: bool = True, me: tuple[int, int] = OWNER) -> bool:
+    return leftovers.left_over(
+        p, root=ROOT, home_id=leftovers.path_id(HOME), me=me, is_live=lambda _p: live, owner_alive=lambda pid, start: alive)
+
+
+@pytest.mark.parametrize("name,proc,kw,expected", [
+    ("its work has ended and we own it", _marked(), {}, True),
+    ("its work is live", _marked(), {"live": True}, False),
+    ("the owner is gone", _marked((4001, 1)), {"alive": False, "live": True}, True),
+    ("another living mifal owns it", _marked((4001, 1)), {}, False),
+    ("another home", _marked(home="/other"), {"alive": False}, False),
+    ("another repo", _marked(root="/elsewhere"), {"alive": False}, False),
+    ("a job only", Proc(500, 1, "", "", "", 0.0, 600, "x", job="abc"), {"alive": False}, False),
+    ("no mark, work ended", Proc(500, 1, "7/1", "s", ROOT, 0.0, 600, "x"), {}, True),
+    ("no mark, work live", Proc(500, 1, "7/1", "s", ROOT, 0.0, 600, "x"), {"live": True}, False),
+    ("no mark, another repo", Proc(500, 1, "7/1", "s", "/elsewhere", 0.0, 600, "x"), {}, False),
+])
+def test_left_over(name: str, proc: Proc, kw: dict, expected: bool) -> None:
+    assert _left(proc, **kw) is expected, name
+
+
+def test_a_repo_path_with_a_space_is_read_back_by_its_id() -> None:
+    root = "/Users/some one/my repo"
+    p = Proc(500, 1, "7/1", "s", "/Users/some", 0.0, 1, "x", mark=f"1:1:{leftovers.path_id(HOME)}:{leftovers.path_id(root)}")
+    assert leftovers._in_root(p, root) and not leftovers._in_root(p, "/other")
+
+
+def test_the_description_names_the_programs_with_age_and_memory() -> None:
+    old = Proc(500, 1, "7/1", "05-ui-review", ROOT, 0.0, 3 * 86400 + 4 * 3600, "uv run mifal serve", rss_kb=212 * 1024)
+    assert leftovers.describe_left([old], "05-ui-review") == (
+        "Stopped 1 program left running by 05-ui-review: `uv run mifal serve` (3 d 4 h old, 212 MB)")
+
+
+def test_with_descendants_adds_the_children_and_never_the_ancestors_of_the_caller() -> None:
+    rows = {
+        10: leftovers.Row(10, 1, 10, 0.0, 5, "npx playwright"),
+        11: leftovers.Row(11, 10, 11, 0.0, 5, "node server"),
+        12: leftovers.Row(12, 11, 11, 0.0, 5, "python app"),
+        13: leftovers.Row(13, 1, 13, 0.0, 5, "unrelated"),
+        os.getpid(): leftovers.Row(os.getpid(), 1, os.getpid(), 0.0, 5, "us"),
+    }
+    top = Proc(10, 1, "7/1", "s", ROOT, 0.0, 5, "npx playwright")
+    assert {p.pid for p in leftovers.with_descendants([top], rows)} == {10, 11, 12}
+    rows[os.getpid()] = leftovers.Row(os.getpid(), 12, os.getpid(), 0.0, 5, "us, started below one of them")
+    assert {p.pid for p in leftovers.with_descendants([top], rows)} == {10}  # we and our ancestors are never added

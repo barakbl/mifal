@@ -191,6 +191,29 @@ def no_real_browser_for_lab_pdf(suite_patch: pytest.MonkeyPatch) -> None:
     suite_patch.setattr(lab_pdf, "MAKER", tiny)
 
 
+_OWN_START: dict[int, int] = {}
+
+
+def _start_times(pids: list[int]) -> dict[int, int]:
+    from mifal.runtime import leftovers
+
+    me = os.getpid()
+    if me not in _OWN_START:
+        _OWN_START.update(leftovers._read_starts([me]))
+    running = [p for p in pids if p != me and _running(p)]
+    return {**(leftovers._read_starts(running) if running else {}), **_OWN_START}  # the suite's own pid is always in the answer
+
+
+def _running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OverflowError):
+        return True
+    return True
+
+
 @pytest.fixture(autouse=True)
 def no_real_process_scan(suite_patch: pytest.MonkeyPatch) -> None:
     """The step and runtime cleanup (#487) looks at the machine's processes; a test never does. Tests of the scan itself
@@ -198,6 +221,16 @@ def no_real_process_scan(suite_patch: pytest.MonkeyPatch) -> None:
     from mifal.runtime import leftovers
 
     suite_patch.setattr(leftovers, "list_processes", lambda: [])
+    # #1482: the process table, the start times and the open files are not read either; a fake pid never matches a real
+    # process, and no test cleans the developer's real temp folder. Start times are real, but the suite process's own is read
+    # once (every mark names it), and a pid that is not running is not asked for.
+    suite_patch.setattr(leftovers, "read_table", lambda: {})
+    suite_patch.setattr(leftovers, "read_starts", _start_times)
+    suite_patch.setattr(leftovers, "read_env_text", lambda pids: {})
+    from mifal.runtime import temp_folders
+
+    suite_patch.setattr(temp_folders, "read_open", lambda: None)  # cannot read: nothing is removed
+    suite_patch.setattr(temp_folders, "temp_dir", lambda: Path("/nonexistent/stubbed-temp"))  # a sweep finds nothing
 
 
 @pytest.fixture(autouse=True)

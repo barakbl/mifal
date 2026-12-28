@@ -185,3 +185,59 @@ def test_the_agent_shell_falls_back_to_the_login_shell_and_says_when_it_is_unkno
     monkeypatch.setattr(doctor.pwd, "getpwuid", lambda uid: types.SimpleNamespace(pw_shell=""))
     check = doctor._check_agent_shell()
     assert check.status == "warn" and "unknown (the login shell is used)" in check.detail
+
+
+# ---- leftover programs (#1482) ----------------------------------------------------------------------------------
+
+
+def _leftover_machine(monkeypatch, procs, rows=None, env_text=None):
+    from mifal.runtime import leftovers
+
+    monkeypatch.setattr(leftovers, "list_processes", lambda: list(procs))
+    monkeypatch.setattr(leftovers, "read_table", lambda: dict(rows or {}))
+    monkeypatch.setattr(leftovers, "read_env_text", lambda pids: dict(env_text or {}))
+    monkeypatch.setattr(doctor, "registered_roots", lambda root: [])
+
+
+def test_the_leftover_check_is_ok_when_nothing_is_left(tmp_path, monkeypatch):
+    _leftover_machine(monkeypatch, [])
+    check = doctor._check_leftover_programs(tmp_path)
+    assert check.id == "leftover_programs" and check.label == "Leftover programs" and check.status == "ok"
+
+
+def test_the_leftover_check_counts_age_and_memory_of_marked_programs_whose_owner_is_gone(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+
+    from mifal.runtime import leftovers
+    from mifal.runtime.leftovers import Proc
+
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    home_id, root_id = leftovers.path_id(tmp_path), leftovers.path_id("/repo")
+    dead = Proc(500, 1, "7/1", "05-ui", "/repo", 0.0, 3 * 86400, "uv run mifal serve", mark=f"{gone.pid}:5:{home_id}:{root_id}", rss_kb=200 * 1024)
+    mine = Proc(501, 1, "7/2", "05-ui", "/repo", 0.0, 60, "vite", mark=f"{os.getpid()}:{leftovers.read_starts([os.getpid()])[os.getpid()]}:{home_id}:{root_id}")  # a living owner, no run record
+    other_home = Proc(502, 1, "7/3", "05-ui", "/repo", 0.0, 60, "vite", mark=f"{gone.pid}:5:{leftovers.path_id('/other')}:{root_id}")
+    _leftover_machine(monkeypatch, [dead, mine, other_home])
+    check = doctor._check_leftover_programs(tmp_path)
+    assert check.status == "warn" and "1 program left running" in check.detail
+    assert "3 d 0 h old" in check.detail and "200 MB" in check.detail and "pid 500" in check.detail
+    assert check.fix and "within an hour" in check.fix and not check.fix_needs_person
+
+
+def test_old_test_servers_without_the_mark_are_listed_and_need_a_person(tmp_path, monkeypatch):
+    import tempfile
+
+    from mifal.runtime import leftovers
+
+    demo = f"{tempfile.gettempdir()}/demo-abc/home"
+    rows = {
+        900: leftovers.Row(900, 1, 900, 0.0, 20 * 86400, "uv run mifal ui --port 9", rss_kb=300 * 1024),
+        901: leftovers.Row(901, 1, 901, 0.0, 60, "uv run mifal ui"),  # a person's own: its home is not a test folder
+    }
+    _leftover_machine(monkeypatch, [], rows, {900: f"uv run mifal ui --port 9 MIFAL_HOME={demo}", 901: "uv run mifal ui MIFAL_HOME=/Users/x/.mifal"})
+    check = doctor._check_leftover_programs(tmp_path)
+    assert check.status == "warn" and "20 d 0 h old" in check.detail and "300 MB" in check.detail
+    assert "look like a mifal test server" in check.detail and "pid 900" in check.detail
+    assert check.fix == "kill 900" and check.fix_needs_person

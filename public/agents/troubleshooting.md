@@ -152,6 +152,12 @@ Symptom: `fact_check_isolation` is `warn`: "fact checks cannot run isolated". A 
 Cause: fact check scripts run with no network and no access to the home folder, and writes only in their own copy. That needs `sandbox-exec` (macOS, part of the system) or `bwrap` (Linux, the package `bubblewrap`), and it must be able to start (not inside another sandbox, user namespaces allowed). There is no way to run a script without it.
 Fix: on Linux install it (`sudo apt-get install -y bubblewrap`, needs a person), then run `mifal doctor` again. On macOS run mifal outside another sandbox.
 
+## leftover_programs
+
+Symptom: `leftover_programs` is `warn`: "N programs left running", with the oldest age and the memory they hold. Test servers (`mifal serve`, `vite`, a Playwright `webServer`) that nobody uses keep memory, watch files and hold the lock of the uv cache, so `uv cache clean` waits forever.
+Cause: a phone audit, a design check, a check script or an agent started them, and the step ended (a timeout, a cancel, a crash of mifal) before they were stopped. Programs that mifal started carry its mark (`MIFAL_MARK`, `MIFAL_JOB`, `MIFAL_RUN`) in their environment. Older servers without the mark (a demo started by hand or by an agent in a `/tmp/demo-*` or `mifal-*` folder) are listed as "look like a mifal test server" and are never stopped by mifal.
+Fix: for the marked ones nothing: `mifal serve` stops the ones whose step or owner is gone at its start and once an hour (one line in the log and in the run's events: what, how old, how much memory). Start it if it is not running. For the listed ones without the mark, a person looks at the pids in the detail and runs `kill <pid> ...` (needs a person: mifal never stops a program it did not start).
+
 ## owner_key
 
 Symptom: `owner_key` is `warn`: the owner key is turned off, its file is missing, or other users can read it. Or a command or the web page answers "only the owner can do this" (401).

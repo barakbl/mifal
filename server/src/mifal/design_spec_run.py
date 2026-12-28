@@ -19,8 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from . import tree_env
-from .phone_audit import _free_port, _kill_group
-from .runtime import spec_review, spec_shots
+from .phone_audit import _free_port
+from .runtime import proc_group, spec_review, spec_shots, temp_folders
 
 #: the port of the installed mifal service (`mifal serve`); the env's `MIFAL_PORT` adds the one of this process
 SERVICE_PORT = 8765
@@ -53,19 +53,15 @@ class SpecRun:
 
 
 def run_captured(cmd: list[str], cwd: Path, env: dict[str, str], timeout: float | None = None) -> Ran:
-    """Run `cmd` in its own process group (Playwright starts a server and browsers); the whole group dies at the timeout
-    (`subprocess.TimeoutExpired`). `OSError` when it cannot start."""
+    """Run `cmd` in its own session (Playwright starts a server and browsers); at the timeout, a cancel or the normal end
+    everything it started ends (`proc_group`, #1482): SIGTERM first, SIGKILL after 10 s. `subprocess.TimeoutExpired` at the
+    timeout, with what it printed before the hang. `OSError` when it cannot start."""
     with tempfile.TemporaryFile() as sink:
-        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=sink, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
         try:
-            code = proc.wait(timeout=timeout)
+            code = proc_group.run(cmd, cwd, env, timeout, stdout=sink, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired as exc:
-            _kill_group(proc)
             sink.seek(0)  # what it printed before the hang is the clue: keep it on the exception
             raise subprocess.TimeoutExpired(cmd, timeout, output=sink.read()) from exc
-        except BaseException:
-            _kill_group(proc)
-            raise
         sink.seek(0)
         return Ran(code, sink.read().decode("utf-8", "replace"))
 
@@ -183,6 +179,7 @@ def run_specs(root: Path, specs: list[str], shots: Path, timeout_s: float) -> Sp
     A run that could not start is `could_not_run` with the reason and the tail of the output; a failed test is not."""
     cwd, rel = spec_shots.plan(root, specs)
     scratch = Path(tempfile.mkdtemp(prefix="mifal-design-check-"))
+    temp_folders.mark(scratch)
     try:
         try:
             env = isolated_env(scratch, shots, tree=root)

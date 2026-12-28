@@ -153,7 +153,7 @@ from .first_sync import FirstSyncGate
 from .usage_limit import UsageLimit
 from .stack import Stacker, stack_wait_s, open_blockers, stackable_blocker
 from .status_comment import StatusComment
-from . import integration, leftovers, never_ask, spec_shots, net_intake, replace_facts, web_requests as web_req
+from . import integration, leftovers, never_ask, proc_group, spec_shots, net_intake, replace_facts, temp_folders, web_requests as web_req
 from ..net_service import NetError
 from . import inspector as inspector_mod
 from . import origin, port_blocks
@@ -177,6 +177,7 @@ IDLE_AFTER_S = 600.0  # a repo with nothing going on for this long syncs at `idl
 MERGE_TICK_S = 60.0  # how often the merge manager checks every active board for PRs it may merge
 SCHEDULER_TICK_S = 1.0
 LEFTOVER_POLL_S = 30.0  # how often the watcher looks for runaway processes of running steps (#487)
+LEFTOVER_SWEEP_S = 3600.0  # how often marked programs that nobody owns any more are stopped (#1482)
 #: phase 6: an automatic re-verify for the same setup files runs at most once per this many seconds, so a verify that
 #: fails (or cannot fingerprint) never turns every issue run start into another explore run
 REVERIFY_RETRY_S = 6 * 3600.0
@@ -721,8 +722,6 @@ class Runtime:
         for key in list(self._run_tasks):  # a done callback that has not run yet must still return its slot
             self._run_done(key)
         self._loops, self._run_tasks, self._executors = [], {}, {}
-        if was_owner:
-            await self._reap_leftovers("left running at the stop")
         with self._stages_guard:
             stages = [t for t in self._stages.values() if t is not None]
             self._stages.clear()
@@ -731,6 +730,8 @@ class Runtime:
         for t in stages:  # a stopped stage is marked failed by the next start (`interrupt_stages`)
             t.cancel()
         await asyncio.gather(*stages, return_exceptions=True)
+        if was_owner:  # #1482: after the merge stages are cancelled: their tests carry a mark, and stopping them first looks like failed tests
+            await self._reap_leftovers("left running at the stop")
         self._loop = None
         # retros of finished runs and baseline prefetches: cheap, best effort, never left running past a stop
         background = list(self._background)
@@ -1353,36 +1354,74 @@ class Runtime:
         with repo_context(self.repo_key):
             await lab_loop.run(self)
 
+    def _is_live_work(self) -> Callable[[leftovers.Proc], bool]:
+        """The question "is the work of this program still going on?", from what the engine knows now (call it on the
+        loop, after the processes were read: a step that starts in between has no program in that list yet). Live: a
+        `proc_group.work` that is open, or a run that executes and has not ended the step."""
+        runs = {f"{ex.record.ticket}/{ex.record.seq}": [(s.id, s.status) for s in ex.record.steps] for ex in self._executors.values()}
+
+        def live(p: leftovers.Proc) -> bool:
+            if proc_group.is_live(p.run, p.step):
+                return True
+            steps = runs.get(p.run)
+            if steps is None:
+                return False
+            if not p.step:
+                return True
+            status = next((st for sid, st in steps if sid == p.step), None)
+            return status is None or is_in_flight(status)
+
+        return live
+
     async def _reap_leftovers(self, what: str) -> None:
-        """Stop every marked process of this repo that no live run owns (#487); one `warning` event per run it touched."""
-        keep = [f"{ex.record.ticket}/{ex.record.seq}" for ex in self._executors.values()]
+        """Stop the marked programs of this repo and home that nobody owns any more (#487, #1482): their owner process is
+        gone, or this service started them for work that has ended. The programs are read first, the live work after.
+        One line in the log and one `warning` event per run it touched; then the temp folders they named go."""
+        root = self.project.root
+        home = self.project.home or leftovers.home_path()
         try:
-            stopped = await asyncio.to_thread(leftovers.reap_root, self.project.root, keep)
+            procs = await asyncio.to_thread(leftovers.scan, None, None, root)
+            live = self._is_live_work()
+            mine = await asyncio.to_thread(leftovers.left_over_of, procs, root, home, live)
+            stopped = await asyncio.to_thread(leftovers.stop, mine) if mine else []
         except Exception:  # noqa: BLE001 - never blocks a start or a stop
             log.exception("could not stop the leftover processes")
+            return
+        if not stopped:
             return
         by_run: dict[str, list[leftovers.Proc]] = {}
         for p in stopped:
             by_run.setdefault(p.run, []).append(p)
         for run, procs in by_run.items():
+            who = ", ".join(sorted({p.step for p in procs if p.step})) or "an earlier run"
+            text = leftovers.describe_left(procs, who) + f" ({what})"
+            log.info("#%s: %s", run, text)
             parsed = leftovers.split_run(run)
-            if parsed is None:
-                continue
+            if parsed is None or not self.paths.run_dir(parsed[0], parsed[1]).is_dir():
+                continue  # a run that is gone: `append_event` would make its folder again
             try:
                 append_event(
-                    self.paths, parsed[0], parsed[1], "warning", leftovers.describe(procs) + f" ({what})",
-                    pids=[p.pid for p in procs],
+                    self.paths, parsed[0], parsed[1], "warning", text, pids=[p.pid for p in procs],
+                    commands=[leftovers.short(p.command) for p in procs],
                 )
             except Exception:  # noqa: BLE001
                 log.exception("could not log the stopped processes of %s", run)
+        try:
+            await asyncio.to_thread(temp_folders.remove_named, [p.command for p in stopped], keep=[root, home])
+        except Exception:  # noqa: BLE001
+            log.exception("could not remove the temp folders of the stopped programs")
 
     async def _leftover_loop(self) -> None:
         """Owner only (#487): every 30 s look for marked processes of a running step that were re-parented to pid 1 and burn
         CPU (`leftovers.Watcher`); a new one is logged on its run and offered to the board manager as a problem."""
+        last_sweep = time.monotonic()  # the start has just looked (`_reap_leftovers` in `start`)
         while True:
             with repo_context(self.repo_key):
                 try:
                     await self._leftover_tick(time.monotonic())
+                    if time.monotonic() - last_sweep >= LEFTOVER_SWEEP_S:  # #1482: once an hour
+                        last_sweep = time.monotonic()
+                        await self._reap_leftovers("found by the hourly look")
                 except asyncio.CancelledError:
                     raise
                 except Exception:  # noqa: BLE001 - a failing probe never stops the loop
@@ -1405,7 +1444,7 @@ class Runtime:
             for ex in self._executors.values() for s in ex.record.steps if s.status == "running"
         }
         procs = await asyncio.to_thread(leftovers.scan, None, None, root)
-        fresh = self.leftover_watcher.tick(now, procs, running)
+        fresh = self.leftover_watcher.tick(now, [p for p in procs if p.run], running)  # a job-only program has no step
         auto_stop = False
         if fresh:
             try:
@@ -1442,6 +1481,10 @@ class Runtime:
                     left = await asyncio.to_thread(port_blocks.sweep, self.project.home)
                     if left:
                         log.info("temp sweep: removed %d folders of port blocks nobody holds", len(left))
+                    # #1482: the mifal-* folders of ended work, and those older than 3 days that no program uses
+                    folders = await asyncio.to_thread(temp_folders.sweep, keep=[self.project.root, self.project.home])
+                    if folders:
+                        log.info("temp sweep: removed %d mifal-* folders nobody uses", len(folders))
                 try:
                     await self._disk_tick()
                 except asyncio.CancelledError:
