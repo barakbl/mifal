@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from . import leftovers
-from .leftovers import JOB_VAR, MARK_VAR, STEP_GRACE_S, Proc
+from .leftovers import JOB_VAR, STEP_GRACE_S, Proc
 
 log = logging.getLogger("mifal.proc_group")
 #: how long a waiting `run` looks away from the process between two looks at the clock and at a cancel
