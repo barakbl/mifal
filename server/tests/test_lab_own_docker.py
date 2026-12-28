@@ -174,6 +174,16 @@ def test_a_command_that_prints_megabytes_still_scores_and_one_over_the_limit_is_
     assert many["score"] is None and "stdout.txt was left out" in many["error"]
 
 
+def test_a_command_that_writes_more_than_200_files_is_an_error_and_the_case_is_left_out(tmp_path, monkeypatch) -> None:
+    many = 'for n in $(seq 1 250); do echo x > "$OUT/f$n.txt"; done; echo 1'
+    h = make(tmp_path, monkeypatch)
+    out = run(one_side(h, many))
+    assert out["score"] is None and "was not taken whole" in out["error"]
+    i = trial(h, a="echo 1", b=f'[ "$CASE" = 3 ] && {{ {many}; exit 0; }}; echo 2', repeat=12, looks=[10])
+    res = result_of(run(finish(h, i)))
+    assert [x["ticket"] for x in res["left_out"]] == [3] and "was not taken whole" in res["left_out"][0]["reason"] and res["n"] == 10
+
+
 def test_a_command_that_leaves_processes_behind_is_ended_and_no_box_is_left(tmp_path, monkeypatch) -> None:
     out = side(tmp_path, monkeypatch, "(sleep 600 &) ; nohup sleep 601 >/dev/null 2>&1 & echo 7")
     assert out["error"] == "" and out["score"] == 7.0

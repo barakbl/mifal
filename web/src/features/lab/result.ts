@@ -24,7 +24,7 @@ export const percent = (fraction: number | null | undefined): string => (typeof 
 export const minutes = (m: number | null | undefined): string => (typeof m === 'number' ? `${Math.round(m * 10) / 10} min` : '\u2014')
 export const money = (usd: number | null | undefined): string => (typeof usd === 'number' ? formatCost(usd) : '\u2014')
 
-type Basis = Pick<LabExperimentDetail, 'change' | 'sides' | 'min_difference' | 'self_check'> & { measure?: LabMeasureRef | null }
+type Basis = Pick<LabExperimentDetail, 'change' | 'sides' | 'min_difference' | 'self_check' | 'own'> & { measure?: LabMeasureRef | null }
 
 // -- the measure (#1460) ------------------------------------------------------------------------------------------------------
 // The server sends the unit and the direction of the main measure (`measure`); absent it is file match, a fraction, higher is better.
@@ -81,7 +81,8 @@ export function resultWords(e: Basis, r: LabResult): ResultWords {
   const low = r.low
   const high = r.high
   const min = e.min_difference
-  const stopped = r.stopped_early ? ' The Trial stopped early, before all planned tickets.' : ''
+  const T = e.own ? 'cases' : 'tickets'
+  const stopped = r.stopped_early ? ` The Trial stopped early, before all planned ${T}.` : ''
 
   if (e.self_check) {
     const same = 'Both sides had the same setting.'
@@ -131,7 +132,7 @@ export function resultWords(e: Basis, r: LabResult): ResultWords {
     case 'worse':
       return { title, reason: m.fileMatch ? `${b} named the right files less often: ${n} worse on average.${stopped}` : `${b} was worse: ${n} ${m.lower ? 'higher' : 'lower'} on average.${stopped}`, meaning: "The whole range is on A's side of zero. The change does harm." }
     case 'not_proven':
-      return { title, reason: `The tickets disagree too much to say which side is better.${stopped}`, meaning: hasRange(r) ? 'The range is so wide that B could be better or worse. It needs more tickets.' : 'No ticket was measured on both sides, so there is nothing to say yet.' }
+      return { title, reason: `The ${T} disagree too much to say which side is better.${stopped}`, meaning: hasRange(r) ? `The range is so wide that B could be better or worse. It needs more ${T}.` : `No ${e.own ? 'case' : 'ticket'} was measured on both sides, so there is nothing to say yet.` }
   }
 }
 
@@ -169,14 +170,14 @@ export function chartCaption(min: number | null, measure?: LabMeasureRef | null)
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 /** "20 counted, 2 tickets left out." */
-export function ticketsLine(r: LabResult): string {
+export function ticketsLine(r: LabResult, own = false): string {
   const out = r.left_out?.length ?? 0
-  return `${r.n} counted, ${out === 0 ? 'none left out' : `${plural(out, 'ticket', 'tickets')} left out`}.`
+  return `${r.n} counted, ${out === 0 ? 'none left out' : `${plural(out, own ? 'case' : 'ticket', own ? 'cases' : 'tickets')} left out`}.`
 }
 
 /** "20 tickets counted, $9.84 spent" for the folded Run step. */
-export function runSummary(r: LabResult, spent: number | null | undefined): string {
-  return `${plural(r.n, 'ticket', 'tickets')} counted${spent == null ? '' : `, ${formatCost(spent)} spent`}`
+export function runSummary(r: LabResult, spent: number | null | undefined, own = false): string {
+  return `${plural(r.n, own ? 'case' : 'ticket', own ? 'cases' : 'tickets')} counted${spent == null ? '' : `, ${formatCost(spent)} spent`}`
 }
 
 /** The tickets of an ended Trial as the server listed them: counted first, then left out. */
@@ -184,14 +185,14 @@ export const countedRows = (rows: LabTicketRow[]) => rows.filter((r) => !r.left_
 export const leftOutRows = (rows: LabTicketRow[]) => rows.filter((r) => !!r.left_out)
 
 /** "16 counted, 1 ticket left out." */
-export function rowsLine(rows: LabTicketRow[]): string {
+export function rowsLine(rows: LabTicketRow[], own = false): string {
   const out = leftOutRows(rows).length
-  return `${countedRows(rows).length} counted, ${out === 0 ? 'none left out' : `${plural(out, 'ticket', 'tickets')} left out`}.`
+  return `${countedRows(rows).length} counted, ${out === 0 ? 'none left out' : `${plural(out, own ? 'case' : 'ticket', own ? 'cases' : 'tickets')} left out`}.`
 }
 
 /** "5 tickets counted, $7.17 spent" for the folded Run step of a stopped Trial, which has no result to count from. */
-export function stoppedRunSummary(rows: LabTicketRow[], spent: number | null | undefined): string {
-  return `${plural(countedRows(rows).length, 'ticket', 'tickets')} counted${spent == null ? '' : `, ${formatCost(spent)} spent`}`
+export function stoppedRunSummary(rows: LabTicketRow[], spent: number | null | undefined, own = false): string {
+  return `${plural(countedRows(rows).length, own ? 'case' : 'ticket', own ? 'cases' : 'tickets')} counted${spent == null ? '' : `, ${formatCost(spent)} spent`}`
 }
 
 /** "B better", "Equal", "B worse": B against A, by the server's outcome. */

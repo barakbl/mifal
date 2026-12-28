@@ -52,10 +52,12 @@ paths:
                 b: {exit_code: 0, score: 0.1, error: '', stdout: '', stderr: '', seconds: 0.1, files: [seconds.txt, stderr.txt, stdout.txt]}
         '403': {description: A mifal agent, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'error: a mifal agent may not do this. next: ask the person to do it', reason: agent_refused}}}}
         '409': {description: Not an own draft, or busy, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'error: another check is running. next: wait for it to end', reason: lab_refused}}}}
+        '422': {description: The draft is incomplete (no commands, no own part), content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'error: the test has no commands. next: write change.a and change.b', reason: lab_refused}}}}
+        '500': {description: Docker is fine but the box or the copy of the repo failed (for example the commit is no longer in the repo), content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'error: the box could not be made. next: run mifal doctor', reason: box_failed}}}}
         '503': {description: Docker missing or not running, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'error: Docker is not running. next: start Docker', reason: docker}}}}
   /api/repos/{repo}/lab/experiments/{id}/tickets/{n}:
     get:
-      summary: Both sides of case n of an ended Trial.
+      summary: Both sides of case n of an ended Trial. It uses the shared Planner response shape; for an own Trial the Planner fields (merged_files, model, effort, plan_md, file_match, cost_usd, ...) are empty.
       parameters:
         - {name: repo, in: path, required: true, schema: {type: string}}
         - {name: id, in: path, required: true, schema: {type: integer}}

@@ -185,7 +185,7 @@ export function TicketRows({ repo, e }: { repo: string; e: LabExperimentDetail }
   return (
     <section className="grid gap-2 border-t pt-5" data-testid="verdict-tickets">
       <h4 className="font-semibold">{e.own ? 'Cases and their commands' : 'Tickets and their plans'}</h4>
-      <p className="text-sm text-muted-foreground">{e.own ? rowsLine(rows).replace(/tickets?/g, (w) => (w === 'ticket' ? 'case' : 'cases')) : rowsLine(rows)}{print ? '' : e.own ? ' Open a case to see what both commands did.' : ' Open a ticket to compare both plans.'}</p>
+      <p className="text-sm text-muted-foreground">{rowsLine(rows, !!e.own)}{print ? '' : e.own ? ' Open a case to see what both commands did.' : ' Open a ticket to compare both plans.'}</p>
       <ul className="mt-2 border-t" aria-label={e.own ? 'Cases' : 'Tickets'}>
         {rows.map((row) => <TicketRow key={row.ticket} repo={repo} e={e} row={row} />)}
       </ul>

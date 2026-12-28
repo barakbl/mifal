@@ -164,6 +164,7 @@ function ownSetting(change: LabChange, side: LabSide | undefined, which: 'a' | '
  *  A change this file does not know shows its raw value. */
 export function sideName(change: LabChange | null, sides: LabSides | null, which: 'a' | 'b'): string {
   if (!change || !change.field) return ''
+  if (change.field === 'own_command') return which === 'a' ? 'Command A' : 'Command B' // a bring-your-own test: never the whole command (#1465)
   const side = sides?.[which] ?? rawSide(change, which)
   const model = friendlyModel(side.model)
   switch (change.field) {
@@ -280,15 +281,16 @@ export function decisionTitle(e: Pick<LabExperimentDetail, 'change' | 'sides'>, 
 }
 
 /** The line under a choice. */
-export function decisionText(d: LabDecision): string {
+export function decisionText(d: LabDecision, own = false): string {
   switch (d) {
     case 'adopted': return 'That is side B, the change.'
     case 'rejected': return 'That is side A, as it is now.'
-    case 'new_experiment': return 'Nothing is settled yet. You can repeat it on other tickets.'
+    case 'new_experiment': return 'Nothing is settled yet.' + (own ? '' : ' You can repeat it on other tickets.')
   }
 }
 
 export const DECISION_HINT = 'A saved decision cannot be changed later. It only writes your decision down and does not change the settings of the Planner.'
+export const OWN_DECISION_HINT = 'A saved decision cannot be changed later. It only writes your decision down and does not change your code.'
 export const REPEAT_HINT = 'Repeat opens a new form with this plan filled in. Nothing is saved or spent yet.'
 
 // -- the run (#1420) ----------------------------------------------------------------------------------------------------------

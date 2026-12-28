@@ -147,15 +147,26 @@ async def check(request: Request, repo: str, experiment_id: int) -> dict[str, An
             raise lab.refusal(409, f"experiment {experiment_id} is not a bring-your-own test", f"mifal lab show {experiment_id}")
         if row.state != "draft":
             raise lab.refusal(409, f"experiment {experiment_id} is {row.state}: only a draft is tried", f"mifal lab edit {experiment_id} --new-version")
-        if lab_own.checking():
+        if not lab_own.claim(ctx.project):  # taken before the first await, so two requests cannot both pass
             raise lab.refusal(409, "another check is running", "wait for it to end")
-        if await asyncio.to_thread(lab_budget.in_flight, ctx.engine):
-            raise lab.refusal(409, "a Lab job is running in the box", "wait for it to end, then try again")
         try:
-            return await lab_own.check_case(ctx.project, ctx.engine, row)
+            rts = ctx.runtime.lab_peers() if ctx.runtime is not None and hasattr(ctx.runtime, "lab_peers") else []
+            engines = [ctx.engine, *[p.engine for p in rts if p.engine is not ctx.engine]]
+            for eng in engines:
+                if await asyncio.to_thread(lab_budget.in_flight, eng):
+                    raise lab.refusal(409, "a Lab job is running in the box", "wait for it to end, then try again")
+            if any(not t.done() for p in rts for t in getattr(p, "lab_stuck", ())):
+                raise lab.refusal(409, "a Lab job that was cancelled has not ended yet", "wait for it to end, then try again")
+        except BaseException:
+            lab_own.release(ctx.project)
+            raise
+        try:
+            return await lab_own.check_case(ctx.project, ctx.engine, row, claimed=True)
         except lab_box.BoxError as exc:
             state, _detail_ = await lab_box.status()
             raise ApiError(503 if state != "ok" else 500, f"error: {exc.what}. next: {exc.next}", "docker" if state != "ok" else "box_failed") from exc
+        finally:
+            lab_own.release(ctx.project)
     except lab.LabError as exc:
         raise _refused(exc) from exc
 

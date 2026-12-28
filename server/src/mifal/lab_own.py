@@ -59,6 +59,18 @@ def checking() -> bool:
     return bool(_checking)
 
 
+def claim(project: Project) -> bool:
+    """Take the one check slot, with no await in between: False when a check (of any repo) already holds it."""
+    if _checking:
+        return False
+    _checking.add(str(project.root))
+    return True
+
+
+def release(project: Project) -> None:
+    _checking.discard(str(project.root))
+
+
 class OwnError(Exception):
     """A side that went wrong in a way the test can recover from by trying again: its text is the reason shown."""
 
@@ -267,6 +279,11 @@ class OwnTrial:
             raise _bad(
                 f"the test has {n} cases to run ({len(own.get('checked') or [])} tried by `mifal lab check` are not used); it needs "
                 f"{lab.OWN_CASES_MIN} to {lab.OWN_CASES_MAX}", "add cases to own.cases, or write cases: {repeat: 20}",
+            )
+        bad_look = [x for x in (json.loads(row.looks_json or "null") or []) if x > n]
+        if bad_look:
+            raise _bad(
+                f"a look comes after {bad_look[0]} cases, but the test runs {n}", "change looks to at most the number of cases, or add a case",
             )
         if not own.get("commit"):
             raise _bad("the test has no commit", "save the draft again: the current commit is written then")
@@ -511,6 +528,7 @@ def check_case_name(own: dict[str, Any]) -> str:
 
 async def check_case(
     project: Project, engine: Engine, row: LabExperimentRow, *, base: Path | None = None, seed: int | None = None,
+    claimed: bool = False,
 ) -> dict[str, Any]:
     """Run one case of a draft on both sides, in random order, in the box: both outputs and scores, no verdict. A case of a list is
     then not used in the Trial (it is listed in `own.checked`, and the number of cases drops by one); "repeat N times" runs an extra
@@ -524,13 +542,13 @@ async def check_case(
     before = lab.plan_hash(row)
     first = random.Random(seed).choice(("a", "b")) if seed is not None else secrets.choice(("a", "b"))
     order = (first, "b" if first == "a" else "a")
-    key = str(project.root)
-    _checking.add(key)
+    if not claimed:
+        _checking.add(str(project.root))
     try:
         async with lab_files.repo_tar(project, str(own["commit"]), base=base) as (tar, _full):
             sides = {s: _side_view(await run_side(project, row.id or 0, tar, own, commands[s], case, tar.parent)) for s in order}
     finally:
-        _checking.discard(key)
+        release(project)
     excluded = False
     if not isinstance(own["cases"], dict):
         await asyncio.to_thread(lab.mark_checked, engine, row.id or 0, case, before)

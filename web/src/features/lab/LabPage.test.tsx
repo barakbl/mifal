@@ -898,6 +898,15 @@ describe('a bring-your-own test (#1465)', () => {
     expect(table).toHaveTextContent('Time of one command')
     expect(table).not.toHaveTextContent('File match')
     expect(table).not.toHaveTextContent('Cost of one plan')
+    const reason = screen.getByTestId('verdict-reason')
+    expect(reason).toHaveTextContent('Command B')
+    expect(reason.textContent).not.toContain(B)
+    expect(screen.getByTestId('verdict-counts')).toHaveTextContent('of 20 cases.')
+    expect(screen.getAllByRole('radio').map((r) => (r.closest('label') as HTMLElement).textContent)).toEqual([
+      expect.stringContaining('Use Command B'), expect.stringContaining('Keep Command A'), expect.stringContaining('Test it again before deciding'),
+    ])
+    expect(screen.queryByRole('link', { name: /Repeat on other tickets/ })).toBeNull()
+    expect(screen.getByTestId('decision-block')).not.toHaveTextContent('Planner')
     const rows = await screen.findByTestId('verdict-tickets')
     expect(rows).toHaveTextContent('Cases and their commands')
     expect(within(rows).getAllByTestId('ticket-row')).toHaveLength(2)

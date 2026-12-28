@@ -531,7 +531,7 @@ min_difference: 1
 `POST /api/repos/{repo}/lab/experiments` takes `step: own` with `change`, `own`, `min_difference`, `looks` and `budget_usd` (default `0`);
 the server sets `main_measure: score` and `tickets` (the number of cases still to run), and refuses `tickets`, another `main_measure` and
 `own.checked`. Every answer for one experiment carries `own` (null for every other experiment); `pause_code` may be `docker`.
-`POST /{id}/check` runs one case of a draft (a person only; 409 when it is not an own draft, another check or a Lab job runs; 503
+`POST /{id}/check` runs one case of a draft (a person only; 409 when it is not an own draft, another check or a Lab job runs in any repo; 422 for an incomplete draft; 500 `box_failed` when Docker is fine but the box or the copy fails; 503
 `docker`). `GET /{id}/tickets/{n}` of an own Trial gives `{ticket, case, first, left_out, a, b}` with `exit_code`, `score`, `error`,
 `stdout`, `stderr`, `seconds` and `files` for each side. Contract: `docs/api/1465-lab-own/openapi.yaml`. An own Trial is not replicated
 (`--new-version` runs it again), and its cases are not old tickets: they are left out of the bench counts.

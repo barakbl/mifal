@@ -170,6 +170,23 @@ def test_the_runner_refuses_a_plan_that_has_too_few_cases_after_the_check_and_on
     assert "min_difference" in refused(422, runner.check, lab.get_row(engine, j))
 
 
+def test_a_check_that_leaves_fewer_cases_than_a_look_is_refused(engine) -> None:
+    i = make(engine, repeat=[f"c{n}" for n in range(20)], looks=[10, 20])
+    lab.mark_checked(engine, i, "c0", lab.plan_hash(lab.get_row(engine, i)))
+    msg = refused(422, lab_own.OwnTrial().check, lab.get_row(engine, i))
+    assert "a look comes after 20 cases" in msg and "next:" in msg
+
+
+def test_the_check_slot_is_taken_once_and_given_back(project) -> None:
+    assert lab_own.claim(project)
+    try:
+        assert not lab_own.claim(project) and lab_own.checking()
+    finally:
+        lab_own.release(project)
+    assert not lab_own.checking() and lab_own.claim(project)
+    lab_own.release(project)
+
+
 def test_a_trial_of_a_question_cannot_be_an_own_test_and_an_own_test_is_not_replicated(engine, monkeypatch) -> None:
     refused(422, lab.check_plan, REPO, own_body())
     install(monkeypatch)

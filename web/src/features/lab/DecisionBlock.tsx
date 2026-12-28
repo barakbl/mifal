@@ -6,7 +6,7 @@ import type { LabDecision, LabExperimentDetail } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { ErrorBox } from './ErrorBox'
-import { DECISION_HINT, DECISIONS, decisionText, decisionTitle, formatLabDate, REPEAT_HINT } from './lib'
+import { DECISION_HINT, DECISIONS, OWN_DECISION_HINT, decisionText, decisionTitle, formatLabDate, REPEAT_HINT } from './lib'
 import { usePrint } from './print'
 import { RadioCards, TextAreaField } from './WizardFields'
 
@@ -74,7 +74,7 @@ function DecisionForm({ repo, e, decide }: { repo: string; e: LabExperimentDetai
         value={choice}
         onChange={(v) => { setChoice(v); setMissing(false) }}
         error={missing ? 'Choose one of the three.' : undefined}
-        options={DECISIONS.map((d) => ({ value: d, title: decisionTitle(e, d), text: decisionText(d) }))}
+        options={DECISIONS.map((d) => ({ value: d, title: decisionTitle(e, d), text: decisionText(d, !!e.own) }))}
       />
       <TextAreaField name="note" label="Note" optional rows={3} value={note} onChange={setNote} />
       {decide.error ? (
@@ -84,9 +84,9 @@ function DecisionForm({ repo, e, decide }: { repo: string; e: LabExperimentDetai
         <Button id="save-decision" type="submit" disabled={decide.pending} className={BTN}>
           {decide.pending ? <><LoaderCircleIcon aria-hidden className="animate-spin" />Saving decision</> : 'Save decision'}
         </Button>
-        <RepeatLink repo={repo} id={e.id} busy={decide.pending} />
+        {e.own ? null : <RepeatLink repo={repo} id={e.id} busy={decide.pending} />}
       </div>
-      <p className="text-sm text-muted-foreground">{DECISION_HINT}</p>
+      <p className="text-sm text-muted-foreground">{e.own ? OWN_DECISION_HINT : DECISION_HINT}</p>
     </form>
   )
 }
@@ -129,7 +129,7 @@ export function DecisionBlock({ repo, e, decide }: { repo: string; e: LabExperim
       {e.decision ? <p data-testid="decision-choice" className="text-lg font-semibold">{decisionTitle(e, e.decision)}</p> : null}
       {e.decision_note ? <p data-testid="decision-note" className="text-lg whitespace-pre-line [overflow-wrap:anywhere]">{e.decision_note}</p> : null}
       {date ? <p className="text-sm text-muted-foreground">Written down on {date}.</p> : null}
-      <RepeatAction repo={repo} id={e.id} />
+      {e.own ? null : <RepeatAction repo={repo} id={e.id} />}
     </section>
   )
 }

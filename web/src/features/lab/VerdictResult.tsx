@@ -80,7 +80,7 @@ export function VerdictResult({ e, r }: { e: LabExperimentDetail; r: LabResult }
       <RangeChart result={r} minDifference={e.min_difference} selfCheck={selfCheck} measure={e.measure} />
       {counts ? (
         <p data-testid="verdict-counts">
-          {counts.who} was <b>better on {counts.better}</b>, <b>equal on {counts.equal}</b> and <b>worse on {counts.worse}</b> of {counts.of} tickets.
+          {counts.who} was <b>better on {counts.better}</b>, <b>equal on {counts.equal}</b> and <b>worse on {counts.worse}</b> of {counts.of} {e.own ? 'cases' : 'tickets'}.
         </p>
       ) : null}
       <SideTable e={e} sides={r.sides} />
