@@ -1,0 +1,149 @@
+openapi: 3.1.0
+info: {title: Lab bring-your-own test, version: '1465'}
+paths:
+  /api/repos/{repo}/lab/experiments:
+    post:
+      summary: Create a draft. New body shape for step own (tickets and main_measure are set by the server).
+      parameters: [{name: repo, in: path, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OwnDraft'}
+            example:
+              step: own
+              question: Is shell arithmetic faster than expr?
+              background: Nothing known yet.
+              h1: B takes less time
+              h0: Both take the same time
+              change: {field: own_command, a: 'expr 1 + 1', b: 'echo $((1+1))'}
+              own: {cases: {repeat: 20}, score: 'cat "$OUT/seconds.txt"', unit: seconds, better: lower, time_limit_s: 60}
+              min_difference: 0.5
+              budget_usd: 0
+      responses:
+        '201': {description: The draft, content: {application/json: {schema: {$ref: '#/components/schemas/OwnDetail'}, example: {id: 7, step: own, state: draft, tickets: 20, main_measure: score}}}}
+        '422': {description: Refused, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'error: the score script has a control character. next: remove it', reason: lab_refused}}}}
+  /api/repos/{repo}/lab/experiments/{id}:
+    get:
+      summary: Detail. An own Trial carries own; pause_code may be docker.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200': {description: The experiment, content: {application/json: {schema: {$ref: '#/components/schemas/OwnDetail'}, example: {id: 7, step: own, state: paused, pause_code: docker, tickets: 20, main_measure: score}}}}
+  /api/repos/{repo}/lab/experiments/{id}/check:
+    post:
+      summary: Run one case of a draft on both sides in the box. No verdict. A person only.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: Both outputs and scores
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Check'}
+              example:
+                id: 7
+                case: check
+                first: b
+                excluded: false
+                a: {exit_code: 0, score: 4.1, error: '', stdout: '', stderr: '', seconds: 4.1, files: [seconds.txt, stderr.txt, stdout.txt]}
+                b: {exit_code: 0, score: 0.1, error: '', stdout: '', stderr: '', seconds: 0.1, files: [seconds.txt, stderr.txt, stdout.txt]}
+        '403': {description: A mifal agent, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'error: a mifal agent may not do this. next: ask the person to do it', reason: agent_refused}}}}
+        '409': {description: Not an own draft, or busy, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'error: another check is running. next: wait for it to end', reason: lab_refused}}}}
+        '422': {description: The draft is incomplete (no commands, no own part), content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'error: the test has no commands. next: write change.a and change.b', reason: lab_refused}}}}
+        '500': {description: Docker is fine but the box or the copy of the repo failed (for example the commit is no longer in the repo), content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'error: the box could not be made. next: run mifal doctor', reason: box_failed}}}}
+        '503': {description: Docker missing or not running, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'error: Docker is not running. next: start Docker', reason: docker}}}}
+  /api/repos/{repo}/lab/experiments/{id}/tickets/{n}:
+    get:
+      summary: Both sides of case n of an ended Trial. It uses the shared Planner response shape; for an own Trial the Planner fields (merged_files, model, effort, plan_md, file_match, cost_usd, ...) are empty.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - {name: n, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The case
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket, first]
+                properties:
+                  ticket: {type: integer}
+                  case: {type: [string, 'null']}
+                  first: {enum: [a, b]}
+                  left_out: {type: [string, 'null']}
+                  a: {anyOf: [{$ref: '#/components/schemas/Side'}, {type: 'null'}]}
+                  b: {anyOf: [{$ref: '#/components/schemas/Side'}, {type: 'null'}]}
+              example: {ticket: 1, case: '1', first: a, left_out: null, a: {exit_code: 0, score: 4.1, error: '', stdout: '', stderr: '', seconds: 4.1, files: [stdout.txt]}, b: null}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties: {detail: {type: string}, reason: {type: string}}
+    Own:
+      type: object
+      additionalProperties: false
+      required: [cases, score, unit, better]
+      properties:
+        commit: {type: string}
+        cases:
+          oneOf:
+            - {type: array, items: {type: string, maxLength: 200}, minItems: 10, maxItems: 60, uniqueItems: true}
+            - {type: object, additionalProperties: false, required: [repeat], properties: {repeat: {type: integer, minimum: 10, maximum: 60}}}
+        score: {type: string, maxLength: 16384}
+        unit: {type: string}
+        better: {enum: [higher, lower]}
+        time_limit_s: {type: integer, minimum: 1, maximum: 600, default: 120}
+        checked: {type: array, items: {type: string}, readOnly: true}
+    OwnDraft:
+      type: object
+      required: [step, change, own]
+      properties:
+        step: {const: own}
+        question: {type: string}
+        background: {type: string}
+        h1: {type: string}
+        h0: {type: string}
+        change:
+          type: object
+          required: [field, a, b]
+          properties: {field: {const: own_command}, a: {type: string, maxLength: 4000}, b: {type: string, maxLength: 4000}}
+        own: {$ref: '#/components/schemas/Own'}
+        min_difference: {type: number, exclusiveMinimum: 0}
+        looks: {type: array, items: {enum: [10, 20, 30]}}
+        budget_usd: {type: number, minimum: 0, maximum: 100, default: 0}
+    OwnDetail:
+      type: object
+      required: [id, step, state]
+      properties:
+        id: {type: integer}
+        step: {type: string}
+        state: {type: string}
+        tickets: {type: [integer, 'null']}
+        main_measure: {type: string}
+        own: {anyOf: [{$ref: '#/components/schemas/Own'}, {type: 'null'}]}
+        pause_code: {enum: ['', usage_limit, ticket, hours, experiment, budget, no_runner, docker]}
+    Side:
+      type: object
+      properties:
+        exit_code: {type: [integer, 'null']}
+        score: {type: [number, 'null']}
+        error: {type: string}
+        stdout: {type: string}
+        stderr: {type: string}
+        seconds: {type: [number, 'null']}
+        files: {type: array, items: {type: string}}
+    Check:
+      type: object
+      required: [id, case, first, excluded, a, b]
+      properties:
+        id: {type: integer}
+        case: {type: string}
+        first: {enum: [a, b]}
+        excluded: {type: boolean}
+        a: {$ref: '#/components/schemas/Side'}
+        b: {$ref: '#/components/schemas/Side'}

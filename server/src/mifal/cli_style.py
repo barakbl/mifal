@@ -317,9 +317,12 @@ def format_lab(e: dict[str, Any], *, color: bool) -> list[str]:
     lines += [f"  {_lab_label('h1')}: {clean(e.get('h1')) or '-'}", f"  {_lab_label('h0')}: {clean(e.get('h0')) or '-'}"]
     ch = e.get("change")
     from .cli_lab_explore import explore_lines
-    from .cli_lab_trial import side_text, trial_lines
+    from .cli_lab_trial import own_plan_lines, side_text, trial_lines
 
-    lines.append(f"  {_lab_label('change')}: " + (f"{ch['field']}: {side_text(ch['a'])} against {side_text(ch['b'])}" if ch else "-"))
+    if ch and ch.get("field") == "own_command" and isinstance(e.get("own"), dict):  # #1465: both commands and the script in full, to be read before approval
+        lines += own_plan_lines(e, _lab_label("change"))
+    else:
+        lines.append(f"  {_lab_label('change')}: " + (f"{ch['field']}: {side_text(ch['a'])} against {side_text(ch['b'])}" if ch else "-"))
     lines.append(f"  {_lab_label('main_measure')}: {clean(e.get('main_measure')) or '-'}")
     if e.get("side_measures"):
         lines.append(f"  {_lab_label('side_measures')}: {', '.join(e['side_measures'])}")

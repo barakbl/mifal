@@ -92,7 +92,7 @@ jobs:
               echo "$files" | grep -q '^server/' || server=false
               echo "$files" | grep -qE '^(web/|server/src/mifal/(layout_rules/|phone_audit))' || web=false
             fi
-            if echo "$files" | grep -qE '^(server/src/mifal/(lab_|runtime/agent_|runtime/ports\.py)|server/tests/test_lab_box|\.github/workflows/ci\.yml)'; then
+            if echo "$files" | grep -qE '^(server/src/mifal/(lab_|runtime/agent_|runtime/ports\.py)|server/tests/test_lab_(box|own)|\.github/workflows/ci\.yml)'; then
               box=true
             fi
           fi
@@ -245,7 +245,7 @@ jobs:
         run: docker pull "$(uv run python -c 'from mifal.lab_box import IMAGE; print(IMAGE)')"
         working-directory: server
       - name: Box tests
-        run: env -u MIFAL_BIND_HOST MIFAL_REQUIRE_DOCKER=1 uv run pytest -q tests/test_lab_box_docker.py --junitxml=junit.xml
+        run: env -u MIFAL_BIND_HOST MIFAL_REQUIRE_DOCKER=1 uv run pytest -q tests/test_lab_box_docker.py tests/test_lab_own_docker.py --junitxml=junit.xml
         working-directory: server
       - name: Upload the JUnit report
         if: always()

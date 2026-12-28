@@ -955,6 +955,111 @@ def test_blocks_prints_the_new_changes_and_measures(fake):
         assert text in out.stdout, text
 
 
+# -- a bring-your-own test (#1465) -------------------------------------------------------------------------------
+
+OWN = {
+    **DETAIL, "id": 7, "state": "waiting", "step": "own", "verdict": None, "result": None, "main_measure": "score", "side_measures": [],
+    "change": {"field": "own_command", "a": "for i in $(seq 1 3)\ndo\n  expr $i + 1\ndone\n", "b": "echo $((1+1))"},
+    "own": {"commit": "c" * 40, "cases": {"repeat": 20}, "score": '#!/bin/sh\ncat "$OUT/seconds.txt"\n', "unit": "seconds", "better": "lower", "time_limit_s": 60, "checked": []},
+    "budget_usd": 0.0, "tickets": 20, "pause_reason": "",
+}
+SIDE = {"exit_code": 0, "score": 4.1, "error": "", "stdout": "\n".join(f"line {n}" for n in range(30)) + "\n", "stderr": "warn\n", "seconds": 4.1, "files": ["seconds.txt", "stdout.txt"]}
+CHECK = {"id": 7, "case": "check", "first": "b", "excluded": False, "a": SIDE, "b": {**SIDE, "score": None, "exit_code": 1, "error": "the command exited with code 1", "stdout": ""}}
+
+
+def test_the_own_template_is_printed_and_is_the_example_the_server_accepts(fake, on, tmp_path):
+    out = runner.invoke(app, ["lab", "new", "--template", "own"])
+    assert out.exit_code == 0 and out.stdout == lab.template_own() and not fake.calls
+    body = yaml.safe_load(out.stdout)
+    assert body["step"] == "own" and body["own"]["cases"] == {"repeat": 20} and body["budget_usd"] == 0
+    assert json.loads(runner.invoke(app, ["lab", "new", "--template", "own", "--json"]).stdout)["template"] == lab.template_own()
+    f = tmp_path / "test.yaml"
+    f.write_text(out.stdout)
+    assert runner.invoke(app, ["lab", "new", "--file", str(f)]).exit_code == 0
+    assert fake.calls[-1] == ("POST", "/lab/experiments", body)
+
+
+def test_a_score_script_and_a_command_can_be_files_and_the_server_gets_their_text(fake, on, tmp_path):
+    (tmp_path / "score.sh").write_text("#!/bin/sh\necho 3\n")
+    (tmp_path / "a.sh").write_text("echo a\n")
+    body = yaml.safe_load(lab.template_own())
+    body["own"]["score"] = {"file": "score.sh"}
+    body["change"]["a"] = {"file": "a.sh"}
+    f = tmp_path / "test.yaml"
+    f.write_text(yaml.safe_dump(body))
+    assert runner.invoke(app, ["lab", "new", "--file", str(f)]).exit_code == 0
+    sent = fake.calls[-1][2]
+    assert sent["own"]["score"] == "#!/bin/sh\necho 3\n" and sent["change"]["a"] == "echo a\n"
+    (tmp_path / "score.sh").unlink()
+    gone = runner.invoke(app, ["lab", "new", "--file", str(f)])
+    assert gone.exit_code == 2 and "own.score.file" in gone.stderr and " next: " in gone.stderr
+
+
+def test_show_prints_both_commands_and_the_score_script_in_full_before_approval(fake):
+    fake.get = lambda path: OWN  # type: ignore[method-assign]
+    out = runner.invoke(app, ["lab", "show", "7"])
+    assert out.exit_code == 0, out.stderr
+    for line in ("command A:", "      for i in $(seq 1 3)", "      do", "        expr $i + 1", "      done", "command B:", "      echo $((1+1))",
+                 "score script", "      #!/bin/sh", '      cat "$OUT/seconds.txt"', "cases: 20 runs of each command", "time limit: 60 s for each command", "c" * 12):
+        assert line in out.stdout, line
+    assert "lower is better" in out.stdout
+
+
+def test_show_of_an_ended_own_trial_prints_cases_scores_and_the_limit(fake):
+    ended = {**OWN, "state": "counted", "verdict": "clear", "measure": {"id": "score", "name": "Score", "unit": "seconds", "direction": "lower"},
+             "limit_note": "only what the script counts", "result": {
+                 "verdict": "clear", "reason": "B is better", "counts": {"text": "better on 20, worse on 0, equal on 0 of 20"}, "mean_difference": -4.0, "low": -4.2, "high": -3.8,
+                 "sides": {"a": {"mean_measure": 4.1, "mean_seconds": 4.1, "failed_tries": 1}, "b": {"mean_measure": 0.1, "mean_seconds": 0.1, "failed_tries": 0}},
+                 "left_out": [{"ticket": 3, "reason": "command A failed twice: x"}], "rows": [{"ticket": 1, "case": "1", "a": 4.1, "b": 0.1, "difference": -4.0}]}}
+    fake.get = lambda path: ended  # type: ignore[method-assign]
+    out = runner.invoke(app, ["lab", "show", "7"])
+    assert out.exit_code == 0
+    assert "verdict: clear" in out.stdout and "lower is better" in out.stdout and "command A: mean score 4.100 seconds" in out.stdout
+    assert "left out: case #3: command A failed twice: x" in out.stdout and "limit: only what the script counts" in out.stdout and "file match" not in out.stdout
+
+
+def test_show_a_case_prints_both_commands(fake):
+    case = {"ticket": 2, "case": "2", "first": "b", "left_out": None, "a": SIDE, "b": CHECK["b"]}
+    fake.get = lambda path: case  # type: ignore[method-assign]
+    out = runner.invoke(app, ["lab", "show", "7", "--ticket", "2"])
+    assert out.exit_code == 0 and "case 2" in out.stdout and "side A: score 4.1" in out.stdout and "side B: no score" in out.stdout
+    assert "error: the command exited with code 1" in out.stdout
+
+
+def test_check_posts_with_a_long_wait_and_prints_both_sides_and_no_verdict(fake, on):
+    waited: list[float] = []
+
+    def get(path: str) -> Any:
+        return OWN
+
+    def post_slow(path: str, timeout: float, body: Any = None) -> Any:
+        fake.calls.append(("POST", path, body))
+        waited.append(timeout)
+        return CHECK
+
+    fake.get, fake.post_slow = get, post_slow  # type: ignore[method-assign, attr-defined]
+    out = runner.invoke(app, ["lab", "check", "7"])
+    assert out.exit_code == 0, out.stderr
+    assert fake.calls[-1] == ("POST", "/lab/experiments/7/check", None) and waited == [4 * 60 + 600]
+    assert "checked case check" in out.stdout and "side B ran first" in out.stdout and "no verdict is made" in out.stdout
+    assert "side A: score 4.1" in out.stdout and "side B: no score" in out.stdout and "error: the command exited with code 1" in out.stdout
+    assert "(the last 12 lines)" in out.stdout and "line 29" in out.stdout and "line 17" not in out.stdout and "verdict:" not in out.stdout.replace("no verdict is made", "")
+    assert json.loads(runner.invoke(app, ["lab", "check", "7", "--json"]).stdout) == {"schema": 1, **CHECK}
+
+
+def test_check_refuses_an_experiment_that_is_not_an_own_test_and_an_agent(fake, on, monkeypatch):
+    out = runner.invoke(app, ["lab", "check", "3"])
+    assert out.exit_code == 2 and "not a bring-your-own test" in out.stderr and " next: " in out.stderr
+    monkeypatch.setenv("MIFAL_AGENT", "1")
+    agent = runner.invoke(app, ["lab", "check", "7"])
+    assert agent.exit_code == 5 and " next: " in agent.stderr
+
+
+def test_check_with_dry_run_runs_nothing(fake, on):
+    out = runner.invoke(app, ["lab", "check", "7", "--dry-run"])
+    assert out.exit_code == 0 and "no verdict, no money" in out.stdout and fake.calls == []
+
+
 # -- an Explore (#1464) ----------------------------------------------------------------------------------------------------
 
 EXPLORE = {

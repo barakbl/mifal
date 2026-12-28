@@ -373,6 +373,49 @@ async def open_box(
         yield Filled(box=box, commit=str(full), left_out=left.items, more=left.more, inputs=inputs)
 
 
+@contextlib.asynccontextmanager
+async def repo_tar(project: Project, commit: str, say: Callable[[str], None] | None = None, *, base: Path | None = None) -> AsyncIterator[tuple[Path, str]]:
+    """#1465: the repo at `commit` (nothing newer, no remote) as one tar of the layout of `open_box` (`repo/` and an empty `out/`), in the
+    Lab's marked temporary folder, for as long as the block lasts. Yields `(the tar, the full commit)`. A bring-your-own test puts the
+    same tar into every box it opens, so both sides start from the same files. Raises `BoxError` like `open_box`."""
+    say = say or (lambda _msg: None)
+    paths = RuntimePaths(project)
+    await lab_copy.in_thread(lab_copy.clean_up, base)
+    await lab_copy.in_thread(clean_incoming, paths.root)
+    full = await lab_copy.in_thread(_commit_of, project.root, commit)
+    redactor = project_redactor(project)
+    try:
+        async with lab_copy.clean_copy(project.root, lab_copy.At(start_commit=str(full)), base=base) as copy:
+            say("measuring the copy")
+            estimate = await lab_copy.in_thread(_estimate, copy.repo, [])
+            if estimate > room():
+                raise too_big(int(estimate))
+            tar_path = copy.root / "in.tar"
+            say("writing the copy")
+            await lab_copy.in_thread(build_tar, tar_path, copy.repo, [], redactor, LeftOut())
+            yield tar_path, str(full)
+    except lab_copy.CopyError as exc:
+        raise BoxError(f"the copy of the repo could not be made: {exc}", "mifal doctor") from None
+    except OSError as exc:
+        raise _host_error(exc) from None
+
+
+def build_out_tar(tar_path: Path, files: Sequence[tuple[str, bytes]], script: tuple[str, str] | None = None) -> None:
+    """#1465: a tar that puts `files` (name, body) under `out/` in the box, and `script` (name, text) as an executable file in `/work`.
+    Runs in a thread. The names come from `read_results`, so they are plain and relative."""
+    with tarfile.open(tar_path, "w", format=tarfile.PAX_FORMAT) as tar:
+        made: set[str] = set()
+        if script is not None:
+            body = script[1].encode("utf-8")
+            tar.addfile(_info(script[0], tarfile.REGTYPE, 0o755, len(body)), io.BytesIO(body))
+        for name, body in files:
+            for parent in _parents(f"out/{name}"):
+                if parent not in made:
+                    made.add(parent)
+                    tar.addfile(_info(parent, tarfile.DIRTYPE, 0o755))
+            tar.addfile(_info(f"out/{name}", tarfile.REGTYPE, 0o644, len(body)), io.BytesIO(body))
+
+
 def _estimate(repo: Path, runs: Sequence[tuple[RunRef, Path]]) -> int:
     total = _measure(repo) + BLOCK
     for ref, folder in runs:

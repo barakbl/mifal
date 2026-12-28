@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { formatCost } from '@/lib/format-run'
 import type { LabExperimentDetail } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { OwnPlan } from './OwnPlan'
 import { estimateLine, estimateSideLine, looksLine, minDifferenceLine, sameOnBothLine, sideName, ticketsLine } from './lib'
 
 const NOT_YET = 'Not filled in yet'
@@ -64,6 +65,14 @@ export function TheChange({ e }: { e: LabExperimentDetail }) {
     )
   }
   if (!e.change) return <Fact label="The one change">{text('')}</Fact>
+  if (e.own) {
+    return (
+      <div>
+        <dt className="text-sm text-muted-foreground">The one change: your two commands</dt>
+        <dd className="mt-2"><OwnPlan e={e} /></dd>
+      </div>
+    )
+  }
   return (
     <div>
       <dt className="text-sm text-muted-foreground">The one change</dt>
@@ -85,17 +94,17 @@ export function Numbers({ e }: { e: LabExperimentDetail }) {
     <>
       {e.mode === 'trial' ? (
         <>
-          <Fact label="Tickets">{ticketsLine(e.tickets) || text('')}</Fact>
-          <Fact label="Looks at the result">{looksLine(e.looks, e.tickets) || text('')}</Fact>
+          <Fact label={e.own ? 'Cases' : 'Tickets'}>{e.own ? (e.tickets == null ? text('') : `${e.tickets}, each run once per command`) : ticketsLine(e.tickets) || text('')}</Fact>
+          <Fact label="Looks at the result">{(e.own ? looksLine(e.looks, e.tickets).replace(/tickets?$/, 'cases') : looksLine(e.looks, e.tickets)) || text('')}</Fact>
           <Fact
             label="Smallest difference worth having"
-            note={measure && e.min_difference != null ? 'File match is how well the files named in the plan fit the files that were merged. 100 % is a perfect fit.' : null}
+            note={measure && !e.own && e.min_difference != null ? 'File match is how well the files named in the plan fit the files that were merged. 100 % is a perfect fit.' : null}
           >
             {e.min_difference != null ? minDifferenceLine(e.min_difference, e.main_measure, e.measure?.unit) : <span className="text-muted-foreground">{e.state === 'draft' ? NOT_YET : 'None was set'}</span>}
           </Fact>
         </>
       ) : null}
-      {e.mode === 'trial' && (est || e.state === 'draft') ? (
+      {e.mode === 'trial' && !e.own && (est || e.state === 'draft') ? (
         <div>
           <dt className="text-sm text-muted-foreground">Estimate</dt>
           {!ready ? (

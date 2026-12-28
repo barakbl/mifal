@@ -61,6 +61,7 @@ const PAUSE_LINE: Record<string, string> = {
   experiment: 'Waiting for another experiment',
   budget: 'Paused, the budget is not enough',
   no_runner: 'Paused, mifal cannot run this kind of experiment yet',
+  docker: 'Waiting for Docker',
 }
 
 /** The name of a verdict as the guide gives it. `leaning` reads the server's `leans` (sent when lower is better), else the sign of `mean_difference`; it never computes one. */
@@ -163,6 +164,7 @@ function ownSetting(change: LabChange, side: LabSide | undefined, which: 'a' | '
  *  A change this file does not know shows its raw value. */
 export function sideName(change: LabChange | null, sides: LabSides | null, which: 'a' | 'b'): string {
   if (!change || !change.field) return ''
+  if (change.field === 'own_command') return which === 'a' ? 'Command A' : 'Command B' // a bring-your-own test: never the whole command (#1465)
   const side = sides?.[which] ?? rawSide(change, which)
   const model = friendlyModel(side.model)
   switch (change.field) {
@@ -188,6 +190,7 @@ export function sideName(change: LabChange | null, sides: LabSides | null, which
 
 /** "High effort against medium effort": B against A. A self-check says its two sides are equal. */
 export function comparisonLine(e: Pick<LabExperimentDetail, 'change' | 'sides' | 'self_check'>): string {
+  if (e.change?.field === 'own_command') return 'Command B against command A' // a bring-your-own test (#1465)
   const a = sideName(e.change, e.sides, 'a')
   const b = sideName(e.change, e.sides, 'b')
   if (e.self_check) return `Two equal sides, ${lower(a || 'both the same')}`
@@ -278,15 +281,16 @@ export function decisionTitle(e: Pick<LabExperimentDetail, 'change' | 'sides'>, 
 }
 
 /** The line under a choice. */
-export function decisionText(d: LabDecision): string {
+export function decisionText(d: LabDecision, own = false): string {
   switch (d) {
     case 'adopted': return 'That is side B, the change.'
     case 'rejected': return 'That is side A, as it is now.'
-    case 'new_experiment': return 'Nothing is settled yet. You can repeat it on other tickets.'
+    case 'new_experiment': return 'Nothing is settled yet.' + (own ? '' : ' You can repeat it on other tickets.')
   }
 }
 
 export const DECISION_HINT = 'A saved decision cannot be changed later. It only writes your decision down and does not change the settings of the Planner.'
+export const OWN_DECISION_HINT = 'A saved decision cannot be changed later. It only writes your decision down and does not change your code.'
 export const REPEAT_HINT = 'Repeat opens a new form with this plan filled in. Nothing is saved or spent yet.'
 
 // -- the run (#1420) ----------------------------------------------------------------------------------------------------------
@@ -302,7 +306,7 @@ function sentence(reason: string): string {
 }
 
 /** The pauses that end by themselves: the owner has nothing to do. The others (budget, no runner) need the owner. */
-export const SELF_RESOLVING: readonly LabPauseCode[] = ['usage_limit', 'ticket', 'hours', 'experiment']
+export const SELF_RESOLVING: readonly LabPauseCode[] = ['usage_limit', 'ticket', 'hours', 'experiment', 'docker']
 
 /** A pause the owner has to act on: the experiment does not go on by itself. */
 export const needsOwner = (code: LabPauseCode): boolean => code === 'budget' || code === 'no_runner'
@@ -323,6 +327,7 @@ export function pauseSentence(e: Pick<LabExperimentDetail, 'state' | 'pause_code
     case 'ticket': return `${reason || 'A ticket needs Claude.'} Your tickets go first, and the experiment goes on by itself after that.`
     case 'hours': return `${reason || "It is outside the Lab's hours."} It goes on by itself when they start.`
     case 'experiment': return `${reason || 'Another experiment has the Lab.'} Only one experiment runs at a time, so this one goes on when the Lab is free.`
+    case 'docker': return `${reason || 'Docker is not running.'} Start Docker, and the experiment goes on by itself: nothing was lost and no try was used.`
     case 'no_runner': return 'This version of mifal has no way to run it. Update mifal, or stop the experiment.'
     case 'budget': {
       const used = e.budget ? e.budget.spent_usd + e.budget.held_usd : null

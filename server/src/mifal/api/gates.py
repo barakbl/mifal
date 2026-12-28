@@ -216,6 +216,7 @@ OWNER: frozenset[str] = frozenset({
     "POST /api/repos/{repo}/issues/{number}/web-access",
     "POST /api/repos/{repo}/issues/{n}/shots/publish",
     "POST /api/repos/{repo}/knowledge/claude-md/pr",
+    "POST /api/repos/{repo}/lab/experiments/{experiment_id}/check",
     "POST /api/repos/{repo}/lab/experiments/{experiment_id}/approve",
     "POST /api/repos/{repo}/lab/experiments/{experiment_id}/decide",
     "POST /api/repos/{repo}/lab/experiments/{experiment_id}/no-wait",

@@ -69,6 +69,26 @@ function PlanBox({ which, e, side, merged }: { which: 'a' | 'b'; e: LabExperimen
 }
 
 /** The two plans of an open row. Asked for only when this mounts, that is, when the row is opened (d7). */
+function OwnSide({ which, side }: { which: 'a' | 'b'; side: LabTicketSide | null }) {
+  const letter = which.toUpperCase()
+  const text = (s: string | null | undefined) => (s && s.trim() ? <pre tabIndex={0} className="max-h-60 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{s}</pre> : null)
+  return (
+    <div data-testid={`ticket-plan-${which}`} className="grid min-w-0 content-start gap-2 rounded-lg border p-3">
+      <h5 className="font-semibold"><span className="mr-2 inline-grid size-6 place-items-center rounded-md border border-foreground align-middle text-xs font-bold" aria-hidden>{letter}</span><span className="sr-only">Command </span>{letter}</h5>
+      {side === null ? <p className="text-muted-foreground">This command did not run.</p> : (
+        <>
+          <p className="text-sm text-muted-foreground tabular-nums">
+            {side.score == null ? 'No score' : `Score ${side.score}`} · exit {side.exit_code ?? '-'} · {side.seconds == null ? '-' : `${side.seconds.toFixed(2)} s`}
+          </p>
+          {side.error ? <p className="font-mono text-xs break-words text-destructive [overflow-wrap:anywhere]" role="alert">{side.error}</p> : null}
+          {text(side.stdout) ? <><p className="text-sm font-medium">Output</p>{text(side.stdout)}</> : null}
+          {text(side.stderr) ? <><p className="text-sm font-medium">Errors</p>{text(side.stderr)}</> : null}
+        </>
+      )}
+    </div>
+  )
+}
+
 function Plans({ repo, e, row }: { repo: string; e: LabExperimentDetail; row: LabTicketRow }) {
   const q = useTicketPlans(repo, e.id, row.ticket, true)
   if (q.isPending) {
@@ -83,6 +103,14 @@ function Plans({ repo, e, row }: { repo: string; e: LabExperimentDetail; row: La
   }
   const p = q.data
   const first = p.first === 'a' ? 'A' : 'B'
+  if (e.own) {
+    return (
+      <div className="grid gap-3">
+        <p className="text-sm text-muted-foreground">{p.left_out ? `Left out: ${p.left_out}` : `Command ${first} ran first.`}</p>
+        <div className="grid gap-3 md:grid-cols-2"><OwnSide which="a" side={p.a} /><OwnSide which="b" side={p.b} /></div>
+      </div>
+    )
+  }
   return (
     <div className="grid gap-3">
       <p className="text-sm text-muted-foreground">{p.left_out ? `Left out: ${p.left_out}` : `Side ${first} was planned first.`}</p>
@@ -95,12 +123,12 @@ function Plans({ repo, e, row }: { repo: string; e: LabExperimentDetail; row: La
 }
 
 /** What a row says: the ticket and its title, then "Left out" or both sides and the outcome. The button of the page and the print row share it. */
-function RowText({ row, m }: { row: LabTicketRow; m: MeasureView }) {
+function RowText({ row, m, own }: { row: LabTicketRow; m: MeasureView; own?: boolean }) {
   const width = m.fraction ? 'md:w-16' : 'md:w-28'
   return (
     <span className="min-w-0 flex-1 md:flex md:items-baseline md:gap-6">
       <span className="block min-w-0 md:flex-1 [overflow-wrap:anywhere]">
-        <span className="tabular-nums text-muted-foreground">#{row.ticket}</span>{row.title ? ` ${row.title}` : ''}
+        {own ? <span className="text-muted-foreground">Case </span> : <span className="tabular-nums text-muted-foreground">#{row.ticket}</span>}{row.title ? `${own ? '' : ' '}${row.title}` : ''}
       </span>
       {row.left_out || row.outcome === null ? (
         <span data-testid="ticket-left-out" className="mt-1 block text-muted-foreground md:mt-0 md:w-[15rem] md:shrink-0">Left out</span>
@@ -124,7 +152,7 @@ function TicketRow({ repo, e, row }: { repo: string; e: LabExperimentDetail; row
     // the two plans of a ticket stay closed in the PDF; the row is its text
     return (
       <li data-testid="ticket-row" data-ticket={row.ticket} data-left-out={row.left_out ? '' : undefined} className="border-b last:border-b-0">
-        <div className="flex w-full items-start gap-3 py-3 text-left"><RowText row={row} m={measureView(e.measure)} /></div>
+        <div className="flex w-full items-start gap-3 py-3 text-left"><RowText row={row} m={measureView(e.measure)} own={!!e.own} /></div>
       </li>
     )
   }
@@ -139,7 +167,7 @@ function TicketRow({ repo, e, row }: { repo: string; e: LabExperimentDetail; row
         onClick={() => setOpen((o) => !o)}
         className="flex min-h-11 w-full items-start gap-3 rounded-md py-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
-        <RowText row={row} m={measureView(e.measure)} />
+        <RowText row={row} m={measureView(e.measure)} own={!!e.own} />
         <Chevron aria-hidden className="mt-1 size-4 shrink-0" />
       </button>
       <div id={panel} hidden={!open} className={cn(open && 'pb-4')}>
@@ -156,9 +184,9 @@ export function TicketRows({ repo, e }: { repo: string; e: LabExperimentDetail }
   if (rows.length === 0) return null
   return (
     <section className="grid gap-2 border-t pt-5" data-testid="verdict-tickets">
-      <h4 className="font-semibold">Tickets and their plans</h4>
-      <p className="text-sm text-muted-foreground">{rowsLine(rows)}{print ? '' : ' Open a ticket to compare both plans.'}</p>
-      <ul className="mt-2 border-t" aria-label="Tickets">
+      <h4 className="font-semibold">{e.own ? 'Cases and their commands' : 'Tickets and their plans'}</h4>
+      <p className="text-sm text-muted-foreground">{rowsLine(rows, !!e.own)}{print ? '' : e.own ? ' Open a case to see what both commands did.' : ' Open a ticket to compare both plans.'}</p>
+      <ul className="mt-2 border-t" aria-label={e.own ? 'Cases' : 'Tickets'}>
         {rows.map((row) => <TicketRow key={row.ticket} repo={repo} e={e} row={row} />)}
       </ul>
     </section>

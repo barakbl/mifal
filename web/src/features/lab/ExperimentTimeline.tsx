@@ -34,7 +34,7 @@ const lowerFirst = (s: string) => (s ? `${s[0].toLowerCase()}${s.slice(1)}` : s)
 /** "High effort against medium effort, 24 tickets": the plan in one line, for a folded step. */
 function planSummary(e: LabExperimentDetail): string {
   const compare = comparisonLine(e)
-  return [compare, e.tickets ? `${e.tickets} tickets` : ''].filter(Boolean).join(', ') || 'The plan'
+  return [compare, e.tickets ? `${e.tickets} ${e.own ? 'cases' : 'tickets'}` : ''].filter(Boolean).join(', ') || 'The plan'
 }
 
 /** A step with nothing of its own to show: what the list knows, and the command that reads the rest. */
@@ -108,13 +108,13 @@ export function ExperimentTimeline({ e, moves }: { e: LabExperimentDetail; moves
   const noBackground = !e.background.trim() || e.background.trim() === NOTHING_KNOWN
   const runSummaryText = draft || waiting
     ? 'Starts after you approve'
-    : neverRan ? 'Never started' : result ? runSummary(result, e.budget?.spent_usd) : stopped ? stoppedRunSummary(rows, e.budget?.spent_usd)
-      : live && e.progress ? `${e.progress.counted} of ${e.progress.tickets} tickets done` : statusLine(e)
+    : neverRan ? 'Never started' : result ? runSummary(result, e.budget?.spent_usd, !!e.own) : stopped ? stoppedRunSummary(rows, e.budget?.spent_usd, !!e.own)
+      : live && e.progress ? `${e.progress.counted} of ${e.progress.tickets} ${e.own ? 'cases' : 'tickets'} done` : statusLine(e)
 
   let runBody: ReactNode = null
   if (runKind !== 'next') {
-    if (result) runBody = <RunFacts e={e} line={ticketsLine(result)} left={result.left_out ?? []} />
-    else if (stopped) runBody = <RunFacts e={e} line={rowsLine(rows)} left={leftOf(rows)} />
+    if (result) runBody = <RunFacts e={e} line={ticketsLine(result, !!e.own)} left={result.left_out ?? []} />
+    else if (stopped) runBody = <RunFacts e={e} line={rowsLine(rows, !!e.own)} left={leftOf(rows)} />
     else if (live) runBody = <RunStep repo={moves.repo} e={e} items={moves.items} onStop={moves.onStop} stopping={moves.stopping} stopError={moves.stopError} />
     else runBody = <Placeholder e={e} />
   }

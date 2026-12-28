@@ -159,6 +159,7 @@ SAMPLE = {
     "mode": "explore", "question": "Other?", "source": "5", "background": "x", "background_refs": ["a"], "h1": "x", "h0": "y",
     "other_explanations": "z", "change": {"field": "other", "a": "1", "b": "2"}, "step": "planner", "main_measure": "m",
     "side_measures": ["s"], "min_difference": 0.5, "tickets": 30, "looks": [10, 20, 30], "budget_usd": 10,
+    "own": {"cases": {"repeat": 10}, "score": "echo 1", "unit": "s", "better": "lower"},
 }
 
 

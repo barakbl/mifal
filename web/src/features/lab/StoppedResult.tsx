@@ -13,13 +13,14 @@ function stoppedSentence(e: LabExperimentDetail): string {
   const rows = e.ticket_rows ?? []
   const counted = countedRows(rows).length
   const out = leftOutRows(rows).length
+  const T = e.own ? 'case' : 'ticket'
   const who = byTheLab(e) ? 'The Lab' : 'You'
   let when: string
   if (!e.locked_at) when = 'before it started'
-  else if (rows.length === 0) when = 'before any ticket was counted'
+  else if (rows.length === 0) when = `before any ${T} was counted`
   else {
     const of = e.tickets ? ` of ${e.tickets}` : ''
-    when = `after ${rows.length}${of} tickets (${counted} counted, ${out === 0 ? 'none left out' : `${out} left out`})`
+    when = `after ${rows.length}${of} ${T}s (${counted} counted, ${out === 0 ? 'none left out' : `${out} left out`})`
   }
   return `${who} stopped it ${when}, so there is no verdict.`
 }
@@ -47,7 +48,7 @@ export function StoppedResult({ repo, e }: { repo: string; e: LabExperimentDetai
       <FileMatchCheck check={e.file_match_check} />
       <SideTable e={e} sides={e.stopped_sides ?? undefined} />
       {e.stopped_sides && limit ? <p data-testid="verdict-limit" className="text-sm text-muted-foreground">{limit}</p> : null}
-      {e.mode === 'trial' ? (
+      {e.mode === 'trial' && !e.own ? (
         <ScreenOnly>
           <section className="grid gap-3 border-t pt-5" data-testid="stopped-repeat">
             <RepeatAction repo={repo} id={e.id} />

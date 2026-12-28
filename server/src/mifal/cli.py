@@ -2621,6 +2621,17 @@ def _lab_body(file: Path | None) -> dict[str, Any]:
 def _lab_read_files(body: dict[str, Any], file: Path) -> None:
     """A side of the instructions may be `{file: path}`: the CLI reads the file (a relative path is relative to the experiment file)
     and sends `{text, name}`. The server never reads a path it is given."""
+    def read(where: str, ref: Any, what: str) -> tuple[str, str]:
+        path = Path(str(ref)).expanduser()
+        path = path if path.is_absolute() else file.parent / path
+        try:
+            return path.read_text(encoding="utf-8"), path.name
+        except (OSError, UnicodeDecodeError) as e:
+            fail(f"{where} {path} cannot be read: {type(e).__name__}", f"give the path of a text file with {what}", EXIT_USAGE)
+
+    own = body.get("own")  # #1465: the score script (and a command) may be a file; the server stores its text, and the file is never read again
+    if isinstance(own, dict) and isinstance(own.get("score"), dict) and "file" in own["score"]:
+        own["score"] = read("own.score.file", own["score"]["file"], "the score script")[0]
     change = body.get("change")
     if not isinstance(change, dict):
         return
@@ -2628,13 +2639,11 @@ def _lab_read_files(body: dict[str, Any], file: Path) -> None:
         side = change.get(name)
         if not isinstance(side, dict) or "file" not in side:
             continue
-        path = Path(str(side["file"])).expanduser()
-        path = path if path.is_absolute() else file.parent / path
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as e:
-            fail(f"change.{name}.file {path} cannot be read: {type(e).__name__}", "give the path of a text file with the Planner's instructions", EXIT_USAGE)
-        change[name] = {"text": text, "name": path.name}
+        if change.get("field") == "own_command":
+            change[name] = read(f"change.{name}.file", side["file"], "the command")[0]
+            continue
+        text, fname = read(f"change.{name}.file", side["file"], "the Planner's instructions")
+        change[name] = {"text": text, "name": fname}
 
 
 def _lab_done(row: dict[str, Any], verb: str) -> None:
@@ -2695,7 +2704,7 @@ def lab_blocks(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt 
 
 
 @lab_app.command("show")
-@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines (--instructions: the two instruction texts, each under its label; --json: {schema, id, a{label,source,text}, b{label,source,text}}): the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), \"does not wait for tickets\" when that option is on, the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events. A Trial of the Planner adds: the estimate before approval (dollars and hours, and whether it comes from past steps or the price ratio), the counts while it runs (never a result before a look), and when it ended the verdict with its reason, \"better on 17, worse on 8, equal on 5 of 30\" (better means side B), the mean difference with its range, cost and time per side, tickets left out, one row per ticket, and always the limit of the measure; --ticket N shows both plans of one ticket once the Trial has ended; an Explore prints how it ended, its report (the first line is always \"This is exploration. Nothing here is proven.\"; a number that no cited file holds is marked \"not found in the files\"), its drafts of Trials (the draft's number, or the reason it is only text), what it asked for (shown, never granted) and where its patch is; --patch prints the patch of an Explore (--json: {schema, id, patch_text}); --json: {schema, id, state, pause_code, pause_reason, no_wait, mode, question, h1, h0, change, verdict, replication, plan_hash, self_check, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), estimate{usd,hours,sides{a,b},text}, progress{tickets,counted,left_out,to_come}, limit_note, measure{id,name,unit,direction (higher|lower)}|null (the main measure: its unit, and which direction is better; mean_difference and the rows are in that unit), result{verdict,reason,counts{n,b_better,a_better,equal,text},mean_difference,low,high,sides{a,b} (mean_measure when the measure is not file match),left_out[],rows[],limit_note}, ticket_rows[{ticket,title,a,b,outcome,left_out}]|null (counted, decided and stopped Trials; null before the end), stopped_sides{a,b}|null (the averages of a stopped Trial), patch_text|null (an Explore), an Explore's result{report,end_reason,drafts[{ok,text,reason,id}],needs[],patch{path,lines}|null,refused_calls,left_out[{path,why}],files[],numbers_not_found,sessions,hours,commit,runs[]} (verdict is null), ...}; with --ticket: {schema, ticket, first, left_out, merged_files[], a{model,effort,plan_md,files[],hit[],file_match,recall,precision,cost_usd,minutes,turns,questions,refused_calls,error,value (only when the measure is not file match)}, b{...}}", example="mifal lab show 3", exit="0 ok, 2 --instructions on an experiment that does not change the instructions, or --patch on one that left no patch, 3 mifal serve not reachable, 4 no such repo, experiment or ticket, 5 the Lab is off, or the Trial has not ended (--ticket)")
+@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines (a bring-your-own test, step own, prints both commands and the score script in full with their newlines, the cases and the commit, and --ticket N shows both commands of one case: score, exit code, time, error, stdout, stderr; in --json its detail has own{commit,cases,score,unit,better,time_limit_s,checked[]} and the case has {ticket,case,first,left_out,a{exit_code,score,error,stdout,stderr,seconds,files[]},b{...}}; --instructions: the two instruction texts, each under its label; --json: {schema, id, a{label,source,text}, b{label,source,text}}): the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), \"does not wait for tickets\" when that option is on, the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events. A Trial of the Planner adds: the estimate before approval (dollars and hours, and whether it comes from past steps or the price ratio), the counts while it runs (never a result before a look), and when it ended the verdict with its reason, \"better on 17, worse on 8, equal on 5 of 30\" (better means side B), the mean difference with its range, cost and time per side, tickets left out, one row per ticket, and always the limit of the measure; --ticket N shows both plans of one ticket once the Trial has ended; an Explore prints how it ended, its report (the first line is always \"This is exploration. Nothing here is proven.\"; a number that no cited file holds is marked \"not found in the files\"), its drafts of Trials (the draft's number, or the reason it is only text), what it asked for (shown, never granted) and where its patch is; --patch prints the patch of an Explore (--json: {schema, id, patch_text}); --json: {schema, id, state, pause_code, pause_reason, no_wait, mode, question, h1, h0, change, verdict, replication, plan_hash, self_check, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), estimate{usd,hours,sides{a,b},text}, progress{tickets,counted,left_out,to_come}, limit_note, measure{id,name,unit,direction (higher|lower)}|null (the main measure: its unit, and which direction is better; mean_difference and the rows are in that unit), result{verdict,reason,counts{n,b_better,a_better,equal,text},mean_difference,low,high,sides{a,b} (mean_measure when the measure is not file match),left_out[],rows[],limit_note}, ticket_rows[{ticket,title,a,b,outcome,left_out}]|null (counted, decided and stopped Trials; null before the end), stopped_sides{a,b}|null (the averages of a stopped Trial), patch_text|null (an Explore), an Explore's result{report,end_reason,drafts[{ok,text,reason,id}],needs[],patch{path,lines}|null,refused_calls,left_out[{path,why}],files[],numbers_not_found,sessions,hours,commit,runs[]} (verdict is null), ...}; with --ticket: {schema, ticket, first, left_out, merged_files[], a{model,effort,plan_md,files[],hit[],file_match,recall,precision,cost_usd,minutes,turns,questions,refused_calls,error,value (only when the measure is not file match)}, b{...}}", example="mifal lab show 3", exit="0 ok, 2 --instructions on an experiment that does not change the instructions, or --patch on one that left no patch, 3 mifal serve not reachable, 4 no such repo, experiment or ticket, 5 the Lab is off, or the Trial has not ended (--ticket)")
 def lab_show(
     number: LabArg,
     ticket: Annotated[Optional[int], typer.Option("--ticket", help="Show both plans of this old ticket (a Trial of the Planner that has ended).")] = None,
@@ -2722,6 +2731,11 @@ def lab_show(
         plans = _lab(lambda: client.get(f"/lab/experiments/{number}/tickets/{ticket}"))
         if as_json:
             _print_json(plans)
+            return
+        if "case" in plans and plans["case"] is not None:  # #1465: a case of a bring-your-own test
+            from .cli_lab_trial import format_case
+
+            _print_lines(format_case(plans, color=_color()))
             return
         has_value = any(isinstance(plans.get(k), dict) and plans[k].get("value") is not None for k in ("a", "b"))
         measure = _lab(lambda: client.get(f"/lab/experiments/{number}")).get("measure") if has_value else None  # the unit of a measure that is not file match
@@ -2757,10 +2771,10 @@ class _OptionalTemplate(AgentCommand):
 
 
 @lab_app.command("new", cls=_OptionalTemplate)
-@doc(changes="the running server: a new draft in the repo database (it runs nothing); with --replicates, a draft with the plan of a counted Trial; with --template same-against-same, the self-check draft (two equal sides, 20 tickets, $60)", needs=LAB_NEEDS, output="one text line; a bare --template prints a commented YAML file; --json: {schema, ok, id, state, version}", example="mifal lab new --template > experiment.yaml && mifal lab new --file experiment.yaml", exit="0 ok, 2 bad usage or a value the Lab refuses (a budget over 100, two changes, two equal sides), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (the Lab is off, or the original is not a counted Trial)")
+@doc(changes="the running server: a new draft in the repo database (it runs nothing); with --replicates, a draft with the plan of a counted Trial; with --template same-against-same, the self-check draft (two equal sides, 20 tickets, $60); the commit of a bring-your-own test (step: own) is written as a full hash when the draft is saved", needs=LAB_NEEDS, output="one text line; a bare --template prints a commented YAML file; --template own prints the working example of a bring-your-own test (two commands, a score script, the cases; it needs nothing but the box); --json: {schema, ok, id, state, version}", example="mifal lab new --template > experiment.yaml && mifal lab new --file experiment.yaml", exit="0 ok, 2 bad usage or a value the Lab refuses (a budget over 100, two changes, two equal sides), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (the Lab is off, or the original is not a counted Trial)")
 def lab_new(
     file: Annotated[Optional[Path], typer.Option("--file", "-f", help="A YAML file with the fields (see --template).")] = None,
-    template: Annotated[Optional[str], typer.Option("--template", metavar="[NAME]", help="Alone: print a commented example (the Planner on Sonnet against Opus, both at high effort). With `same-against-same`: make the self-check draft, a Trial with two equal sides that should end with \"no difference seen\".")] = None,
+    template: Annotated[Optional[str], typer.Option("--template", metavar="[NAME]", help="Alone: print a commented example (the Planner on Sonnet against Opus, both at high effort). With `own`: print the example of a bring-your-own test. With `same-against-same`: make the self-check draft, a Trial with two equal sides that should end with \"no difference seen\".")] = None,
     replicates: Annotated[Optional[int], typer.Option("--replicates", help="Repeat a counted Trial on other tickets (a replication, same plan, own approval and budget).")] = None,
     budget: Annotated[Optional[float], typer.Option("--budget", help="With --replicates: the budget in dollars (default: the original's). With --template same-against-same: default $60.")] = None,
     dry_run: DryRunOpt = False,
@@ -2771,15 +2785,16 @@ def lab_new(
     """Start a draft from a YAML file or a replication of a counted Trial. A draft is saved even when it is not complete yet."""
     from . import lab as lab_mod
 
-    if template == "print":
+    if template in ("print", "own"):  # #1465: `--template own` prints the example of a bring-your-own test
         _lab_local_gate(home)
+        text = lab_mod.template_own() if template == "own" else lab_mod.template()
         if cli_json.active():
-            cli_json.emit({"template": lab_mod.template()})
+            cli_json.emit({"template": text})
             return
-        typer.echo(lab_mod.template(), nl=False)
+        typer.echo(text, nl=False)
         return
     if template is not None and template != lab_mod.SELF_CHECK_TEMPLATE:
-        fail(f"unknown template {template!r}", f"use mifal lab new --template {lab_mod.SELF_CHECK_TEMPLATE}, or --template alone to print the example", EXIT_USAGE)
+        fail(f"unknown template {template!r}", f"use mifal lab new --template {lab_mod.SELF_CHECK_TEMPLATE}, --template own, or --template alone to print the example", EXIT_USAGE)
     if template is not None and (file is not None or replicates is not None):
         fail("--template goes alone", "give one of --file, --template NAME or --replicates", EXIT_USAGE)
     if template is None and (file is None) == (replicates is None):
@@ -2797,6 +2812,35 @@ def lab_new(
     client = _issue_client(repo, url, home)
     row = _lab(lambda: client.post("/lab/experiments", body))
     _lab_done(row, "Created")
+
+
+@lab_app.command("check")
+@doc(
+    changes="the running server and Docker: runs ONE case of a draft bring-your-own test on both sides in the box (no network, no login), in random order, and shows both outputs and both scores. It gives no verdict, calls no model and spends no money. Nothing is approved. A case of a list of names is then not used in the Trial (the Trial needs 10 cases without it); with \"repeat N times\" an extra case runs and nothing is used up. --dry-run runs nothing",
+    needs=LAB_NEEDS_PERSON + "; Docker running; the experiment is a draft with step: own",
+    output="text: the case, which side ran first, then for each side the score, the exit code, the time, an error when it has no score (the command failed or ran out of time, its output was left out, the score was not one number), the end of stdout and stderr and the output files; --json: {schema, id, case, first (a|b), excluded, a{exit_code,score,error,stdout,stderr,seconds,files[]}, b{...}} (no verdict)",
+    example="mifal lab check 7",
+    exit="0 ok (also when a command failed: its error is in the answer), 2 the experiment is not a bring-your-own test, 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (the Lab is off, not a draft, another check or job is running, Docker is not running, or inside a mifal agent)",
+)
+def lab_check(number: LabArg, as_json: JsonOpt = False, dry_run: DryRunOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Try one case of a draft bring-your-own test on both sides in the box, before anything is approved."""
+    from .cli_lab_trial import format_check
+
+    client = _issue_client(repo, url, home)
+    if dry_run:
+        _lab_local_gate(home)
+        return _would_post(client, f"/lab/experiments/{number}/check", f"run one case of experiment {number} on both sides in the box (no verdict, no money)")
+    _refuse_for_agents("check", "lab")
+    row = _lab(lambda: client.get(f"/lab/experiments/{number}"))
+    own = row.get("own")
+    if row.get("step") != "own" or not isinstance(own, dict):
+        fail(f"experiment {number} is not a bring-your-own test", f"mifal lab show {number}", EXIT_USAGE)
+    limit = int(own.get("time_limit_s") or 120)
+    data = _lab(lambda: client.post_slow(f"/lab/experiments/{number}/check", 4 * limit + 600))  # two sides, each with two boxes and the score
+    if as_json:
+        _print_json(data)
+        return
+    _print_lines(format_check(data, color=_color()))
 
 
 #: `mifal lab ask` polls the question this often and gives up (and cancels it) after the deadline
