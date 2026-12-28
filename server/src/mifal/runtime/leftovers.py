@@ -69,7 +69,10 @@ class Proc:
 
 
 def path_id(path: Path | str) -> str:
-    """12 characters that name a path without telling it (a check must not learn where the service lives)."""
+    """12 characters that name a path without telling it (a check must not learn where the service lives).
+    A `Home` (as `features` takes it) names its folder."""
+    if not isinstance(path, (str, Path)):
+        path = path.root
     try:
         resolved = str(Path(path).expanduser().resolve())
     except (OSError, RuntimeError):

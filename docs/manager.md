@@ -451,8 +451,8 @@ and `MIFAL_JOB` (one command). `runtime/proc_group.py` runs a command in a sessi
 cancel and a normal end: the snapshot (mark and process tree) is taken before the first signal, SIGTERM goes to all of it, up to 10 s
 (`leftovers.STEP_GRACE_S`), then SIGKILL for what is left, also for a program with a group of its own or no parent. `proc_group.work(...)`
 gives work of the service (a merge stage, a design check, the phone shots of a step) the same mark and tells a waiting thread about a cancel.
-After the SIGKILL it looks once more, for what started during the 10 s. The worktree setup command (and the install of an explore verify) is not
-marked and keeps what it starts, but a timeout or a cancel ends it completely.
+After the SIGKILL it looks once more, for what started during the 10 s. The worktree setup command is not marked and keeps what it starts, but a
+timeout or a cancel ends it completely. The install of an explore verify carries the step's mark, so the step end stops what it leaves.
 
 At the start of the runtime and once an hour (`leftovers.left_over`) the marked programs of this repo and this home are stopped when their
 owner process is gone (pid **and** start time), or this service owns them and their work is not live (no open `work`, no executing run with

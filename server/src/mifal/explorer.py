@@ -852,7 +852,7 @@ async def verify(
 
     from .runtime.redact import Redactor, allowed_values
 
-    env_redactor = Redactor(extra_values=allowed_values(env))
+    env_redactor = Redactor(extra_values=allowed_values({k: v for k, v in env.items() if not k.startswith("MIFAL_")}))  # #1482: mifal's own marks are not secrets
 
     def redact(text: str) -> str:
         return profile_mod.redact_text(project, env_redactor.text(text))
