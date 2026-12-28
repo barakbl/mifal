@@ -85,8 +85,110 @@ def format_blocks(data: dict[str, Any], *, color: bool) -> list[str]:
     return lines
 
 
+def _block(text: str, indent: str = "      ") -> list[str]:
+    """A text of the plan in full, newlines kept, each line indented. The server refused control characters, but the text of a record
+    is cleaned again here: nothing of it may move the cursor."""
+    out = []
+    for line in str(text).rstrip("\n").split("\n"):
+        out.append(indent + "".join(c if c == "\t" or c.isprintable() else "?" for c in line))
+    return out
+
+
+def own_plan_lines(e: dict[str, Any], label: str) -> list[str]:
+    """The plan of a bring-your-own test (#1465) in full: who approves must be able to read what runs."""
+    ch, own = e["change"], e["own"]
+    cases = own.get("cases")
+    shown = f"{cases['repeat']} runs of each command (case 1 to {cases['repeat']})" if isinstance(cases, dict) else f"{len(cases)} cases: {', '.join(clean(c) for c in cases)}"
+    lines = [f"  {label}: {ch['field']}: two commands, each run once for each case, in the box, in a copy of the repo at {str(own.get('commit') or '(the commit is written when the draft is saved)')[:12]}",
+             "    command A:", *_block(ch["a"]), "    command B:", *_block(ch["b"]),
+             f"    score script (gets the output folder of one side of one case, prints one number: {clean(own.get('unit') or '')}, {'lower' if own.get('better') == 'lower' else 'higher'} is better):",
+             *_block(own.get("score") or ""), f"    cases: {shown}", f"    time limit: {own.get('time_limit_s')} s for each command"]
+    if own.get("checked"):
+        lines.append(f"    tried by `mifal lab check` and not used: {', '.join(clean(c) for c in own['checked'])}")
+    return lines
+
+
+def format_check(d: dict[str, Any], *, color: bool) -> list[str]:
+    """`mifal lab check`: both sides of one case, no verdict."""
+    used = "this case is not used in the Trial" if d.get("excluded") else "an extra case: nothing is used up"
+    lines = [style(f"checked case {clean(d['case'])}", 'blue', color=color) + f" (side {str(d.get('first', 'a')).upper()} ran first; {used}; no verdict is made)"]
+    for name in ("a", "b"):
+        s = d[name]
+        score = "no score" if s.get("score") is None else f"score {s['score']:g}"
+        lines += ["", style(f"side {name.upper()}: {score}", bold=True, color=color)
+                  + f" · exit {s.get('exit_code') if s.get('exit_code') is not None else '-'} · {_num(s.get('seconds'), 3)} s"]
+        if s.get("error"):
+            lines.append(f"  error: {one_line(clean(s['error']), 300)}")
+        for label in ("stdout", "stderr"):
+            text = str(s.get(label) or "")
+            if text.strip():
+                body = text.rstrip("\n").split("\n")
+                cut = body[-12:]
+                lines.append(f"  {label}{' (the last 12 lines)' if len(body) > 12 else ''}:")
+                lines += _block("\n".join(cut), "    ")
+        lines.append(f"  files: {', '.join(clean(f) for f in s.get('files') or []) or '(none)'}")
+    return lines
+
+
+def format_case(t: dict[str, Any], *, color: bool) -> list[str]:
+    """`mifal lab show ID --ticket N` of a bring-your-own test: both commands in one case."""
+    lines = [style(f"case {clean(str(t.get('case') or t['ticket']))}", 'blue', color=color) + f" (#{t['ticket']}, side {str(t.get('first', 'a')).upper()} ran first)"]
+    if t.get("left_out"):
+        lines.append(f"  left out: {clean(t['left_out'])}")
+    for name in ("a", "b"):
+        s = t.get(name)
+        lines.append("")
+        if s is None:
+            lines.append(style(f"side {name.upper()}: not run", bold=True, color=color))
+            continue
+        score = "no score" if s.get("score") is None else f"score {s['score']:g}"
+        lines.append(style(f"side {name.upper()}: {score}", bold=True, color=color) + f" · exit {s.get('exit_code') if s.get('exit_code') is not None else '-'} · {_num(s.get('seconds'), 3)} s")
+        if s.get("error"):
+            lines.append(f"  error: {one_line(clean(s['error']), 300)}")
+        for label in ("stdout", "stderr"):
+            if str(s.get(label) or "").strip():
+                lines += [f"  {label}:", *_block(str(s[label])[-1200:], "    ")]
+    return lines
+
+
+def _own_result_lines(e: dict[str, Any], *, color: bool) -> list[str]:
+    r = e.get("result") if isinstance(e.get("result"), dict) else None
+    measure = e.get("measure") if isinstance(e.get("measure"), dict) else None
+    lines = []
+    prog = e.get("progress")
+    if isinstance(prog, dict) and e.get("state") in ("running", "paused"):
+        out = f", {prog['left_out']} left out" if prog.get("left_out") else ""
+        lines.append(f"  progress: {prog['counted']} of {prog['tickets']} cases counted{out}; no result is shown before a look")
+    if measure is not None:
+        lines.append(f"  main measure: score in {clean(measure.get('unit') or '')}, {'lower' if _lower(measure) else 'higher'} is better")
+    if r is not None:
+        unit = _unit(measure)
+        lines.append(f"  verdict: {style(str(r.get('verdict')), bold=True, color=color)}: {clean(r.get('reason') or '')}")
+        counts = r.get("counts") or {}
+        if counts.get("text"):
+            how = ": the side with the smaller number is the better one" if _lower(measure) else ""
+            lines.append(f"  cases: {clean(counts['text'])} (better means side B{how})")
+        if r.get("mean_difference") is not None:
+            rng = f" (90% range {_signed(r.get('low'), unit)} to {_signed(r.get('high'), unit)})" if r.get("low") is not None else ""
+            lines.append(f"  mean difference (B minus A): {_signed(r['mean_difference'], unit)}{rng}")
+        for name in ("a", "b"):
+            s = (r.get("sides") or {}).get(name) or {}
+            if s:
+                lines.append(f"  command {name.upper()}: mean score {_num(s.get('mean_measure'), 3)}{unit}; mean time {_num(s.get('mean_seconds'), 3)} s; {s.get('failed_tries', 0)} failed tries")
+        for x in r.get("left_out") or []:
+            lines.append(f"  left out: case #{x['ticket']}: {clean(x['reason'])}")
+        if r.get("rows"):
+            lines.append("  case                   A          B        B-A")
+            lines += [f"  {one_line(clean(str(x.get('case') or x['ticket'])), 20):<20} {_num(x['a'], 3):>8} {_num(x['b'], 3):>10} {_signed(x['difference']):>10}" for x in r["rows"]]
+    if e.get("limit_note"):
+        lines.append(f"  limit: {clean(e['limit_note'])}")
+    return lines
+
+
 def trial_lines(e: dict[str, Any], *, color: bool) -> list[str]:
     """The lines a Planner Trial adds to `mifal lab show`; empty for any other experiment."""
+    if e.get("mode") == "trial" and e.get("step") == "own":
+        return _own_result_lines(e, color=color)
     if e.get("mode") != "trial" or e.get("step") != "planner":
         return []
     lines: list[str] = []

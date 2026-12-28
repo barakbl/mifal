@@ -3,7 +3,7 @@
 
 export type LabState = 'draft' | 'waiting' | 'running' | 'paused' | 'counted' | 'decided' | 'stopped'
 export type LabVerdict = 'clear' | 'leaning' | 'no_difference_seen' | 'worse' | 'not_proven'
-export type LabPauseCode = '' | 'usage_limit' | 'ticket' | 'hours' | 'experiment' | 'budget' | 'no_runner'
+export type LabPauseCode = '' | 'usage_limit' | 'ticket' | 'hours' | 'experiment' | 'budget' | 'no_runner' | 'docker'
 
 /** Counts only, for a running or paused Trial of the Planner; null for every other experiment. */
 /** `to_come` is the tickets that still count and are not done: a reserve ticket that replaced a left-out one is in it. */
@@ -102,7 +102,7 @@ export type LabOutcome = 'better' | 'worse' | 'equal'
 export interface LabTicketRow { ticket: number; title: string; a: number | null; b: number | null; outcome: LabOutcome | null; left_out: string | null }
 
 /** The averages of a stopped Trial over its counted tickets; it has no result to read them from. */
-export interface LabStoppedSide { tickets: number; mean_file_match: number; mean_cost_usd: number; mean_minutes: number; cost_usd: number; mean_measure?: number | null }
+export interface LabStoppedSide { tickets: number; mean_file_match?: number | null; mean_cost_usd?: number | null; mean_minutes?: number | null; cost_usd?: number | null; mean_measure?: number | null; mean_seconds?: number | null }
 export interface LabStoppedSides { a: LabStoppedSide; b: LabStoppedSide }
 
 /** One side of a ticket's plans; `hit` are the planned files that the merged change touched. */
@@ -118,12 +118,32 @@ export interface LabTicketSide {
   error: string
   /** #1460: what the main measure says for this side, only when it is not file match */
   value?: number | null
+  /** #1465, a bring-your-own test: what one command did in one case (the plan fields above are then empty) */
+  exit_code?: number | null
+  score?: number | null
+  stdout?: string | null
+  stderr?: string | null
+  seconds?: number | null
   [k: string]: unknown
+}
+
+/** #1465: the plan of a bring-your-own test (`step: own`). The commands are `change.a` and `change.b`. */
+export interface LabOwn {
+  commit: string | null
+  cases: string[] | { repeat: number }
+  score: string
+  unit: string
+  better: 'higher' | 'lower'
+  time_limit_s: number
+  /** the cases `mifal lab check` tried: not used in the Trial */
+  checked: string[]
 }
 
 /** Both plans of one ticket (GET .../tickets/<n>), only after the experiment has ended. */
 export interface LabTicketPlans {
   ticket: number
+  /** #1465: the name of the case of a bring-your-own test */
+  case?: string | null
   first: 'a' | 'b'
   left_out: string | null
   merged_files: string[]
@@ -151,6 +171,8 @@ export interface LabExperimentDetail extends Omit<LabListItem, 'spent_usd' | 're
   min_difference: number | null
   tickets: number | null
   looks: number[]
+  /** #1465: the plan of a bring-your-own test; null (or absent) for every other experiment */
+  own?: LabOwn | null
   budget: { limit_usd: number; spent_usd: number; held_usd: number; left_usd: number } | null
   /** the jobs by state; the page reads only the status and the most a job may cost */
   jobs: { items: { status: 'open' | 'running' | 'done' | 'failed'; max_usd: number }[] }

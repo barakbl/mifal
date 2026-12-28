@@ -19,10 +19,10 @@ export function signedPoints(fraction: number): string {
 }
 
 /** "61 %" */
-export const percent = (fraction: number | undefined): string => (typeof fraction === 'number' ? `${Math.round(fraction * 100)} %` : '\u2014')
+export const percent = (fraction: number | null | undefined): string => (typeof fraction === 'number' ? `${Math.round(fraction * 100)} %` : '\u2014')
 /** "1.9 min" */
-export const minutes = (m: number | undefined): string => (typeof m === 'number' ? `${Math.round(m * 10) / 10} min` : '\u2014')
-export const money = (usd: number | undefined): string => (typeof usd === 'number' ? formatCost(usd) : '\u2014')
+export const minutes = (m: number | null | undefined): string => (typeof m === 'number' ? `${Math.round(m * 10) / 10} min` : '\u2014')
+export const money = (usd: number | null | undefined): string => (typeof usd === 'number' ? formatCost(usd) : '\u2014')
 
 type Basis = Pick<LabExperimentDetail, 'change' | 'sides' | 'min_difference' | 'self_check'> & { measure?: LabMeasureRef | null }
 

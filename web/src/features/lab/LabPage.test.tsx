@@ -837,3 +837,77 @@ describe('LabPage: Export to PDF (#1446)', () => {
     expect(screen.queryByRole('button', { name: /Export to PDF/ })).toBeNull()
   })
 })
+
+describe('a bring-your-own test (#1465)', () => {
+  const OWN = {
+    commit: 'c0ffee0123456789c0ffee0123456789c0ffee01', cases: { repeat: 20 } as { repeat: number }, unit: 'seconds', better: 'lower' as const, time_limit_s: 60, checked: [] as string[],
+    score: '#!/bin/sh\n# the time, in seconds\ncat "$OUT/seconds.txt"\n',
+  }
+  const A = 'for i in $(seq 1 2000); do\n  expr $i + 1 >/dev/null\ndone\n'
+  const B = 'for i in $(seq 1 2000); do : $((i+1)); done\n'
+  const own = (over: Parameters<typeof labDetail>[0]) => labDetail({
+    replicates: null, step: 'own', main_measure: 'score', own: OWN, tickets: 20, looks: [20], min_difference: 0.5, budget_usd: 0, budget: { limit_usd: 0, spent_usd: 0, held_usd: 0, left_usd: 0 },
+    question: 'Is shell arithmetic faster than expr?', change: { field: 'own_command', a: A, b: B }, sides: null, estimate: null,
+    measure: { id: 'score', name: 'Score', unit: 'seconds', direction: 'lower' }, limit_note: 'only what the script counts', ...over,
+  })
+
+  it('shows both commands and the score script in full at the approval, with their lines kept', async () => {
+    m.getLabExperiment.mockResolvedValue(own({ id: 91 }))
+    page('/91')
+    const review = await screen.findByTestId('lab-review')
+    const plan = within(review).getByTestId('own-plan')
+    expect(within(plan).getByTestId('own-command-a').querySelector('pre')?.textContent).toBe(A)
+    expect(within(plan).getByTestId('own-command-b').querySelector('pre')?.textContent).toBe(B)
+    expect(within(plan).getByTestId('own-score').querySelector('pre')?.textContent).toBe(OWN.score)
+    expect(plan).toHaveTextContent('20 runs of each command')
+    expect(plan).toHaveTextContent('seconds, lower is better')
+    expect(plan).toHaveTextContent('60 seconds for each command')
+    expect(plan).toHaveTextContent('c0ffee012345')
+    expect(review).toHaveTextContent('Cases')
+    expect(review.querySelector('[data-side="A"]')).toBeNull() // no card of a model: the commands are the change
+    expect(within(review).queryByText('Estimate')).toBeNull()
+  })
+
+  it('says why a test waits for Docker and that it goes on by itself', async () => {
+    m.getLabExperiment.mockResolvedValue(own({ id: 92, state: 'paused', locked_at: '2026-12-10T10:00:00+00:00', pause_code: 'docker', pause_reason: 'Docker is not ready (no daemon). start Docker', progress: null }))
+    page('/92')
+    const box = await screen.findByTestId('lab-pause')
+    expect(box).toHaveAttribute('data-code', 'docker')
+    expect(box).toHaveTextContent('Waiting for Docker')
+    expect(box).toHaveTextContent('goes on by itself')
+    expect(box).toHaveTextContent('You do not have to do anything.')
+  })
+
+  it('shows an ended test with cases, scores in its unit and the commands of a case, and no file match or cost', async () => {
+    const result = labResult('clear', {
+      mean_difference: -3.9, low: -4.1, high: -3.7, counts: { n: 20, b_better: 20, a_better: 0, equal: 0, text: 'better on 20, worse on 0, equal on 0 of 20' }, leans: null,
+      sides: { a: { tickets: 20, mean_measure: 4.1, mean_seconds: 4.1, failed_tries: 0 }, b: { tickets: 20, mean_measure: 0.2, mean_seconds: 0.2, failed_tries: 0 } }, left_out: [],
+    })
+    m.getLabExperiment.mockResolvedValue(own({
+      id: 93, state: 'counted', verdict: 'clear', result, locked_at: '2026-12-10T10:00:00+00:00', plan_hash: 'a'.repeat(64),
+      ticket_rows: [{ ticket: 1, title: '1', a: 4.1, b: 0.2, outcome: 'better', left_out: null }, { ticket: 2, title: '2', a: null, b: null, outcome: null, left_out: 'command A failed twice: x' }],
+    }))
+    m.getLabTicketPlans.mockResolvedValue({
+      ticket: 1, case: '1', first: 'b', left_out: null, merged_files: [],
+      a: { exit_code: 0, score: 4.1, error: '', stdout: 'hello\n', stderr: '', seconds: 4.1, files: ['stdout.txt'] }, b: { exit_code: 1, score: null, error: 'the command exited with code 1', stdout: '', stderr: 'oops', seconds: 0.2, files: [] },
+    })
+    page('/93')
+    const table = await screen.findByTestId('side-table')
+    expect(table).toHaveTextContent('Score, average (seconds)')
+    expect(table).toHaveTextContent('4.1 seconds')
+    expect(table).toHaveTextContent('Time of one command')
+    expect(table).not.toHaveTextContent('File match')
+    expect(table).not.toHaveTextContent('Cost of one plan')
+    const rows = await screen.findByTestId('verdict-tickets')
+    expect(rows).toHaveTextContent('Cases and their commands')
+    expect(within(rows).getAllByTestId('ticket-row')).toHaveLength(2)
+    expect(within(rows).getByTestId('ticket-left-out')).toBeInTheDocument()
+    await userEvent.click(within(rows).getAllByRole('button')[0])
+    const a = await screen.findByTestId('ticket-plan-a')
+    expect(a).toHaveTextContent('Score 4.1 · exit 0')
+    expect(a).toHaveTextContent('hello')
+    expect(screen.getByTestId('ticket-plan-b')).toHaveTextContent('the command exited with code 1')
+    expect(screen.getByTestId('ticket-plan-b')).toHaveTextContent('oops')
+    expect(m.getLabTicketPlans).toHaveBeenCalledWith('widgets', 93, 1)
+  })
+})

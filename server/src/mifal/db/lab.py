@@ -50,6 +50,9 @@ class LabExperimentRow(SQLModel, table=True):
     #: run the next jobs without waiting for tickets (#1409, docs/lab.md "The gate"); not a plan field, so `plan_hash` ignores
     #: it. Added with `ensure_columns`
     no_wait: bool = False
+    #: #1465: the plan of a bring-your-own test (`step: own`): {commit, cases, score, unit, better, time_limit_s, checked}; "null" for
+    #: every other experiment. A plan field (locked by `plan_hash`) that is left out of the hash while it is null. Added with `ensure_columns`
+    own_json: str = "null"
     created: str = ""
     updated: str = ""
 

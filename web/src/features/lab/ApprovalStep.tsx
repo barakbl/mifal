@@ -86,8 +86,8 @@ export function WaitingApproval({ e, items, onNotNow, onApprove, pending, error 
         onKeyDown={(ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); close() } }}
         className="rounded-lg border bg-muted/50 p-4 outline-none sm:p-5"
       >
-        <h4 id="confirm-title" ref={headingRef} tabIndex={-1} className="text-lg font-semibold outline-none">Spend up to {amount}?</h4>
-        <p className="mt-2">{compare ? `${compare}${tickets ? ` on ${tickets} tickets` : ''}.` : tickets ? `${tickets} tickets.` : ''}{est}</p>
+        <h4 id="confirm-title" ref={headingRef} tabIndex={-1} className="text-lg font-semibold outline-none">{e.own ? 'Run the two commands in the box?' : `Spend up to ${amount}?`}</h4>
+        <p className="mt-2">{compare ? `${compare}${tickets ? ` on ${tickets} ${e.own ? 'cases' : 'tickets'}` : ''}.` : tickets ? `${tickets} ${e.own ? 'cases' : 'tickets'}.` : ''}{est}{e.own ? ' No model is called, so it costs nothing.' : ''}</p>
         <ul className="mt-3 list-disc space-y-1 pl-5">
           <li>The plan is locked and cannot be changed any more.</li>
           <li>{startLine(items, e.id)}</li>
@@ -96,7 +96,7 @@ export function WaitingApproval({ e, items, onNotNow, onApprove, pending, error 
         <p className="mt-3 text-sm text-muted-foreground">Signed by you on {today} when you approve.</p>
         {error ? <p role="alert" data-testid="lab-move-error" className="mt-3 font-mono text-xs break-words text-destructive [overflow-wrap:anywhere]">{error}</p> : null}
         <div className="mt-4 flex flex-wrap gap-2 max-sm:flex-col">
-          <Button id="confirm-approve" type="button" onClick={onApprove} disabled={pending} className={BTN}>Approve up to {amount}</Button>
+          <Button id="confirm-approve" type="button" onClick={onApprove} disabled={pending} className={BTN}>{e.own ? 'Approve and run' : `Approve up to ${amount}`}</Button>
           <Button id="cancel-approve" type="button" variant="outline" onClick={close} disabled={pending} className={BTN}>Back to the review</Button>
         </div>
       </div>

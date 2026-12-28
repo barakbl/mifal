@@ -4,15 +4,21 @@ import { RangeChart } from './RangeChart'
 import { countsParts, measureView, minutes, money, percent, resultWords, valueText } from './result'
 
 /** The numbers of one side that the table reads: the server's result has them, and so has the averages of a stopped Trial. */
-interface SideNumbers { mean_measure?: number | null; mean_file_match?: number; mean_cost_usd?: number; mean_minutes?: number; cost_usd?: number }
+interface SideNumbers { mean_measure?: number | null; mean_file_match?: number | null; mean_cost_usd?: number | null; mean_minutes?: number | null; cost_usd?: number | null; mean_seconds?: number | null }
 
 /** The table of the two sides: right-aligned numbers, headed A and B with each setting's name. A stopped Trial gives its own averages. */
+const seconds = (v: number | null | undefined): string => (v == null ? '-' : `${v.toFixed(2)} s`)
+
 export function SideTable({ e, sides }: { e: LabExperimentDetail; sides: { a?: SideNumbers; b?: SideNumbers } | undefined }) {
   const a = sides?.a
   const b = sides?.b
   if (!a || !b) return null
   const m = measureView(e.measure)
-  const rows: [string, string, string][] = [
+  const rows: [string, string, string][] = e.own ? [
+    // a bring-your-own test (#1465): the score and the time of the command; no file match, no cost
+    [`Score, average (${m.unit})`, valueText(a.mean_measure, m), valueText(b.mean_measure, m)],
+    ['Time of one command', seconds(a.mean_seconds), seconds(b.mean_seconds)],
+  ] : [
     // the main measure first when it is not file match (#1460); file match is then a side measure that still shows
     ...(m.fileMatch ? [] : [[`${m.name}, average`, valueText(a.mean_measure, m), valueText(b.mean_measure, m)] as [string, string, string]]),
     ['File match, average', percent(a.mean_file_match), percent(b.mean_file_match)],

@@ -73,12 +73,21 @@ class LabTicketSide(BaseModel):
     error: str = ""
     #: #1460: what the main measure says for this side, only when the measure is not file match (which has `file_match` above)
     value: float | None = None
+    #: #1465, a bring-your-own test: what one command did in one case. `files` is the list of its output files; `error` the reason of a
+    #: side that did not give a score
+    exit_code: int | None = None
+    score: float | None = None
+    stdout: str | None = None
+    stderr: str | None = None
+    seconds: float | None = None
 
 
 class LabTicketPlans(BaseModel):
     """Both plans of one ticket, after the Trial has ended."""
 
     ticket: int
+    #: #1465: the name of the case of a bring-your-own test
+    case: str | None = None
     first: Literal["a", "b"]
     left_out: str | None = None
     merged_files: list[str] = []
@@ -101,12 +110,38 @@ class LabSideAverages(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     tickets: int
-    mean_file_match: float
-    mean_cost_usd: float
-    mean_minutes: float
-    cost_usd: float
+    mean_file_match: float | None = None
+    mean_cost_usd: float | None = None
+    mean_minutes: float | None = None
+    cost_usd: float | None = None
+    #: #1465, a bring-your-own test: the average time of the command in seconds
+    mean_seconds: float | None = None
     #: #1460: the average of the main measure, only when it is not file match
     mean_measure: float | None = None
+
+
+class LabOwnCheckSide(BaseModel):
+    """One command of `POST .../check` (#1465): what it did, its score or why it has none."""
+
+    exit_code: int | None = None
+    score: float | None = None
+    error: str = ""
+    stdout: str = ""
+    stderr: str = ""
+    seconds: float | None = None
+    files: list[str] = []
+
+
+class LabOwnCheck(BaseModel):
+    """`POST .../check` (#1465): one case of a draft on both sides, in random order, with no verdict."""
+
+    id: int
+    case: str
+    first: Literal["a", "b"]
+    #: the case is not used in the Trial (a case of a list); false for an extra case of "repeat N times"
+    excluded: bool
+    a: LabOwnCheckSide
+    b: LabOwnCheckSide
 
 
 class LabStoppedSides(BaseModel):

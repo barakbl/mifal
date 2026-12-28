@@ -32,7 +32,7 @@ function Swatch({ kind, small }: { kind: 'done' | 'out' | 'later'; small?: boole
 }
 
 /** One square per ticket: done filled, left out crossed, still to come an empty outline. Counts only, never a number of the measure. */
-function Tickets({ p }: { p: LabProgress }) {
+function Tickets({ p, own }: { p: LabProgress; own: boolean }) {
   const sequence: ('done' | 'out' | 'later')[] = [
     ...Array<'done'>(p.counted).fill('done'),
     ...Array<'out'>(p.left_out).fill('out'),
@@ -49,7 +49,7 @@ function Tickets({ p }: { p: LabProgress }) {
         {p.left_out > 0 ? <li className="flex items-center gap-1.5"><Swatch kind="out" small />{p.left_out} left out</li> : null}
         <li className="flex items-center gap-1.5"><Swatch kind="later" small />{p.to_come} still to come</li>
       </ul>
-      {p.left_out > 0 ? <p className="mt-3 text-sm text-muted-foreground">A ticket is left out when one side gave no plan. It counts for neither side.</p> : null}
+      {p.left_out > 0 ? <p className="mt-3 text-sm text-muted-foreground">{own ? 'A case is left out when a command or the score failed twice. It counts for neither side.' : 'A ticket is left out when one side gave no plan. It counts for neither side.'}</p> : null}
     </>
   )
 }
@@ -157,8 +157,8 @@ export function RunStep({ repo, e, items, onStop, stopping, stopError }: {
       {paused ? <PauseBox repo={repo} e={e} items={items} /> : null}
       {p ? (
         <>
-          <p className="text-xl font-semibold tabular-nums" data-testid="lab-run-count">{p.counted} of {p.tickets} tickets done</p>
-          <Tickets p={p} />
+          <p className="text-xl font-semibold tabular-nums" data-testid="lab-run-count">{p.counted} of {p.tickets} {e.own ? 'cases' : 'tickets'} done</p>
+          <Tickets p={p} own={!!e.own} />
         </>
       ) : null}
       <Spend e={e} />

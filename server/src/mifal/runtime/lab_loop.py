@@ -19,10 +19,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from .. import lab, lab_budget
+from .. import lab, lab_budget, lab_own
 from ..db import LabExperimentRow, LabJobRow
 from ..home import home_dir, load_global_settings
-from ..lab_runner import JobContext, JobResult, LabRunner, LabStop, LabUsageLimited
+from ..lab_runner import JobContext, JobResult, LabNotReady, LabRunner, LabStop, LabUsageLimited
 from ..schemas.settings import parse_lab_hours
 from . import usage_limit as usage_limit_mod
 
@@ -115,6 +115,8 @@ def _experiment_gate(rt: Runtime, row: LabExperimentRow, peers: list[Runtime]) -
     """Another experiment has the Lab: its job is in flight (or did not end after a cancel), or it is `running` and was
     approved earlier. A paused one does not block the others, so two approved experiments cannot wait for each other."""
     mine = _order(rt, row)
+    if lab_own.checking():  # #1465: `mifal lab check` runs a draft in the box: the Lab waits for it
+        return Gate(False, "experiment", "a check of a draft of a bring-your-own test is running")
     for p in peers:
         stuck = [t for t in getattr(p, "lab_stuck", ()) if not t.done()]
         if stuck:
@@ -133,7 +135,8 @@ def may_start(rt: Runtime, row: LabExperimentRow, max_usd: float) -> Gate:
     """May the next job of `row` (it may cost up to `max_usd`) start now? Yes, or no with a code and the reason in plain
     words. In this order: the usage limit, a ticket (skipped when `row.no_wait`), the hours, another experiment, the money."""
     peers = _peers(rt)
-    gate = _usage_gate(rt, peers)
+    uses_claude = getattr(lab.RUNNERS.get((row.mode, row.step)), "uses_claude", True)
+    gate = _usage_gate(rt, peers) if uses_claude else YES  # #1465: a test that calls no model has no usage limit to wait for
     if gate.ok and not row.no_wait:  # an experiment that does not wait for tickets (#1409) skips only this reason
         gate = _ticket_gate(rt, peers)
     if gate.ok:
@@ -191,6 +194,12 @@ async def _work(rt: Runtime, row: LabExperimentRow) -> bool:
     if job is None:
         await _conclude(rt, runner, row)
         return False
+    ready = getattr(runner, "ready", None)  # #1465: something the job needs that is not there (Docker): paused with its own code
+    if ready is not None:
+        why = await ready(rt, row)
+        if why:
+            _pause(rt, lab.get_row(engine, row.id or 0), Gate(False, "docker", why))
+            return False
     # from here to the start of the job there is no `await`: nothing can change between the gate and the reservation
     row = lab.get_row(engine, row.id or 0)
     if row.state not in ("running", "paused"):
@@ -250,6 +259,7 @@ def _stop_reason(rt: Runtime, row_id: int) -> str | None:
 async def _drive(rt: Runtime, runner: LabRunner, row: LabExperimentRow, job: LabJobRow, billing: str) -> None:
     """Run the job as a task and watch it: it ends by itself, or it is cut off (a stop, the toggle, a shutdown)."""
     ctx = JobContext(rt, row, job, billing)
+    ctx.uses_claude = getattr(runner, "uses_claude", True)
     task = asyncio.get_running_loop().create_task(runner.run(job, ctx), name=JOB_TASK)
     try:
         while not task.done():
@@ -327,8 +337,12 @@ def _settle(rt: Runtime, task: asyncio.Task[Any], ctx: JobContext, job: LabJobRo
         if not isinstance(out, JobResult):
             lab_budget.fail_job(engine, job.id or 0, "the runner returned no JobResult", spent, _billing(ctx) if spent else None, now)
             return
-        rt.usage_limit.ok()
+        if ctx.uses_claude:
+            rt.usage_limit.ok()
         lab_budget.finish_job(engine, job.id or 0, out.result, out.cost_usd, out.billing, now)
+    elif isinstance(exc, LabNotReady):  # #1465: Docker went away: the job is given back, no try is used
+        log.info("lab: job %s of experiment %s is given back: %s", job.key, job.experiment_id, exc)
+        lab_budget.give_back(engine, job.id or 0, now, spent or 0.0, _billing(ctx) if spent else None)
     elif isinstance(exc, LabUsageLimited):
         rt.usage_limit.hit(exc.reset)
         lab_budget.give_back(engine, job.id or 0, now, spent or 0.0, _billing(ctx) if spent else None)

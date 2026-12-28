@@ -48,12 +48,15 @@ class LabExperiment(BaseModel):
     looks: list[int] = []
     budget_usd: float | None = None
     #: why a paused experiment waits (#1386): the gate's code and its words; empty when it is not paused
-    pause_code: Literal["", "usage_limit", "ticket", "hours", "experiment", "budget", "no_runner"] = ""
+    pause_code: Literal["", "usage_limit", "ticket", "hours", "experiment", "budget", "no_runner", "docker"] = ""
     pause_reason: str = ""
     #: #1409: the experiment does not wait for tickets (not a plan field)
     no_wait: bool = False
     #: #1388: `same_against_same` for the owner's self-check, empty for a real Trial
     self_check: str = ""
+    #: #1465: the plan of a bring-your-own test (`step: own`): the commit, the cases, the score script, the unit, the direction, the time
+    #: limit and the cases `mifal lab check` tried; null for every other experiment
+    own: dict[str, Any] | None = None
 
 
 class LabEvent(BaseModel):

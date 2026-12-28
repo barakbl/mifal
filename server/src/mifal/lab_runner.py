@@ -45,6 +45,11 @@ class LabUsageLimited(Exception):
         self.reset = reset
 
 
+class LabNotReady(Exception):
+    """The job could not start because something it needs is not there (Docker is not running). It is given back, uses no try and
+    no money, and runs again when the loop looks again (#1465)."""
+
+
 class LabStop(Exception):
     """Raised by a runner's `prepare` or `plan`: the experiment ends here as `stopped`, with `reason` in plain words (for
     example when too many tickets were left out). No job is open then, so no money is held."""
@@ -65,6 +70,7 @@ class JobContext:
         self.max_usd = job.max_usd
         self.billing = billing
         self.cost_usd = 0.0
+        self.uses_claude = True  # the runner says no (`uses_claude = False`): the usage limit is neither asked nor told (#1465)
         self.reported = False  # `report_cost` was called: the cost is known even when the job fails or is cut off
 
     def report_cost(self, usd: float, billing: str | None = None) -> None:

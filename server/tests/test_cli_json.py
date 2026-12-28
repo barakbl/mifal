@@ -135,6 +135,8 @@ class FakeBoardClient:
         if path == "/lab/blocks":
             return {"steps": [{"id": "planner", "name": "The Planner", "sentence": "The Planner step of an old ticket is replayed."}], "changes": [],
                     "measures": [{"id": "file_match", "name": "File match", "unit": "fraction", "direction": "higher", "step": "planner", "sentence": "x", "spread": 0.29, "limit_note": "y"}]}
+        if path == "/lab/experiments/4":
+            return {"id": 4, "mode": "trial", "step": "own", "state": "draft", "own": {"time_limit_s": 60, "cases": {"repeat": 10}}}
         if path.startswith("/lab/experiments/"):
             return {"id": 3, "mode": "trial", "state": "counted", "version": 1, "question": "Does it?", "events": [], "earlier": [], "replications": []}
         if path.startswith("/lab/"):
@@ -163,6 +165,9 @@ class FakeBoardClient:
         return {"id": 4, "maturity": "shaping", "brief_versions": 3}
 
     def post_slow(self, path: str, timeout: float, body: Any = None) -> Any:
+        if path == "/lab/experiments/4/check":
+            side = {"exit_code": 0, "score": 1.0, "error": "", "stdout": "1\n", "stderr": "", "seconds": 0.1, "files": ["stdout.txt"]}
+            return {"id": 4, "case": "check", "first": "a", "excluded": False, "a": side, "b": side}
         return {**REBASED, "changed": True, "head": "9a8b7c6", "kept_ref": None, "resumed_seq": None}
 
     def post(self, path: str, body: Any = None) -> Any:
@@ -360,6 +365,8 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["lab", "no-wait", "3"], {"ok": True, "id": 3, "no_wait": False, "warnings": ["This experiment now shares your Claude usage limit with running tickets. If the limit is reached, tickets pause too."]}),
         (["lab", "stop", "3", "--reason", "too costly"], {"ok": True, "id": 3}),
         (["lab", "decide", "3", "adopted", "--note", "good"], {"ok": True, "id": 3, "state": "decided", "warnings": ["not confirmed"]}),
+        (["lab", "check", "4"], {"id": 4, "case": "check", "first": "a", "excluded": False}),
+        (["lab", "check", "4", "--dry-run"], {"dry_run": True}),
         (["lab", "try-box", "--dry-run"], {"dry_run": True}),
         (["lab", "pdf", "3", "--output", str(root / "experiment-3.pdf")], {"ok": True, "id": 3, "path": str(root / "experiment-3.pdf"), "bytes": 13}),
         (["triage", "list"], {"items": [{"number": 7}]}),

@@ -155,7 +155,11 @@ def resolve(sides: dict[str, dict[str, Any]], meta: AgentMeta | None, project: P
 
 def measure_of(row: LabExperimentRow) -> lab_blocks.Measure:
     """The main measure of a stored experiment. `check` refuses an unknown one before the Trial starts; a read path that meets one
-    anyway (a block that left the catalog) reads file match and never raises."""
+    anyway (a block that left the catalog) reads file match and never raises. A bring-your-own test (#1465) has its own."""
+    if row.step == lab.OWN_STEP:
+        from . import lab_own
+
+        return lab_own.measure_of(row)
     return lab_blocks.measure_or_default(row.main_measure)
 
 
@@ -694,7 +698,7 @@ def list_progress(engine: Engine, items: list[dict[str, Any]]) -> list[dict[str,
     """Sets `progress` on the items of the list: the counts of a running or paused Trial of the Planner, None for the rest."""
     for item in items:
         item["progress"] = None
-        if item["mode"] == "trial" and item["step"] == "planner" and item["state"] in ("running", "paused"):
+        if item["mode"] == "trial" and item["step"] in ("planner", lab.OWN_STEP) and item["state"] in ("running", "paused"):
             row = lab.get_row(engine, item["id"])
             item["progress"] = progress(row, lab_budget.jobs_of(engine, item["id"]))
     return items
@@ -785,6 +789,8 @@ def _sides_for_page(project: Project, row: LabExperimentRow) -> dict[str, Any] |
 
 def measure_ref(row: LabExperimentRow) -> dict[str, Any] | None:
     """The unit and the direction of the main measure for the page and the CLI; None when the catalog does not know it."""
+    if row.step == lab.OWN_STEP:
+        return lab_blocks.ref(measure_of(row))
     found = lab_blocks.measure(row.main_measure)
     return lab_blocks.ref(found) if found is not None else None
 
@@ -792,8 +798,10 @@ def measure_ref(row: LabExperimentRow) -> dict[str, Any] | None:
 def extras(project: Project, engine: Engine, row: LabExperimentRow) -> dict[str, Any]:
     """The fields a Planner Trial adds to its detail (docs/api/1388-lab-trial): the estimate before it runs, progress counts
     (never a measure), and the limit of the measure, always."""
-    from . import lab_before, lab_estimate
+    from . import lab_before, lab_estimate, lab_own
 
+    if row.step == lab.OWN_STEP:
+        return lab_own.extras(project, engine, row)
     jobs = lab_budget.jobs_of(engine, row.id or 0)
     before = lab_before.before(project, engine, row) if row.state == "draft" and not lab.missing(row) else None
     return {"sides": _sides_for_page(project, row), "before": before,

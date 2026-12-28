@@ -8,9 +8,9 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, Request, Response
 
-from .. import lab, lab_bench, lab_blocks, lab_budget, lab_instructions, lab_pdf, lab_trial
+from .. import lab, lab_bench, lab_blocks, lab_box, lab_budget, lab_instructions, lab_own, lab_pdf, lab_trial
 from ..repo_base import base_branch_of
-from ..schemas import LabAsk, LabBench, LabBlocks, LabDecided, LabExperimentDetail, LabList, LabTicketPlans
+from ..schemas import LabAsk, LabBench, LabBlocks, LabDecided, LabExperimentDetail, LabList, LabOwnCheck, LabTicketPlans
 from .deps import ApiError, ctx_of, resolve_ctx
 from .fact_check_routes import from_agent
 from .manager_routes import person_of
@@ -52,7 +52,7 @@ def _refused(exc: lab.LabError) -> ApiError:
 def _detail(request: Request, row: Any) -> dict[str, Any]:
     ctx = ctx_of(request)
     out = lab.detail(ctx.engine, row)
-    if row.mode == "trial" and row.step == "planner":  # #1388: the estimate, the counts and the limit of the measure
+    if row.mode == "trial" and row.step in ("planner", lab.OWN_STEP):  # #1388: the estimate, the counts and the limit of the measure
         out.update(lab_trial.extras(ctx.project, ctx.engine, row))
     return out
 
@@ -73,7 +73,8 @@ def list_(request: Request, repo: str, state: str | None = None) -> dict[str, An
 def create(request: Request, repo: str, body: Body_ = None) -> dict[str, Any]:
     _gate(request)
     try:
-        return _detail(request, lab.create(ctx_of(request).engine, repo, body, _who(request), lab_instructions.pinned(ctx_of(request).project)))
+        project = ctx_of(request).project
+        return _detail(request, lab.create(ctx_of(request).engine, repo, body, _who(request), lab_instructions.pinned(project), lab_own.commit_pin(project)))
     except lab.LabError as exc:
         raise _refused(exc) from exc
 
@@ -124,9 +125,37 @@ def ticket_plans(request: Request, repo: str, experiment_id: int, ticket: int) -
         row = lab.get_row(engine, experiment_id, repo)
         if row.state not in ("counted", "decided", "stopped"):
             raise lab.refusal(409, f"experiment {experiment_id} has not ended", f"mifal lab show {experiment_id}")
+        if row.mode == "trial" and row.step == lab.OWN_STEP:  # #1465: both commands of one case
+            return lab_own.ticket_case(row, lab_budget.jobs_of(engine, experiment_id), ticket)
         if row.mode != "trial" or row.step != "planner":
             raise lab.refusal(404, f"experiment {experiment_id} has no plans of tickets", f"mifal lab show {experiment_id}")
         return lab_trial.ticket_plans(row, lab_budget.jobs_of(engine, experiment_id), ticket)
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/{experiment_id}/check", response_model=LabOwnCheck)
+async def check(request: Request, repo: str, experiment_id: int) -> dict[str, Any]:
+    """#1465: run one case of a draft bring-your-own test on both sides in the box, in random order: both outputs and both scores, no
+    verdict. A person only (it runs the draft's commands). Nothing is approved; a case of a list is then not used in the Trial."""
+    await asyncio.to_thread(_gate, request)
+    _owner_only(request)
+    ctx = ctx_of(request)
+    try:
+        row = await asyncio.to_thread(lab.get_row, ctx.engine, experiment_id, repo)
+        if row.mode != "trial" or row.step != lab.OWN_STEP:
+            raise lab.refusal(409, f"experiment {experiment_id} is not a bring-your-own test", f"mifal lab show {experiment_id}")
+        if row.state != "draft":
+            raise lab.refusal(409, f"experiment {experiment_id} is {row.state}: only a draft is tried", f"mifal lab edit {experiment_id} --new-version")
+        if lab_own.checking():
+            raise lab.refusal(409, "another check is running", "wait for it to end")
+        if await asyncio.to_thread(lab_budget.in_flight, ctx.engine):
+            raise lab.refusal(409, "a Lab job is running in the box", "wait for it to end, then try again")
+        try:
+            return await lab_own.check_case(ctx.project, ctx.engine, row)
+        except lab_box.BoxError as exc:
+            state, _detail_ = await lab_box.status()
+            raise ApiError(503 if state != "ok" else 500, f"error: {exc.what}. next: {exc.next}", "docker" if state != "ok" else "box_failed") from exc
     except lab.LabError as exc:
         raise _refused(exc) from exc
 
@@ -135,7 +164,8 @@ def ticket_plans(request: Request, repo: str, experiment_id: int, ticket: int) -
 def edit(request: Request, repo: str, experiment_id: int, body: Body_ = None) -> dict[str, Any]:
     _gate(request)
     try:
-        return _detail(request, lab.edit(ctx_of(request).engine, repo, experiment_id, body, _who(request), lab_instructions.pinned(ctx_of(request).project)))
+        project = ctx_of(request).project
+        return _detail(request, lab.edit(ctx_of(request).engine, repo, experiment_id, body, _who(request), lab_instructions.pinned(project), lab_own.commit_pin(project)))
     except lab.LabError as exc:
         raise _refused(exc) from exc
 

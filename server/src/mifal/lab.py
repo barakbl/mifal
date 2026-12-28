@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import threading
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -46,10 +47,17 @@ MOVES: dict[str, frozenset[str]] = {
 #: every field of the plan: all of them are fixed by approval (`plan_hash`)
 PLAN_FIELDS = (
     "mode", "question", "source", "background", "background_refs", "h1", "h0", "replicates", "other_explanations",
-    "change", "step", "main_measure", "side_measures", "min_difference", "tickets", "looks", "budget_usd",
+    "change", "step", "main_measure", "side_measures", "min_difference", "tickets", "looks", "budget_usd", "own",
 )
 #: plan fields stored as JSON text in `<name>_json`
-_JSON_FIELDS = ("background_refs", "change", "side_measures", "looks")
+_JSON_FIELDS = ("background_refs", "change", "side_measures", "looks", "own")
+#: #1465: the step of a bring-your-own test. It is not in the catalog of blocks (`lab_blocks`): no wizard and no agent drafts commands
+OWN_STEP = "own"
+OWN_FIELD = "own_command"
+OWN_CASES_MIN, OWN_CASES_MAX = 10, 60
+OWN_COMMAND_MAX, OWN_SCORE_MAX, OWN_NAME_MAX, OWN_UNIT_MAX = 4000, 16 * 1024, 200, 40
+OWN_TIME_DEFAULT_S, OWN_TIME_MAX_S = 120, 600
+OWN_KEYS = ("commit", "cases", "score", "unit", "better", "time_limit_s")
 _TEXT_FIELDS = ("question", "background", "h1", "h0", "other_explanations", "main_measure")
 
 #: the plain word and the scientific one for each field (docs/lab.md, "Glossary")
@@ -111,6 +119,45 @@ budget_usd: 40         # above 0, at most 100
 
 
 TEMPLATE = template()
+
+
+def template_own() -> str:
+    """The example `mifal lab new --template own` prints (#1465): a bring-your-own test that needs nothing but the box. It asks
+    whether a shell loop with arithmetic of its own is faster than one that starts `expr` each time."""
+    return """\
+# A bring-your-own test (docs/lab.md, "Your own test"). Save it as a file and run: mifal lab new --file <file>
+# Both commands run in the Lab's box (no network, no login) in a copy of the repo, once per case. The score script gets the output
+# folder of ONE side of ONE case and prints ONE number. It is not told which side it scores. The commands, the script, the cases and
+# the commit are locked when you approve. Nothing here calls a model, so the budget is $0.
+mode: trial
+step: own
+question: Is shell arithmetic faster than starting expr for every sum?
+source: owner
+background: Nothing known yet. Starting a program for every sum should cost more than doing the sum in the shell.
+background_refs: []
+h1: The loop with $((...)) takes less time than the loop with expr
+h0: Both loops take the same time
+other_explanations: The box may be busy for a moment, and the first run may be slower than the others
+change:
+  field: own_command
+  # Command A and command B. Each runs once per case, in the box, in /work/repo. The case's name is in $CASE and the output
+  # folder is $OUT: write files there. mifal adds stdout.txt, stderr.txt and seconds.txt (the time of the command) to it.
+  a: |
+    for i in $(seq 1 2000); do expr $i + 1 >/dev/null; done
+  b: |
+    for i in $(seq 1 2000); do : $((i+1)); done
+own:
+  cases: {repeat: 20}        # 10 to 60 times; or a list of 10 to 60 names or file names, which the commands read from $CASE
+  score: |                   # a script (it may start with #!/bin/sh or #!/usr/bin/env python3). $1 and $OUT are the output folder
+    cat "$OUT/seconds.txt"
+  unit: seconds
+  better: lower              # higher or lower
+  time_limit_s: 60           # for each command, 1 to 600 (default 120)
+  # commit: abc1234          # the commit the copy of the repo is made at (default: the current one, written as a full hash)
+min_difference: 0.5          # the smallest difference worth having, in the unit above; set it well below the difference you expect
+looks: [10]                  # look after this many cases (10, 20 or 30)
+budget_usd: 0                # no model is called
+"""
 
 #: the self-check the owner can make (docs/lab.md "The self-check"): two equal sides, the only case where equal sides are allowed
 SELF_CHECK_TEMPLATE = "same-against-same"
@@ -195,9 +242,82 @@ def _clean_change(v: Any) -> dict[str, Any] | None:
     if not isinstance(field, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", field):
         raise _bad("change.field must be a lowercase word such as planner_model", "use letters, digits and underscores")
     a, b = _side(v["a"], "a", field), _side(v["b"], "b", field)
+    if field == OWN_FIELD:  # #1465: two commands; equal ones are the A/A check of the test itself
+        for name, side in (("a", a), ("b", b)):
+            if not isinstance(side, str):
+                raise _bad(f"change.{name} must be a command (text)", "write the command as text, for example grep -r foo src")
+            _plain_text(side, f"the command of side {name}", OWN_COMMAND_MAX)
+        return {"field": field, "a": a, "b": b}
     if a == b:
         raise _bad("the two sides of the change are equal", "give side a and side b different values")
     return {"field": field, "a": a, "b": b}
+
+
+def _plain_text(text: str, what: str, limit: int, *, one_line: bool = False) -> str:
+    """#1465: text that is shown in full to the person who approves it and runs in the box: no control character (but a newline and a
+    tab), no invisible format character, no lone surrogate, not empty, at most `limit` characters."""
+    if not text.strip():
+        raise _bad(f"{what} is empty", "write it out")
+    if len(text) > limit:
+        raise _bad(f"{what} is longer than {limit} characters", "make it shorter")
+    for ch in text:
+        cat = unicodedata.category(ch)
+        if cat in ("Cc", "Cf", "Cs", "Co", "Cn") and not (ch in "\n\t" and not one_line):
+            raise _bad(f"{what} has a control character (U+{ord(ch):04X})", "remove it: the person who approves must be able to read what runs")
+    return text
+
+
+def _clean_own(v: Any) -> dict[str, Any] | None:
+    """#1465: the plan of a bring-your-own test. `checked` is not given by a client (`mifal lab check` writes it)."""
+    if v is None:
+        return None
+    if not isinstance(v, dict):
+        raise _bad("own must be one object {cases, score, unit, better}", "see `mifal lab new --template own`")
+    if "checked" in v:
+        raise _bad("own.checked is written by `mifal lab check`, not given", "remove checked")
+    extra = sorted(set(v) - set(OWN_KEYS))
+    if extra:
+        raise _bad(f"own has unknown keys: {', '.join(extra)}", f"own takes {', '.join(OWN_KEYS)}")
+    missing_keys = [k for k in ("cases", "score", "unit", "better") if k not in v]
+    if missing_keys:
+        raise _bad(f"own lacks {', '.join(missing_keys)}", "see `mifal lab new --template own`")
+    cases = v["cases"]
+    if isinstance(cases, dict):
+        repeat = cases.get("repeat")
+        if set(cases) != {"repeat"} or not isinstance(repeat, int) or isinstance(repeat, bool) or not OWN_CASES_MIN <= repeat <= OWN_CASES_MAX:
+            raise _bad(f"own.cases as a repeat is {{repeat: N}} with N from {OWN_CASES_MIN} to {OWN_CASES_MAX}", "write cases: {repeat: 20}")
+        cases_out: Any = {"repeat": repeat}
+    elif isinstance(cases, list):
+        if not all(isinstance(c, str) for c in cases):
+            raise _bad("own.cases must be a list of names", "write each case as a name or a file name")
+        names = [_plain_text(c.strip(), "a case name", OWN_NAME_MAX, one_line=True) for c in cases]
+        if len(set(names)) != len(names):
+            raise _bad("own.cases has the same name twice", "give each case once")
+        if not OWN_CASES_MIN <= len(names) <= OWN_CASES_MAX:
+            raise _bad(f"own.cases has {len(names)} names; a Trial needs {OWN_CASES_MIN} to {OWN_CASES_MAX}", "give more cases, or write cases: {repeat: 20}")
+        cases_out = names
+    else:
+        raise _bad("own.cases is a list of names or {repeat: N}", "write cases: {repeat: 20}")
+    score = v["score"]
+    if not isinstance(score, str):
+        raise _bad("own.score must be the text of the score script", "write the script as text, or {file: score.sh} in the CLI")
+    _plain_text(score, "the score script", OWN_SCORE_MAX)
+    unit = v["unit"]
+    if not isinstance(unit, str):
+        raise _bad("own.unit must be text", "name the unit, for example seconds")
+    unit = _plain_text(unit.strip(), "own.unit", OWN_UNIT_MAX, one_line=True)
+    if unit == lab_blocks.FRACTION:
+        raise _bad(f"own.unit may not be {lab_blocks.FRACTION!r}: the page shows that unit as points", "use another word, for example share")
+    if v["better"] not in lab_blocks.DIRECTIONS:
+        raise _bad("own.better must be higher or lower", "say whether a higher or a lower score is better")
+    limit = v.get("time_limit_s", OWN_TIME_DEFAULT_S)
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= OWN_TIME_MAX_S:
+        raise _bad(f"own.time_limit_s must be a whole number of seconds from 1 to {OWN_TIME_MAX_S}", "set the time one command may take")
+    commit = v.get("commit")
+    if commit is not None and (not isinstance(commit, str) or not commit.strip() or len(commit) > 200 or re.search(r"[\s\0]", commit.strip())):
+        raise _bad("own.commit must be a commit of the repo, such as a hash", "name a commit, or leave it out for the current one")
+    return {"commit": commit.strip() if isinstance(commit, str) else None, "cases": cases_out, "score": score, "unit": unit,
+            "better": v["better"], "time_limit_s": limit, "checked": []}
 
 
 def _str_list(v: Any, name: str) -> list[str]:
@@ -225,9 +345,11 @@ def _clean_one(name: str, v: Any) -> Any:
             return v
         raise _bad("source must be owner, a challenge id or explore:ID", "use owner, the number of the challenge, or explore:ID of the Explore the Trial came from")
     if name == "step":
-        if v not in lab_blocks.step_ids():
-            raise _bad(f"step must be one of {', '.join(lab_blocks.step_ids())}", "only the Planner can be replayed so far")
+        if v not in (*lab_blocks.step_ids(), OWN_STEP):
+            raise _bad(f"step must be one of {', '.join((*lab_blocks.step_ids(), OWN_STEP))}", "the Planner can be replayed, or your own test (own)")
         return v
+    if name == "own":
+        return _clean_own(v)
     if name in ("background_refs", "side_measures"):
         return _str_list(v, name)
     if name == "change":
@@ -249,9 +371,9 @@ def _clean_one(name: str, v: Any) -> Any:
             raise _bad("looks may only be 10, 20 or 30, each once, in order", f"use some of {list(LOOKS)}")
         return list(v)
     if name == "budget_usd":
-        if not _is_num(v) or not 0 < v <= BUDGET_MAX_USD:
+        if not _is_num(v) or not 0 <= v <= BUDGET_MAX_USD:
             raise _bad(f"budget_usd must be above 0 and at most {BUDGET_MAX_USD:g}", "set a budget in dollars")
-        return float(v)
+        return float(v)  # 0 is for a bring-your-own test only (`_cross_check`): it calls no model
     raise _bad(f"unknown field {name!r}", "see `mifal lab new --template` for the fields")  # replicates is not given by hand
 
 
@@ -268,6 +390,9 @@ def clean(given: Any, allowed: tuple[str, ...] = PLAN_FIELDS) -> dict[str, Any]:
 
 
 def _cross_check(values: dict[str, Any]) -> None:
+    own_step = (values.get("step") or "planner") == OWN_STEP
+    if values.get("budget_usd") == 0 and not own_step:
+        raise _bad(f"budget_usd must be above 0 and at most {BUDGET_MAX_USD:g}", "set a budget in dollars; only a bring-your-own test may have $0, it calls no model")
     main, side = values.get("main_measure"), values.get("side_measures") or []
     if main and main in side:
         raise _bad("the main measure is also a side measure", "a side measure explains and never decides; remove it from side_measures")
@@ -290,7 +415,11 @@ def _get_field(row: LabExperimentRow, name: str) -> Any:
 
 
 def plan_of(row: LabExperimentRow) -> dict[str, Any]:
-    return {name: _get_field(row, name) for name in PLAN_FIELDS}
+    """Every plan field. `own` is left out while it is empty, so the plan hash of an experiment made before #1465 does not change."""
+    out = {name: _get_field(row, name) for name in PLAN_FIELDS}
+    if out["own"] is None:
+        del out["own"]
+    return out
 
 
 def plan_hash(row: LabExperimentRow) -> str:
@@ -303,6 +432,10 @@ def _apply(row: LabExperimentRow, values: dict[str, Any]) -> None:
 
 
 def view(row: LabExperimentRow, replication: str | None = None) -> dict[str, Any]:
+    return {"own": None, **_view(row, replication)}
+
+
+def _view(row: LabExperimentRow, replication: str | None = None) -> dict[str, Any]:
     return {
         "id": row.id, "repo": row.repo, "state": row.state, "version": row.version, "previous_id": row.previous_id,
         "stop_reason": row.stop_reason, "verdict": row.verdict, "result": json.loads(row.result_json or "null"),
@@ -423,6 +556,8 @@ _EXPLORE_REQUIRED = ("question", "background", "budget_usd")
 
 def missing(row: LabExperimentRow) -> list[str]:
     required = _TRIAL_REQUIRED if row.mode == "trial" else _EXPLORE_REQUIRED
+    if row.mode == "trial" and row.step == OWN_STEP:
+        required = (*required, "own")
     return [f for f in required if _get_field(row, f) in (None, "", [])]
 
 
@@ -433,6 +568,8 @@ def check_plan(repo: str, body: Any) -> LabExperimentRow:
     values.setdefault("mode", "trial")
     if values["mode"] != "trial":
         raise _bad("only a Trial can be drafted from a question", "an Explore is written by hand: mifal lab new --template")
+    if values.get("step") == OWN_STEP:
+        raise _bad("a bring-your-own test cannot be drafted from a question", "it is written from a file: mifal lab new --template own")
     _cross_check(values)
     row = LabExperimentRow(repo=repo, created=_now(), updated=_now())
     _apply(row, values)
@@ -483,7 +620,10 @@ def _require_complete(row: LabExperimentRow) -> None:
 # -- writers -----------------------------------------------------------------------------------------------------
 
 
-def create(engine: Engine, repo: str, body: Any, who: str, pin: Callable[[Any], Any] | None = None) -> LabExperimentRow:
+def create(
+    engine: Engine, repo: str, body: Any, who: str, pin: Callable[[Any], Any] | None = None,
+    pin_commit: Callable[[Any], str] | None = None,
+) -> LabExperimentRow:
     """A new draft, or (with `replicates`) a draft with the plan of a counted Trial. A partial draft is saved; given values
     are checked at once."""
     if isinstance(body, dict) and "replicates" in body:
@@ -492,7 +632,9 @@ def create(engine: Engine, repo: str, body: Any, who: str, pin: Callable[[Any], 
         return _from_template(engine, repo, body, who)
     values = clean(body)
     _pin(values, pin)
+    _pin_commit(values, pin_commit)
     values.setdefault("mode", "trial")
+    _own_fill(values, {})
     _cross_check(values)
     _check_source(engine, repo, values.get("source"))
     row = LabExperimentRow(repo=repo, created=_now(), updated=_now())
@@ -510,6 +652,45 @@ def _pin(values: dict[str, Any], pin: Callable[[Any], Any] | None) -> None:
     """Store the texts a side names in the change (`lab_instructions.pin`), so the locked plan holds them."""
     if pin is not None and values.get("change"):
         values["change"] = pin(values["change"])
+
+
+def _pin_commit(values: dict[str, Any], pin_commit: Callable[[Any], str] | None) -> None:
+    """#1465: the commit a bring-your-own test runs at is written as a full hash when the draft is saved (the current one when none
+    is named), so the locked plan holds it."""
+    own = values.get("own")
+    if pin_commit is not None and own:
+        values["own"] = {**own, "commit": pin_commit(own.get("commit"))}
+
+
+def _own_fill(values: dict[str, Any], current: dict[str, Any]) -> None:
+    """#1465: what the server sets for a bring-your-own test, from the plan `current` with `values` over it: `main_measure` is
+    `score`, `tickets` is the number of cases still to run (the ones `mifal lab check` tried are not used), the budget defaults
+    to 0. A Trial of another step may not carry `own`."""
+    merged = {**current, **values}
+    if merged.get("step") != OWN_STEP:
+        if merged.get("own") is not None:
+            raise _bad("own goes with step: own", "set step: own, or remove own")
+        return
+    if values.get("tickets") is not None:
+        raise _bad("the number of cases of a bring-your-own test comes from own.cases, not from tickets", "remove tickets")
+    if values.get("main_measure") not in (None, "", "score"):
+        raise _bad("a bring-your-own test measures the score of its script: main_measure is score", "remove main_measure")
+    values["main_measure"] = "score"
+    change = merged.get("change")
+    if change is not None and change.get("field") != OWN_FIELD:
+        raise _bad(f"a bring-your-own test changes {OWN_FIELD}", f"write change: {{field: {OWN_FIELD}, a: <command>, b: <command>}}")
+    if merged.get("budget_usd") is None:
+        values["budget_usd"] = 0.0
+    own = merged.get("own")
+    if own is not None:
+        if "own" in values:  # a new own: what was tried before stays tried while its case is still in the list
+            old = current.get("own") or {}
+            cases = own["cases"]
+            kept = [c for c in old.get("checked") or [] if isinstance(cases, list) and c in cases]
+            values["own"] = own = {**own, "checked": kept}
+        cases = own["cases"]
+        n = cases["repeat"] if isinstance(cases, dict) else len(cases) - len(own.get("checked") or [])
+        values["tickets"] = n
 
 
 def _from_template(engine: Engine, repo: str, body: dict[str, Any], who: str) -> LabExperimentRow:
@@ -553,6 +734,8 @@ def _self_check_values(body: dict[str, Any], now: dict[str, Any]) -> dict[str, A
         if not isinstance(given[name], str) or not given[name].strip():
             raise _bad(f"{name} must be text", f"give the {name} as a word, for example {'sonnet' if name == 'model' else 'high'}")
     tickets, budget = _clean_one("tickets", given["tickets"]), _clean_one("budget_usd", given["budget_usd"])
+    if budget <= 0:  # only a bring-your-own test may have $0
+        raise _bad(f"budget_usd must be above 0 and at most {BUDGET_MAX_USD:g}", "set a budget in dollars")
     side = {"model": given["model"].strip(), "effort": given["effort"].strip()}
     change = {"field": "planner_model", "a": dict(side), "b": dict(side)}
     lab_trial.sides_of(change, equal_allowed=True)  # a model or an effort the Planner cannot take is a 422
@@ -582,6 +765,8 @@ def _replicate(engine: Engine, repo: str, body: dict[str, Any], who: str) -> Lab
         orig = get_row(engine, rid, repo)
         if orig.mode != "trial" or orig.state not in ("counted", "decided") or orig.verdict is None:
             raise refusal(409, f"experiment {rid} is not a counted Trial ({orig.mode}, {orig.state})", "replicate a Trial that has a result")
+        if orig.step == OWN_STEP:
+            raise refusal(409, f"experiment {rid} is a bring-your-own test: it is not replicated", f"mifal lab edit {rid} --new-version runs it again")
         if orig.self_check:
             raise refusal(409, f"experiment {rid} is a self-check: it is not repeated", "mifal lab new --template same-against-same makes another")
         if orig.replicates is not None:
@@ -599,7 +784,10 @@ def _replicate(engine: Engine, repo: str, body: dict[str, Any], who: str) -> Lab
     return row
 
 
-def edit(engine: Engine, repo: str, experiment_id: int, body: Any, who: str, pin: Callable[[Any], Any] | None = None) -> LabExperimentRow:
+def edit(
+    engine: Engine, repo: str, experiment_id: int, body: Any, who: str, pin: Callable[[Any], Any] | None = None,
+    pin_commit: Callable[[Any], str] | None = None,
+) -> LabExperimentRow:
     """Change a draft. A replication can only change its budget. Once submitted, no plan field can change."""
     row = get_row(engine, experiment_id, repo)
     if row.state != "draft":
@@ -621,6 +809,8 @@ def edit(engine: Engine, repo: str, experiment_id: int, body: Any, who: str, pin
     else:
         values = clean(body)
         _pin(values, pin)
+        _pin_commit(values, pin_commit)
+        _own_fill(values, plan_of(row))
     merged = {**plan_of(row), **values}
     _cross_check(merged)
     _check_source(engine, repo, values.get("source"))
@@ -635,6 +825,27 @@ def edit(engine: Engine, repo: str, experiment_id: int, body: Any, who: str, pin
         s.commit()
         s.refresh(fresh)
         return fresh
+
+
+def mark_checked(engine: Engine, experiment_id: int, case: str, plan_before: str) -> bool:
+    """#1465: `mifal lab check` tried `case` of a draft: the case is not used in the Trial, and the number of cases drops by one. Only
+    when the draft is still as it was when the check began (`plan_before` is its plan hash then); a case that is already tried, or
+    that is not in the list, changes nothing. Returns whether it was written."""
+    with _LOCK, Session(engine) as s:
+        row = s.get(LabExperimentRow, experiment_id)
+        if row is None or row.state != "draft" or plan_hash(row) != plan_before:
+            return False
+        own = json.loads(row.own_json or "null")
+        if not own or not isinstance(own.get("cases"), list) or case not in own["cases"] or case in own.get("checked", []):
+            return False
+        own["checked"] = [*own.get("checked", []), case]
+        row.own_json = json.dumps(own, ensure_ascii=False)
+        row.tickets = len(own["cases"]) - len(own["checked"])
+        row.updated = _now()
+        s.add(row)
+        _event(s, experiment_id, "checked", "lab", note=f"case {case} was tried in the box and is not used in the Trial")
+        s.commit()
+    return True
 
 
 def _move(engine: Engine, experiment_id: int, to: str, who: str, note: str = "", **fields: Any) -> LabExperimentRow:
@@ -793,6 +1004,8 @@ def ticket_uses(engine: Engine, repo: str) -> dict[int, dict[str, int]]:
     """{ticket: {"explore": n, "trial": n}}: how often each old ticket was used, derived from the experiments."""
     out: dict[int, dict[str, int]] = {}
     for r in _rows(engine, repo):
+        if r.step == OWN_STEP:  # the "tickets" of a bring-your-own test are its cases, not old tickets
+            continue
         for e in ticket_entries(r):
             use = out.setdefault(e["ticket"], {"explore": 0, "trial": 0})
             use[e["use"] if e["use"] in use else r.mode] += 1
@@ -802,7 +1015,7 @@ def ticket_uses(engine: Engine, repo: str) -> dict[int, dict[str, int]]:
 def _excluded(rows: list[LabExperimentRow], row: LabExperimentRow) -> set[int]:
     taken: set[int] = set()
     for r in rows:
-        if r.id == row.id:
+        if r.id == row.id or r.step == OWN_STEP:
             continue
         related = row.replicates is not None and (r.id == row.replicates or r.replicates == row.replicates)
         from_explore = row.source == f"explore:{r.id}"

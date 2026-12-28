@@ -423,6 +423,123 @@ You start it; nothing here runs without your approval, and every dollar is cappe
    verdict, the range, the cost per side and the limit sentence, then decide (`mifal lab decide`). One Trial is not the last word: repeat a result
    you will act on (`mifal lab new --replicates <id>`).
 
+## Your own test (#1465)
+
+For a question that no block fits. You bring the test; the Lab brings the fairness: both sides, a random order, a locked plan and a
+verdict by code. It is a Trial with `step: own`, written as a file (there is no form for it on the page; the page shows it like any
+other Trial: question, commands, chart, cases, verdict). **No model is called**, so the budget is `$0` (the only Trial that may have
+it). It still runs one job at a time and gives way to tickets, but it does not wait for the Claude usage limit: it uses none.
+
+### What you write
+
+`mifal lab new --template own > test.yaml` prints a working example that needs nothing but the box; `mifal lab new --file test.yaml`
+saves it as a draft.
+
+| field | meaning |
+|---|---|
+| `change: {field: own_command, a, b}` | command A and command B. Each runs once per case, in the box, in `/work/repo`. Two equal commands are allowed: that is the check of the test itself, and it should end with "no difference seen". |
+| `own.cases` | a list of 10 to 60 names or file names (each at most 200 characters, one line), or `{repeat: 20}` (10 to 60 times). The case's name is in `$CASE`. |
+| `own.score` | the text of a script (or `{file: score.sh}`, which the CLI reads once; the server stores the text). It gets the output folder as `$1` and `$OUT` and prints **one number**. |
+| `own.unit`, `own.better` | the unit of the score and `higher` or `lower` is better. |
+| `min_difference` | the smallest difference worth having, in that unit (needed). |
+| `own.time_limit_s` | the time one command may take, 1 to 600 s (default 120). The score script has 60 s. |
+| `own.commit` | the commit the copy of the repo is made at. Without it the current commit is written as a full hash when the draft is saved. |
+
+The commands run with `CASE` (the case's name) and `OUT` (`/work/out`, the output folder) set. mifal adds `stdout.txt`, `stderr.txt` and
+`seconds.txt` (the time of the command) to `OUT`; the command may write more files there.
+
+### How it is fair, by code
+
+- **Each side starts from the same fresh files**: a new copy of the repo at the one commit (no remote, nothing newer), in a new box.
+- **The order of the sides is random, balanced** (as many cases start with A as with B) **and stored** with its seed in the record.
+- **The score script is not told which side it scores.** It runs in a second, fresh box that holds the same copy of the repo and the
+  output folder under the neutral name `/work/out`. The commands of the sides and their scripts are not in that box; the folder, the
+  variables (`CASE`, `OUT`) and the arguments (`/work/out`) are the same for both sides. (What the command itself writes into `OUT`,
+  and how long it took, is the data.)
+- **It is locked.** The commands, the score script, the cases, the unit, the direction and the commit are in the plan hash. The
+  file you wrote is read once; after approval a changed file changes nothing, and the runner refuses to start when the record no
+  longer matches its hash.
+- **Everything runs only in the box**, with all its rules (no network, no login, no host folder). Nothing of the test runs on the
+  host. The approval shows both commands and the score script in full, with their newlines: who approves has to be able to read what runs.
+- **Errors.** A command that exits with a non-zero code or runs out of time, output the box could not hand over whole (a file over
+  50 MB, a binary file, more than 200 files), a score script that fails, and a score that is not exactly one finite number (empty,
+  text, two numbers, `nan`) make the side an error. It is tried once more; then the case is left out with its reason. More than 1 in 5
+  cases left out stops the Trial, as for the Planner. A command that leaves processes behind is no error: they are ended and the box is removed.
+- **Docker.** While Docker is not running the experiment is `paused` with the code `docker` (and goes on by itself when it runs);
+  no try is used up.
+
+### Try it first: `mifal lab check ID`
+
+Runs **one case** of a draft on both sides in the box (random order) and shows both outputs, both scores and any error. It gives no
+verdict, calls no model, spends no money and approves nothing. For a list of names the case it tried is not used in the Trial (the list
+then needs 10 more, so a list of exactly 10 needs one more name); with `{repeat: N}` an extra case runs and nothing is used up. A second check
+repeats the same case. It is for a person only, and the Lab waits while it runs. It answers 503 `docker` when Docker is not running.
+
+### Two examples
+
+**Which of two scripts is faster.** The repo holds `scripts/old.sh` and `scripts/new.sh`:
+
+```yaml
+step: own
+question: Is new.sh faster than old.sh?
+change:
+  field: own_command
+  a: bash scripts/old.sh
+  b: bash scripts/new.sh
+own:
+  cases: {repeat: 20}
+  score: cat "$OUT/seconds.txt"
+  unit: seconds
+  better: lower
+min_difference: 0.5
+```
+
+**Which of two search commands finds more.** The cases are the words to search for:
+
+```yaml
+step: own
+question: Does a case-blind search find more files than an exact one?
+change:
+  field: own_command
+  a: grep -rlw "$CASE" src || true
+  b: grep -rliw "$CASE" src || true
+own:
+  cases: [parse, render, cache, queue, token, session, config, router, handler, schema]
+  score: wc -l < "$OUT/stdout.txt"
+  unit: files
+  better: higher
+min_difference: 1
+```
+
+(`|| true` because `grep` exits 1 when it finds nothing, and a non-zero exit is an error.)
+
+### What makes a bad test
+
+- **Noise bigger than the difference.** A time measured once on a busy machine moves by more than a small gain. Set `min_difference`
+  well below the difference you expect, and run the same command on both sides first (the check of the test itself).
+- **A command that exits non-zero on "nothing found"** (`grep`, `diff`, `test`): add `|| true`, or the case is left out.
+- **A command that needs the network or a tool that is not in the box.** There is no network, and the box has what the image has
+  (`node:22-bookworm`: bash, git, grep, awk, python3, node), not what is installed on your computer. Only the files of the commit are there:
+  not your uncommitted changes, not `node_modules`, not `.env`.
+- **A command that does not use the committed files**, so both sides do the same.
+- **Binary or huge output**, and output that holds a secret (tokens are removed from what is kept).
+- **A score that rewards the wrong thing**: a longer output, more lines, a bigger file. Read the score script as if it were the verdict.
+- **Cases that are all alike.** Ten names of the same kind say nothing about the others; the verdict is about these cases only.
+
+### API
+
+`POST /api/repos/{repo}/lab/experiments` takes `step: own` with `change`, `own`, `min_difference`, `looks` and `budget_usd` (default `0`);
+the server sets `main_measure: score` and `tickets` (the number of cases still to run), and refuses `tickets`, another `main_measure` and
+`own.checked`. Every answer for one experiment carries `own` (null for every other experiment); `pause_code` may be `docker`.
+`POST /{id}/check` runs one case of a draft (a person only; 409 when it is not an own draft, another check or a Lab job runs; 503
+`docker`). `GET /{id}/tickets/{n}` of an own Trial gives `{ticket, case, first, left_out, a, b}` with `exit_code`, `score`, `error`,
+`stdout`, `stderr`, `seconds` and `files` for each side. Contract: `docs/api/1465-lab-own/openapi.yaml`. An own Trial is not replicated
+(`--new-version` runs it again), and its cases are not old tickets: they are left out of the bench counts.
+
+Tests: `test_lab_own.py` (no Docker: the plan, the lock, the runner with a scripted box, the gate, the routes) and `test_lab_own_docker.py`
+(job `lab-box`: B really better is `clear`, the same command on both sides is not, lower is better, a command that fails, hangs, prints
+megabytes or leaves processes behind, bad scores, the score script cannot tell the side, `lab check`).
+
 ## Blocks (#1460)
 
 The steps, the changes and the measures of the Lab are **blocks**, described in one place: `mifal.lab_blocks`. The Planner Trial, the
@@ -752,7 +869,7 @@ turn it on: open Toggles, turn on `mifal-1384-lab`, come back. While the toggles
 
 API under `/api/repos/{repo}/lab/experiments` (contract: `docs/api/1385-lab-experiments/openapi.yaml`): `GET` list (`?state=`,
 with the count), `POST` create (a draft, or `{replicates, budget_usd}`), `GET /{id}`, `PATCH /{id}` (a draft; a self-check draft takes `model`, `effort`, `tickets` and `budget_usd`, contract `docs/api/1423-lab-self-check-fields`), `POST /{id}/submit`,
-`/approve`, `/stop`, `/decide`, `/new-version`, `GET /{id}/pdf` (#1446: the page as an A4 PDF, contract `docs/api/1446-lab-pdf/openapi.yaml`), and `GET /{id}/tickets/{n}` (#1388: both plans of a ticket, once the Trial has ended). Approve
+`/approve`, `/stop`, `/decide`, `/new-version`, `POST /{id}/check` (#1465: one case of a bring-your-own test, see "Your own test"), `GET /{id}/pdf` (#1446: the page as an A4 PDF, contract `docs/api/1446-lab-pdf/openapi.yaml`), and `GET /{id}/tickets/{n}` (#1388: both plans of a ticket, once the Trial has ended). Approve
 answers 409 `error: ... next: ...` while no runner exists for the mode and step.
 Each item of the list also carries `spent_usd` (the money booked so far; money held by a running job is not in it) and `progress` (counts only,
 `{tickets, counted, left_out, to_come}`, for a running or paused Trial of the Planner, else null; `to_come` is the tickets that still count and are not done, so a
@@ -766,7 +883,7 @@ tickets left out; null in every other state) and `stopped_sides` (the averages o
 one experiment, and `hit` (the planned files that the merged change touched) to each side of a ticket's plans. #1460 adds `GET /lab/blocks` and `measure` (see "Blocks"). #1462 adds `POST /lab/ask`, `GET /lab/ask/{id}` and `POST /lab/ask/{id}/cancel` (see "Ask in plain words"; contract `docs/api/1462-lab-ask/openapi.yaml`) and `before` to the answer for one experiment. The note of `/decide` is optional: missing or
 blank is stored as an empty note (the CLI still asks for `--note`). Contract: `docs/api/1422-lab-decision-tickets/openapi.yaml`.
 
-CLI: `mifal lab list | show | bench | blocks | ask | new | edit | approve | stop | decide | pdf | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
+CLI: `mifal lab list | show | bench | blocks | ask | new | edit | check | approve | stop | decide | pdf | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
 commented example (the Planner on Sonnet against Opus, both at high effort) that `mifal lab new --file` accepts; `--template same-against-same`
 makes the self-check draft; `mifal lab show ID --ticket N` shows both plans of a ticket.
 

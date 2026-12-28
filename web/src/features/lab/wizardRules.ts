@@ -380,6 +380,7 @@ export type PlanLike = Pick<LabExperimentDetail, 'mode' | 'replicates' | 'self_c
 
 export function fromDraft(d: PlanLike, ended = false, bare = false): WizardForm | null {
   if (d.mode !== 'trial') return null
+  if ((d as { own?: unknown }).own) return null // a bring-your-own test (#1465) is written from a file: the form cannot show it, and keeps the CLI command
   const f = blank()
   const self = !!d.self_check
   // a replication draft is read as far as it goes; an ended one (a source to repeat, #1422) has its sides resolved and is read in full
