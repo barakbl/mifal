@@ -17,6 +17,7 @@ from .net_loop import ChildInfo
 from .net_proc import Canceller, run_command, tail
 from .net_service import NetError, NetService
 from .repo_base import base_branch_of
+from .runtime import states
 from .runtime.runindex import RunIndex, now_iso
 from .schemas import Mutant, ProgramResult
 
@@ -163,30 +164,38 @@ class HubLoopEnv:
                                      reason=tail(output) or f"the test command failed (exit {code})"))
         return out
 
-    def record_passes(self, issue: int, pr: int) -> None:
+    def record_passes(self, issue: int, pr: int) -> tuple[int, str] | None:
         """Run the scenarios a net ticket's PR changes three times at its head and write `<issue>.passes`, bound to that
-        head: the merge guard counts it only for the head it was run on. A PR that touches anything outside the net
-        folder is left alone (the guard refuses it anyway)."""
+        head: the merge guard counts it only for the head it was run on. A head that already has a result (also a
+        failed one) is not run again: a new push is a new head. A PR that touches anything outside the net folder is
+        left alone (the guard refuses it anyway). Returns (passes, head), or None when nothing was recorded (not a
+        scenario PR, cancelled, or the command could not start: the next step tries again)."""
         cfg = NetService(self.project, self.github)._config()
         head = self.github.get_pr(pr).head_sha
-        if not head or net_gate.read_passes(self.project, issue, head) >= net_gate.REQUIRED_PASSES:
-            return
+        if not head:
+            return None
+        known = net_gate.recorded_passes(self.project, issue, head)
+        if known is not None:
+            return known, head
         files = self.github.list_pr_files(pr)
         if not files or not all(net_check.in_folder(f, cfg.folder) for f in files):
-            return
+            return None
         scenarios = [f for f in files if f.endswith(net_check.SCENARIO_SUFFIX)]
         if not scenarios:
-            return
+            return None
         passes = 0
         with net_tree.pr_tree(self.project, pr, head, issue) as tree:
             for _ in range(net_gate.REQUIRED_PASSES):
                 command = f"{cfg.harness_command} {' '.join(shlex.quote(f) for f in scenarios)}"
                 try:
                     code, _out = run_command(command, tree, HARNESS_TIMEOUT, self.canceller, env=self._target_env, shell=True)
-                except (subprocess.TimeoutExpired, OSError):
-                    break
+                except subprocess.TimeoutExpired:
+                    break  # a result: the scenarios did not finish
+                except OSError:
+                    log.warning("could not start the scenarios of #%s", issue, exc_info=True)
+                    return None
                 if self.canceller.cancelled:
-                    return
+                    return None
                 if code != 0:
                     break
                 passes += 1
@@ -195,6 +204,17 @@ class HubLoopEnv:
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_text(json.dumps({"passes": passes, "sha": head}), encoding="utf-8")
         tmp.replace(path)
+        return passes, head
+
+    def child_problem(self, issue: int) -> str | None:
+        """Why a net ticket that is not merged needs a person (its latest run failed, was cancelled or asks a question)."""
+        runs = RunIndex(self.project, self.engine).list(str(issue), limit=1)
+        status = runs[0].status if runs else None
+        if states.is_failed_or_cancelled(status):
+            return f"#{issue} {status}: open it and retry, or close it"
+        if status == "waiting":
+            return f"#{issue} waits for your answer: open it"
+        return None
 
     def _harness_command(self) -> str:
         return NetService(self.project, self.github)._config().harness_command

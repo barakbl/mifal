@@ -230,7 +230,7 @@ describe('InboxPage kinds', () => {
   it('net_result is one row that opens the gauges page (#1480)', async () => {
     m.getAttention.mockResolvedValue(makeAttention([makeItem({
       id: 'n', kind: 'net_result', action: 'open_board', issue_number: null, title: 'The safety net has a result', link: '/r/widgets/net/gauges',
-      summary: 'The safety net is done: every target is met. After 3 rounds: Surface 100%, Code reach 93%, Mutation score 84%.',
+      summary: 'The safety net is done: every target is met. After 3 rounds: Things it does 100%, Code the tests run 93%, Mistakes the tests catch 84%.',
     })]))
     open()
     const row = within(await screen.findByTestId('inbox-row'))

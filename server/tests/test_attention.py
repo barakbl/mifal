@@ -849,7 +849,7 @@ def test_a_net_that_stopped_is_one_item_that_opens_its_gauges_and_goes_when_it_i
     _net(ctx, "targets_met")
     card = items(client, "net_result")[0]
     assert card["action"] == "open_board" and card["link"] == f"/r/{ctx.id}/net/gauges" and card["title"] == "The safety net has a result"
-    assert "every target is met" in card["summary"] and "Surface 100%" in card["summary"]
+    assert "every target is met" in card["summary"] and "Things it does 100%" in card["summary"]
     _net(ctx, "targets_met", view_state="closed")
     assert items(client, "net_result") == []
 

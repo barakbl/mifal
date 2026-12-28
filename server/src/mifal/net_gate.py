@@ -123,16 +123,21 @@ def lint_pr(files: Iterable[str], folder: str, read) -> list[str]:
     return issues
 
 
-def read_passes(project: Project, issue: int, head_sha: str) -> int:
-    """Passes against the base, from `<mifal dir>/net/<n>.passes` = `{"passes": n, "sha": "<PR head the passes were run on>"}`.
-    Passes of another head (or an unbound count) are worth 0."""
+def recorded_passes(project: Project, issue: int, head_sha: str) -> int | None:
+    """The passes recorded for exactly this head (a failed run is a recorded 0), or None when nothing was run on it yet."""
     try:
         raw = json.loads((project.mifal_dir / "net" / f"{issue}.passes").read_text(encoding="utf-8"))
         if isinstance(raw, dict) and head_sha and raw.get("sha") == head_sha:
             return max(0, int(raw.get("passes", 0)))
     except (OSError, ValueError, TypeError):
         pass
-    return 0
+    return None
+
+
+def read_passes(project: Project, issue: int, head_sha: str) -> int:
+    """Passes against the base, from `<mifal dir>/net/<n>.passes` = `{"passes": n, "sha": "<PR head the passes were run on>"}`.
+    Passes of another head (or an unbound count) are worth 0."""
+    return recorded_passes(project, issue, head_sha) or 0
 
 
 def live_approvals(gh: Any, pr_number: int, head_sha: str) -> int:

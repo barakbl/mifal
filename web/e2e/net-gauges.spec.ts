@@ -37,11 +37,12 @@ const STATES: { name: string; nets: unknown[]; loop?: unknown; expect: string }[
   { name: 'first-round', nets: [net()], expect: 'gauges', loop: loop({ measuring: true, next_step: 'Measuring the gauges now.' }) },
   { name: 'running', nets: [net()], expect: 'gauges', loop: loop({
     ...midway, next_step: '2 tickets are being worked on. The next round starts when they are merged or closed.', programs, measured_on: 'python',
-    missing: ['7 of 24 surfaces still need a test that proves them', 'Code reach is 74%, the target is 90%'],
+    missing: ['7 of 24 things it does still have no test that proves them', 'Code the tests run is 74%, the target is 90%'],
     bugs: [{ id: 'b1', scenario: 'items', observed: 'The total is wrong when two items share a name', why: '', ticket: null }],
   }) },
   { name: 'waiting', nets: [net()], expect: 'gauges', loop: loop({ ...midway, stop: { state: 'paused', reason: 'The Claude usage limit is in effect.' }, paused_reason: 'usage_limit', next_step: 'The net goes on by itself when the Claude limit is over.' }) },
   { name: 'done', nets: [net({ state: 'closed' })], expect: 'gauges', loop: loop({ gauges: ROUNDS[2].gauges, rounds: ROUNDS, stop: { state: 'targets_met', reason: '' }, next_step: 'Nothing more is needed.' }) },
+  { name: 'closed-mid-run', nets: [net({ state: 'closed' })], expect: 'gauges', loop: loop({ ...midway, measuring: true, next_step: 'Measuring the gauges now.' }) },
   { name: 'cannot-measure', nets: [net()], expect: 'gauges', loop: loop({
     stop: { state: 'cannot_measure', reason: 'No gauge could be measured.' }, next_step: 'Fix the cause shown on each gauge, then press Go on.',
     unavailable: {

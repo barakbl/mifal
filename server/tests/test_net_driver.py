@@ -202,6 +202,27 @@ def test_the_net_writes_the_three_passes_file_for_the_head_it_ran_on(tmp_path, c
     assert read_passes(h.project, 5, "another-head") == 0  # bound to the head it ran on
 
 
+def test_a_head_whose_scenarios_failed_is_not_run_again_but_a_new_head_is(tmp_path) -> None:
+    from mifal.net_gate import read_passes, recorded_passes
+    from mifal.net_loop_env import HubLoopEnv
+    from mifal.net_tree import TreeError
+
+    h = Harness(tmp_path)
+    log = tmp_path / "runs.log"
+    make_net_repo(h, harness_command=f"sh -c 'echo run >> {log}; false'")
+    h.gh.add_issue("A scenario", number=5)
+    pr, sha = _pr_with_scenario(h, 5, ["e2e/net/a.spec.ts"])
+    env = HubLoopEnv(h.project, h.gh, h.rt, h.engine)
+    assert env.record_passes(5, pr) == (0, sha)
+    assert env.record_passes(5, pr) == (0, sha)  # known: the result is returned, nothing runs
+    assert log.read_text(encoding="utf-8").count("run") == 1
+    assert recorded_passes(h.project, 5, sha) == 0 and recorded_passes(h.project, 5, "another-head") is None
+    h.gh.set_head_sha(pr, "b" * 40)  # a push is a new head: it is looked at again (this one is not a commit, so its copy cannot be made)
+    with pytest.raises(TreeError):
+        env.record_passes(5, pr)
+    assert read_passes(h.project, 5, sha) == 0
+
+
 def test_a_pr_that_touches_more_than_the_net_folder_gets_no_passes_file(tmp_path) -> None:
     from mifal.net_loop_env import HubLoopEnv
 

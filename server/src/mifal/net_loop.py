@@ -149,32 +149,49 @@ class NetLoop:
             view = self.service.get(issue)
             if view.state != "approved":
                 raise NetError(409, "the net is not approved", "not_approved")
-            cfg = self._cfg()
             state = self.get(issue)
             if state.stop.state in HELD:
                 return state
+            try:
+                cfg = self._cfg()
+            except NetError as exc:  # a bad `net:` setting: every gauge says so (an empty gauge without a reason is a bug)
+                if state.user_paused:
+                    return state
+                state.measuring = False
+                return self._save(self._cannot_measure(state, f"the net's settings cannot be used: {exc}", "fix `net:` in .mifal/config.yaml, then press Go on"))
             state.measuring = False  # this step holds the repo's step lock: a flag left by a step that died is stale
             state = self._refresh(state, view)
-            if self._hold(state):
-                return self._save(state)
+            held = self._hold(state)
             in_flight = [c for c in state.children if c.kind != "harness" and c.status in ("open", "in_progress")]
             pending = [c for c in in_flight if c.pr is not None and c.passes_on_base < net_gate.REQUIRED_PASSES]
-            if in_flight:
+            if held and not (pending and state.paused_reason == "queued"):
+                return self._save(state)  # a pause, the Claude limit or the harness: nothing runs (the passes need a slot of the user's, not ours)
+            if held:
+                self._save(state)  # waiting for a slot: the passes use none, so a PR still gets its three passes
+            elif in_flight:
+                problems = [p for p in (self._problem(c.issue) for c in in_flight) if p]
                 state.next_step = (f"{len(in_flight)} ticket{'s are' if len(in_flight) != 1 else ' is'} being worked on. "
-                                   "The next round starts when they are merged or closed.")
+                                   + (f"Needs you: {'; '.join(problems[:3])}. " if problems else "")
+                                   + "The next round starts when they are merged or closed.")
+                self._save(state)
             else:
                 state.measuring, state.next_step = True, "Measuring the gauges now."
-            self._save(state)
+                self._save(state)
             snapshot = state.model_copy(deep=True)
-        self._passes(pending)
-        if in_flight:
+        notes = self._passes(pending)
+        if held or in_flight:
+            if notes and not held:
+                self._add_note(issue, notes)
             return self.get(issue)
         measured: Measured | None = None
         failure = ""
         try:
             measured = self._measure(snapshot, view, cfg)
         except TreeError as exc:
-            failure = str(exc)
+            failure = f"the measuring copy could not be made: {exc}"
+        except Exception as exc:  # noqa: BLE001 - whatever stops a round must reach the page as a reason, not as an empty gauge
+            log.warning("net #%s: the measuring failed", issue, exc_info=True)
+            failure = f"the measuring stopped with an error ({type(exc).__name__}): {exc}"
         except BaseException:
             self._clear_measuring(issue)
             raise
@@ -246,28 +263,55 @@ class NetLoop:
                 state.measuring = False
                 self._save(state)
 
-    def _cannot_measure(self, state: NetLoopState, failure: str) -> NetLoopState:
+    def _cannot_measure(self, state: NetLoopState, failure: str, nxt: str = "fix it, then press Go on") -> NetLoopState:
         if failure:
-            state.unavailable = {k: reason_of(f"the measuring copy could not be made: {failure}", "fix it, then press Go on")
-                                 for k in net_gauges.KEYS}
+            state.unavailable = {k: reason_of(failure, nxt) for k in net_gauges.KEYS}
         state.stop = StopStatus(state="cannot_measure", reason=failure or "No gauge could be measured. " + " ".join(
             f"{k.capitalize()}: {v}" for k, v in state.unavailable.items()))
         state.round_open = False
         state.next_step = "Fix the cause shown on each gauge, then press Go on."
         return state
 
-    def _passes(self, pending: list[ChildTicket]) -> None:
-        """Run the changed scenarios of each net ticket's PR three times and write `<n>.passes` (outside every lock)."""
+    def _problem(self, issue: int) -> str | None:
+        """Why a ticket of the net needs a person (failed, cancelled, asks a question), when the env can tell."""
+        ask = getattr(self.env, "child_problem", None)
+        if ask is None:
+            return None
+        try:
+            return ask(issue)
+        except Exception:  # noqa: BLE001 - a hint for the page; never stops the step
+            log.warning("could not read the runs of #%s", issue, exc_info=True)
+            return None
+
+    def _add_note(self, issue: int, notes: list[str]) -> None:
+        """Put what the passes found (a PR whose scenarios fail) at the head of the next step's text."""
+        with self._lock:
+            state = self.get(issue)
+            if state.stop.state != "running":
+                return
+            state.next_step = f"{'; '.join(notes[:3])}. {state.next_step}".strip()
+            self._save(state)
+
+    def _passes(self, pending: list[ChildTicket]) -> list[str]:
+        """Run the changed scenarios of each net ticket's PR three times and write `<n>.passes` (outside every lock).
+        Returns what a person must hear: the PRs whose scenarios fail or could not be run."""
         record = getattr(self.env, "record_passes", None)
+        notes: list[str] = []
         if record is None:
-            return
+            return notes
         for c in pending:
             if self._cancelled():
-                return
+                break
             try:
-                record(c.issue, c.pr)
+                done = record(c.issue, c.pr)
+            except TreeError as exc:
+                notes.append(f"the scenarios of #{c.issue} could not be run ({exc}); it is tried again at the next check")
             except Exception:  # noqa: BLE001 - one PR that cannot be run must not stop the rest
                 log.warning("could not run the passes of #%s", c.issue, exc_info=True)
+            else:
+                if done is not None and done[0] < net_gate.REQUIRED_PASSES:
+                    notes.append(f"the scenarios of #{c.issue} failed at {done[1][:7]}: open it and fix them, or close it")
+        return notes
 
     def mark_result_sent(self, issue: int) -> None:
         with self._lock:
@@ -495,8 +539,8 @@ class NetLoop:
         out: list[str] = []
         left = [i for i in items if i.status != "covered"]
         if left:
-            out.append(f"{len(left)} of {len(items)} surfaces still need a test that proves them")
-        for key, label in (("reach", "Code reach"), ("mutation", "Mutation score")):
+            out.append(f"{len(left)} of {len(items)} things it does still have no test that proves them")
+        for key, label in (("reach", "Code the tests run"), ("mutation", "Mistakes the tests catch")):
             value, target = getattr(gauges, key), getattr(targets, key)
             if value is not None and value < target:
                 out.append(f"{label} is {value:g}%, the target is {target:g}%")

@@ -6,6 +6,7 @@ export type GaugesView = 'none' | 'getting-ready' | 'building' | 'first-round' |
 export function viewOf(net: NetView | undefined, loop: NetLoopState | undefined): GaugesView {
   if (!net) return 'none'
   if (net.state === 'surveying' || net.state === 'ready' || net.state === 'failed') return 'getting-ready'
+  if (net.state === 'closed') return 'done'  // a closed net is over, whatever its loop said when it was closed
   if (!loop) return 'building'
   switch (loop.stop.state) {
     case 'building_harness': return 'building'

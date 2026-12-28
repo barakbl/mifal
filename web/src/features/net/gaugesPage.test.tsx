@@ -77,7 +77,7 @@ describe('the gauges page', () => {
   it('running: three gauges with target and change, a line over the rounds, what is missing and the findings', async () => {
     m.getNetLoop.mockResolvedValue(loop({
       ...withRounds, unavailable: {}, next_step: '2 tickets are being worked on. The next round starts when they are merged or closed.',
-      missing: ['7 of 24 surfaces still need a test that proves them', 'Code reach is 74%, the target is 90%'],
+      missing: ['7 of 24 things it does still have no test that proves them', 'Code the tests run is 74%, the target is 90%'],
       bugs: [{ id: 'b1', scenario: 's', observed: 'The total is wrong with two items', why: '', ticket: null }],
       dead_code: [{ id: 'd1', file: 'old/report.py', lines: [1], reason: 'nothing calls it', status: 'waiting' }],
     }))
@@ -86,7 +86,7 @@ describe('the gauges page', () => {
     expect(screen.getByTestId('gauge-surface-value')).toHaveTextContent('71%')
     expect(screen.getByTestId('gauge-surface-delta')).toHaveTextContent('+33 last round')
     expect(screen.getByTestId('gauge-surface-target')).toBeInTheDocument()
-    expect(screen.getByTestId('gauges-missing')).toHaveTextContent('Code reach is 74%')
+    expect(screen.getByTestId('gauges-missing')).toHaveTextContent('Code the tests run is 74%')
     expect(screen.getByTestId('gauges-findings')).toHaveTextContent('The total is wrong with two items')
     expect(screen.getByTestId('gauges-findings')).toHaveTextContent('old/report.py: nothing calls it')
     expect(screen.getByTestId('gauge-mutation-value')).toHaveTextContent('63%')
@@ -138,7 +138,8 @@ describe('the gauges page', () => {
     ['budget', 'Stopped: the budget is used'],
   ] as const)('done (%s): a calm summary with no controls and no internal words', async (state, title) => {
     m.listNets.mockResolvedValue([net({ state: 'closed' })])
-    m.getNetLoop.mockResolvedValue(loop({ ...withRounds, stop: { state, reason: 'internal reason text' }, next_step: 'Nothing more is needed.', missing: state === 'targets_met' ? [] : ['Code reach is 74%, the target is 90%'] }))
+    m.getNetLoop.mockResolvedValue(loop({ ...withRounds, stop: { state, reason: 'internal reason text' }, next_step: 'Nothing more is needed.', missing: state === 'targets_met' ? [] : ['Code the tests run is 74%, the target is 90%'],
+      uncovered: state === 'targets_met' ? [] : ['route:GET /orders (missing)', 'route:POST /orders (weak)'] }))
     renderPage()
     expect(await screen.findByTestId('gauges-status')).toHaveTextContent(title)
     expect(screen.getByTestId('gauges')).toHaveAttribute('data-view', 'done')
@@ -148,7 +149,22 @@ describe('the gauges page', () => {
     expect(screen.queryByTestId('check-folders')).toBeNull()
     const page = screen.getByTestId('gauges').textContent ?? ''
     for (const word of ['surface', 'mutation', 'harness', 'plateau', 'round']) expect(page.toLowerCase()).not.toContain(word + ' ')
-    expect(screen.queryByText(/Mutation score|Surface coverage/)).toBeNull()
+    expect(screen.queryByText(/Mutation score|Surface coverage|Code reach/)).toBeNull()
+    expect(page).not.toMatch(/\((missing|weak|covered)\)/)
+    if (state !== 'targets_met') expect(screen.getByTestId('gauges-missing')).toHaveTextContent('GET /orders')
+  })
+
+  it('a net closed while it was running is shown as closed: no spinner, no old next step, no pause button', async () => {
+    m.listNets.mockResolvedValue([net({ state: 'closed' })])
+    m.getNetLoop.mockResolvedValue(loop({ ...withRounds, measuring: true, stop: { state: 'running', reason: '' }, next_step: 'Measuring the gauges now.' }))
+    renderPage()
+    const status = await screen.findByTestId('gauges-status')
+    expect(status).toHaveTextContent('Closed')
+    expect(status).not.toHaveTextContent(/Measuring|Working on|nothing new/)
+    expect(screen.getByTestId('gauges')).toHaveAttribute('data-view', 'done')
+    expect(screen.getByTestId('gauges-next')).toHaveTextContent('was closed')
+    expect(screen.queryByTestId('gauges-pause')).toBeNull()
+    expect(screen.queryByTestId('check-folders')).toBeNull()
   })
 
   it('cannot measure: each gauge says why and what to do, and Try again goes on', async () => {

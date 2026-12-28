@@ -1777,6 +1777,7 @@ class Runtime:
                 if self._stages.get(request.number) is task:
                     del self._stages[request.number]
             self.stack.kick()  # a merged PR retargets the runs stacked on it; a stage that pushed restacks them
+            self.net_driver.kick()  # a stage that pushed a rebased head: its passes are for the old head (#1480)
 
         task.add_done_callback(done)
 
@@ -2345,6 +2346,7 @@ class Runtime:
         self._run_finished.set()
         self.bus.runtime()
         self.stack.kick()  # the run pushed (restack what is stacked on it), or ended (pause what it blocks)
+        self.net_driver.kick()  # a ticket of the safety net may be this run: its PR needs its three passes now (#1480)
 
     async def _after_run_as_one(self) -> None:
         """A run of an umbrella's ticket ended: the second try of a failed ticket of an autonomous umbrella starts first

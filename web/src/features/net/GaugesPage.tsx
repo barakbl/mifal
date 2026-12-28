@@ -29,9 +29,12 @@ const LABELS: Record<GaugeName, string> = { surface: PLAIN.surface.label, reach:
 interface Banner { icon: React.ReactNode; title: string; tone: string }
 const icon = (c: React.ReactNode) => <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-background/70" aria-hidden>{c}</span>
 
-function banner(view: GaugesView, loop: NetLoopState): Banner {
+function banner(view: GaugesView, loop: NetLoopState, closed: boolean): Banner {
   const active = 'border-status-active/30 bg-status-active/5'
   const warn = 'border-status-warn/40 bg-status-warn/5'
+  if (closed && !['targets_met', 'plateau', 'budget'].includes(loop.stop.state)) {
+    return { icon: icon(<PauseCircleIcon className="size-4" />), title: 'Closed', tone: warn }
+  }
   switch (view) {
     case 'building': return { icon: icon(<HammerIcon className="size-4" />), title: 'Building the test harness', tone: active }
     case 'first-round': return { icon: icon(<Loader2Icon className="size-4 animate-spin motion-reduce:animate-none" />), title: loop.measuring ? 'Measuring the first round' : 'The first round is about to start', tone: active }
@@ -48,23 +51,24 @@ function banner(view: GaugesView, loop: NetLoopState): Banner {
   }
 }
 
-function StatusBanner({ view, loop }: { view: GaugesView; loop: NetLoopState }) {
-  const b = banner(view, loop)
+function StatusBanner({ view, loop, closed }: { view: GaugesView; loop: NetLoopState; closed: boolean }) {
+  const b = banner(view, loop, closed)
   const why = view === 'done' ? '' : loop.stop.reason
+  const next = closed ? (b.title === 'Closed' ? 'This safety net was closed. Build a new one to start again.' : '') : loop.next_step
   return (
     <div role="status" aria-live="polite" data-testid="gauges-status" data-view={view} className={cn('flex items-start gap-3 rounded-2xl border p-4', b.tone)}>
       {b.icon}
       <div className="min-w-0">
         <h2 className="text-base font-semibold">{b.title}</h2>
         {why && <p className="mt-0.5 text-sm text-muted-foreground" data-testid="gauges-why">{why}</p>}
-        {loop.next_step && <p className="mt-0.5 text-sm text-muted-foreground" data-testid="gauges-next"><span className="font-medium text-foreground">Next:</span> {loop.next_step}</p>}
+        {next && <p className="mt-0.5 text-sm text-muted-foreground" data-testid="gauges-next">{closed ? next : <><span className="font-medium text-foreground">Next:</span> {next}</>}</p>}
       </div>
     </div>
   )
 }
 
 function Missing({ loop, view }: { loop: NetLoopState; view: GaugesView }) {
-  const items = view === 'done' && loop.stop.state !== 'targets_met' ? [...loop.missing, ...loop.uncovered.slice(0, 5).map((u) => u.replace(/^[a-z_]+:/, ''))] : loop.missing
+  const items = view === 'done' && loop.stop.state !== 'targets_met' ? [...loop.missing, ...loop.uncovered.slice(0, 5).map((u) => u.replace(/^[a-z_]+:/, '').replace(/\s*\((missing|weak|covered)\)$/, ''))] : loop.missing
   if (items.length === 0) return null
   return (
     <section aria-labelledby="missing-title" className="rounded-2xl border bg-card p-4 sm:p-5" data-testid="gauges-missing">
@@ -106,7 +110,7 @@ function Controls({ net, loop, view }: { net: NetView; loop: NetLoopState; view:
 /** A net that runs or has finished: three gauges, their history, what is missing, the findings and the programs. */
 export function NetGauges({ net }: { net: NetView }) {
   const repo = useRepoId()
-  const { data: loop, error, refetch, isFetching } = useNetLoop(net.issue)
+  const { data: loop, error, refetch, isFetching } = useNetLoop(net.issue, true, net.state === 'closed')
   if (error) return <LoadError title="Could not load the gauges" error={error} onRetry={() => void refetch()} retrying={isFetching} testId="gauges-error" />
   if (!loop) return <Skeleton className="h-64 w-full rounded-2xl" data-testid="gauges-loading" />
   const view = viewOf(net, loop)
@@ -114,7 +118,7 @@ export function NetGauges({ net }: { net: NetView }) {
   const last = loop.rounds.at(-1)
   return (
     <div className="grid gap-4" data-testid="gauges" data-view={view}>
-      <StatusBanner view={view} loop={loop} />
+      <StatusBanner view={view} loop={loop} closed={net.state === 'closed'} />
       <div className="flex flex-wrap items-center gap-2">
         <Controls net={net} loop={loop} view={view} />
         <Button variant="ghost" className="max-md:h-11" nativeButton={false} render={<Link to={repoPath(repo, `/net/${net.issue}`)} />} data-testid="gauges-details">All the details</Button>

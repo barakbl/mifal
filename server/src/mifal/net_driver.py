@@ -39,7 +39,7 @@ def result_text(view: NetView, state: NetLoopState, closed: bool) -> str:
     def one(name: str, value: float | None) -> str:
         return f"{name} {value:g}%" if value is not None else f"{name} not measured"
 
-    numbers = f"{one('Surface', g.surface)}, {one('Code reach', g.reach)}, {one('Mutation score', g.mutation)}"
+    numbers = f"{one('Things it does', g.surface)}, {one('Code the tests run', g.reach)}, {one('Mistakes the tests catch', g.mutation)}"
     head = {
         "targets_met": "The safety net is done: every target is met.",
         "plateau": "The safety net stopped: the last rounds brought almost nothing new.",
@@ -113,7 +113,7 @@ class NetDriver:
             self.canceller.cancel()  # the running command's process group ends, so the thread ends too
             pool, self._pool = self._pool, None
             if pool is not None:
-                pool.shutdown(wait=True, cancel_futures=True)
+                await asyncio.to_thread(pool.shutdown, True, cancel_futures=True)  # never blocks the event loop of the other repos
             self._loop = None
 
     async def step(self) -> None:

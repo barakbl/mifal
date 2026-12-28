@@ -494,6 +494,96 @@ def test_a_measuring_copy_that_cannot_be_made_stops_with_the_reason(project, gh,
     assert all("Next: fix it, then press Go on" in why for why in s.unavailable.values()) and not s.rounds and not s.measuring
 
 
+def test_a_bad_net_setting_says_so_on_every_gauge_and_goes_on_after_go_on(project, gh, env, monkeypatch) -> None:
+    from mifal.net_service import NetService
+
+    _approve(project)
+    _routes(project, [("a", "")])
+    good = NetService._config
+
+    def bad(self):
+        raise NetError(422, "net.cap must be at least 1", "bad_net_config")
+
+    monkeypatch.setattr(NetService, "_config", bad)
+    loop = _loop(project, gh, env)
+    s = loop.tick(1)
+    assert s.stop.state == "cannot_measure" and not s.rounds and not s.measuring
+    assert set(s.unavailable) == {"surface", "reach", "mutation"}
+    assert all("net.cap must be at least 1" in why and "Next: fix `net:` in .mifal/config.yaml" in why for why in s.unavailable.values())
+    monkeypatch.setattr(NetService, "_config", good)
+    assert loop.resume(1).stop.state == "running"
+    assert len(loop.tick(1).rounds) == 1
+
+
+def test_an_unexpected_measuring_error_reaches_the_page_as_a_reason(project, gh, env) -> None:
+    _approve(project)
+    _routes(project, [("a", "")])
+
+    def broken(language):
+        raise RuntimeError("node_modules could not be linked")
+
+    env.run_reach = broken
+    loop = _loop(project, gh, env)
+    s = loop.tick(1)
+    assert s.stop.state == "cannot_measure" and not s.measuring and not s.rounds
+    assert all("node_modules could not be linked" in why and "Next: fix it, then press Go on" in why for why in s.unavailable.values())
+    assert set(s.unavailable) == {"surface", "reach", "mutation"}
+    del env.run_reach  # the instance attribute goes: the class method answers again
+    assert loop.resume(1).stop.state == "running"
+
+
+def test_a_ticket_of_the_net_that_needs_a_person_is_named_on_the_page(project, gh, env) -> None:
+    _approve(project)
+    _routes(project, [("a", "")])
+    loop = _loop(project, gh, env)
+    child = loop.tick(1).children[0].issue
+    env.info[child] = ChildInfo(status="open")
+    env.child_problem = lambda issue: f"#{issue} failed: open it and retry, or close it"
+    s = loop.tick(1)
+    assert s.stop.state == "running" and f"Needs you: #{child} failed: open it and retry, or close it" in s.next_step
+    assert "1 ticket is being worked on" in s.next_step
+
+
+def test_the_scenarios_of_a_net_pr_run_while_tickets_wait_for_a_slot_and_a_failure_is_on_the_page(project, gh, env) -> None:
+    _approve(project)
+    _routes(project, [("a", "")])
+    loop = _loop(project, gh, env)
+    child = loop.tick(1).children[0].issue
+    env.info[child] = ChildInfo(status="in_progress", pr=9)
+    ran: list[tuple[int, int]] = []
+
+    def record(issue: int, pr: int):
+        ran.append((issue, pr))
+        return 0, "abcdef1234"
+
+    env.record_passes = record
+    env.pressure_value = "queued"
+    s = loop.tick(1)
+    assert ran == [(child, 9)] and s.paused_reason == "queued" and "have a slot" in s.next_step  # the hold's text stays
+    env.pressure_value = "usage_limit"
+    loop.tick(1)
+    assert len(ran) == 1  # the Claude limit holds everything
+    env.pressure_value = None
+    s = loop.tick(1)
+    assert f"the scenarios of #{child} failed at abcdef1" in s.next_step and "being worked on" in s.next_step
+
+
+def test_a_pr_whose_scenarios_cannot_be_run_is_on_the_page(project, gh, env) -> None:
+    from mifal.net_tree import TreeError
+
+    _approve(project)
+    _routes(project, [("a", "")])
+    loop = _loop(project, gh, env)
+    child = loop.tick(1).children[0].issue
+    env.info[child] = ChildInfo(status="in_progress", pr=9)
+
+    def record(issue: int, pr: int):
+        raise TreeError("the PR's commit is not on GitHub")
+
+    env.record_passes = record
+    assert f"the scenarios of #{child} could not be run (the PR's commit is not on GitHub)" in loop.tick(1).next_step
+
+
 def test_a_failed_mutation_run_names_the_reason_and_the_next_step(project, gh, env) -> None:
     _approve(project)
     _routes(project, [("a", "")])
@@ -565,5 +655,5 @@ def test_the_result_text_names_the_stop(project, gh, env) -> None:
     for stop, words in (("targets_met", "every target is met"), ("plateau", "almost nothing new"), ("budget", "budget is used")):
         state = NetLoopState(issue=1, stop=StopStatus(state=stop), gauges=Gauges(surface=90, reach=None), missing=["1 of 3 surfaces still need a test"])
         text = result_text(view, state, False)
-        assert words in text and "Surface 90%" in text and "Code reach not measured" in text
+        assert words in text and "Things it does 90%" in text and "Code the tests run not measured" in text
     assert "was closed" in result_text(view, NetLoopState(issue=1), True)

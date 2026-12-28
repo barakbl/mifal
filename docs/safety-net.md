@@ -154,7 +154,14 @@ Coder's worktree cannot narrow the check). The Safety net check reads it first, 
 base; a scenario with no entry always runs. For every open net ticket whose PR changes only the net folder and has a new head, the
 step runs its changed scenarios three times at that head and writes `<n>.passes` (`{"passes", "sha"}`). The merge guard counts mifal's
 own Code review on the current head (the ticket's latest run succeeded, delivered that head, last reviewer verdict `approve`) as
-the one approval, since mifal posts no GitHub review.
+the one approval, since mifal posts no GitHub review. A head that has a result (also a failed one, `passes` 0) is not run again: a
+push is a new head. The page names a PR whose scenarios fail, and a ticket of the net whose run failed or asks a question
+("Needs you: ..."). The step also wakes when a run ends and when the merge stage pushes a rebased head, and the passes run while
+other tickets wait for a slot (they use none).
+
+**When a round cannot be measured.** A bad `net:` setting or any error while measuring ends in the state `cannot_measure`: every
+gauge says what went wrong and "Next: ...", and Go on tries again. A closed net is shown as closed on the gauges page, never as
+running.
 
 **Check new routes in.** `NetView.check_folders` (set on approval and by `PUT /net/{issue}/settings`, empty = the whole repo): the
 Safety net check judges new routes only in those folders, and the surface gauge, reach and mutation tickets use the same folders. A second

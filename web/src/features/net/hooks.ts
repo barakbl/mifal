@@ -121,13 +121,13 @@ export function useNetSettings(issue: number) {
 }
 
 /** The gauge loop of a net; polled while it is live, quiet once it has stopped. */
-export function useNetLoop(issue: number, enabled = true) {
+export function useNetLoop(issue: number, enabled = true, closed = false) {
   const repo = useRepoId()
   return useQuery<NetLoopState>({
     queryKey: qk.netLoop(repo, issue),
     queryFn: () => api.getNetLoop(repo, issue),
     enabled: enabled && Number.isInteger(issue) && issue > 0,
-    refetchInterval: (q) => (q.state.data && !LIVE.includes(q.state.data.stop.state) ? false : 5_000),
+    refetchInterval: (q) => (closed || (q.state.data && !LIVE.includes(q.state.data.stop.state)) ? false : 5_000),
     retry: (count, err) => !(err instanceof HttpError && err.status < 500) && count < 1,
   })
 }

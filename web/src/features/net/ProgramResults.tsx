@@ -23,7 +23,7 @@ export function ProgramResults({ programs, measuredOn }: { programs: ProgramResu
           )
         })}
       </ul>
-      {measuredOn && <p className="mt-3 text-xs text-muted-foreground">Code reach and the mistakes the tests catch were measured on {measuredOn}.</p>}
+      {measuredOn && <p className="mt-3 text-xs text-muted-foreground">The code the tests run and the mistakes they catch were measured on {measuredOn}.</p>}
     </section>
   )
 }

@@ -72,7 +72,7 @@ export function StopBanner({ loop, net }: { loop: NetLoopState; net: NetView }) 
 /** The program page of an approved net: stop state, gauges, rounds, child tickets, and the final report (R8 to R13, R29, R31, R32). */
 export function NetProgram({ net }: { net: NetView }) {
   const repo = useRepoId()
-  const { data: loop, error, refetch, isFetching } = useNetLoop(net.issue)
+  const { data: loop, error, refetch, isFetching } = useNetLoop(net.issue, true, net.state === 'closed')
   if (error) return <LoadError title="Could not load the net's progress" error={error} onRetry={() => void refetch()} retrying={isFetching} testId="net-error" />
   if (!loop) return <Skeleton className="h-64 w-full rounded-2xl" data-testid="net-loading" />
   const targets = net.survey?.targets ?? { surface: 100, reach: 90, mutation: 80 }

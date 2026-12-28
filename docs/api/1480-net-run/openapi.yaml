@@ -48,7 +48,21 @@ paths:
               schema: {type: object, properties: {issue: {type: integer}, check_folders: {type: array, items: {type: string}}}}
               example: {issue: 12, state: approved, scope: repo, check_folders: [server, web]}
         '404': *err
+        '409':
+          description: The net is closed, failed or still surveying, so its folders cannot change
+          content:
+            application/json:
+              schema: {type: object}
+              example: {detail: 'the net cannot be changed now', reason: not_changeable}
         '422': *err
+  /api/repos/{repo}/net/{issue}/loop/tick:
+    post:
+      description: Asks for a step now. While the engine's `net` loop runs it only wakes the loop (a step takes minutes and never runs on a request thread) and answers with the state as it is.
+      parameters: *p
+      responses:
+        '200': *loop
+        '404': *err
+        '409': *err
 components:
   schemas:
     NetLoopState:
@@ -61,8 +75,19 @@ components:
         measuring: {type: boolean}
         missing: {type: array, items: {type: string}}
         measured_on: {type: string}
+        result_sent: {type: boolean, description: The one result message went out}
+        stop:
+          type: object
+          properties:
+            state: {type: string, enum: [building_harness, running, paused, targets_met, plateau, budget, cannot_measure]}
+            reason: {type: string}
         programs:
           type: array
           items:
             type: object
             properties: {name: {type: string}, passed: {type: integer}, failed: {type: integer}, reason: {type: string}}
+    ApproveNetRequestAddition:
+      description: '`POST /net/{issue}/approve` also takes `check_folders` (the folders "Check new routes in" judges; empty = everywhere); it is the same setting as `PUT /net/{issue}/settings`.'
+      type: object
+      properties:
+        check_folders: {type: [array, 'null'], items: {type: string}}
