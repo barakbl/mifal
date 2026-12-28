@@ -258,15 +258,22 @@ async def wait_for_main(
             head_row = rows[0] if rows and rows[0]["sha"] == main_head else None
             if finished and head_row is not None and not view.shows_on(head_row):
                 # main's head is done and does not show all of the failure (or cannot tell): worth bringing in
-                outcome = await _bring_in(ex, step, base, main_head)
+                outcome = await _bring_in(ex, step, base, main_head, final=False)
                 if outcome == "busy":
                     continue  # not judged on the old merge: main is brought in when the reviewers are done
                 if outcome is not None:
                     return outcome
             if head_row is not None and finished and not view.still_on_main(rows):
+                if (last := await _bring_in(ex, step, base, main_head, final=True)) == "busy":
+                    continue
+                if last is not None:
+                    return last
                 ex._event("info", f"main no longer has the failure at {main_head[:7]}", step=step.id)
                 return "again"
         mins = int(r.ci_main_wait_s // 60)
+        main_head = await _main_head(ex, step, base)
+        if main_head is not None and (last := await _bring_in(ex, step, base, main_head, final=True)) not in (None, "busy"):
+            return last  # the reserved merge: the checks of the new head decide, and no wait follows (the limit is used)
         ex._event("warning", f"Waited {mins} min for main to lose the failure; going on without it", step=step.id)
         return "limit"
     finally:
@@ -297,15 +304,15 @@ async def _main_head(ex: "RunExecutor", step: StepRecord, base: str) -> str | No
         return None
 
 
-async def _bring_in(ex: "RunExecutor", step: StepRecord, base: str, main_head: str) -> str | None:
+async def _bring_in(ex: "RunExecutor", step: StepRecord, base: str, main_head: str, final: bool) -> str | None:
     """Merge main into the branch when it moved (and nothing else of the run works on the worktree). `moved`, `fail` (a
-    conflict goes to the Coder), `busy` (main moved, but another step works in the worktree) or None (nothing to do)."""
+    conflict goes to the Coder; the last of the merges is kept for `final`: the end of the wait), `busy` (main moved, but another step works in the worktree) or None (nothing to do)."""
     from . import ci_node
 
     r, env = ex.record, ex.env
     git = env.ports.git
     assert git is not None and r.worktree is not None
-    if len(r.ci_main_merges) >= BRING_IN_MAX or main_head in r.ci_main_merges:
+    if len(r.ci_main_merges) >= (BRING_IN_MAX if final else BRING_IN_MAX - 1) or main_head in r.ci_main_merges:
         return None
     worktree = env.project.root / r.worktree
     try:

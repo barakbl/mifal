@@ -433,3 +433,56 @@ def test_a_job_of_the_pr_next_to_the_job_main_fails_is_the_tickets_own(tmp_path,
         await h.rt.stop()
 
     run(main())
+
+
+def test_unaudited_moves_of_main_keep_the_last_merge_for_the_end_of_the_wait(tmp_path, still_clock):
+    async def main():
+        h = ci_harness(tmp_path)
+        push = someone(h)
+        await h.rt.start()
+        n = h.issue()
+        old = main_sha(h)
+        main_red(h, old)  # the nightly audit found the overlap; pushes to main audit no pages
+
+        def unaudited(name: str) -> str:
+            sha = push(name, "a push to main\n")
+            h.gh.set_checks(sha, [GhCheck(name="test", state="success", url=url(900 + len(name)))])
+            return sha
+
+        async def red_again(pr, previous: str) -> str:
+            head = await wait_for(lambda: (x := git(h.bare, "rev-parse", f"mifal/issue-{n}")) != previous and x)
+            pr_red(h, head)
+            h.gh.set_head_sha(pr.number, head)
+            await wait_for(lambda: waiting_step(h, n))
+            return head
+
+        async def driver():
+            pr = await pr_of(h)
+            head = pr.head_sha
+            pr_red(h, head)
+            await wait_for(lambda: waiting_step(h, n))
+            for i in range(2):  # two moves that cannot tell: both are merged
+                unaudited(f"m{i}.txt")
+                head = await red_again(pr, git(h.bare, "rev-parse", f"mifal/issue-{n}") if i == 0 else head)
+            merged = len(h.record(n).ci_main_merges)
+            assert merged == 2
+            for i in range(2, 4):  # more moves: the last merge is not spent on them
+                last = unaudited(f"m{i}.txt")
+            before = h.record(n).ci_main_wait_s
+            still_clock.go(minutes=10)
+            await wait_for(lambda: h.record(n).ci_main_wait_s > before)
+            assert len(h.record(n).ci_main_merges) == 2
+            still_clock.go(minutes=240)  # the limit: the reserved merge brings in main's newest commit
+            await wait_for(lambda: len(h.record(n).ci_main_merges) == 3)
+            assert h.record(n).ci_main_merges[-1] == last
+            new = await wait_for(lambda: (x := git(h.bare, "rev-parse", f"mifal/issue-{n}")) != head and x)
+            pr_green(h, new)
+            h.gh.set_head_sha(pr.number, new)
+
+        await finish(h, n, driver())
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        assert len([s for s in rec.steps if s.role == "coder"]) == 1
+        await h.rt.stop()
+
+    run(main())
