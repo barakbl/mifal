@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -45,3 +46,19 @@ def pick_strategy(fake_mode: bool, proxiable: bool = True) -> ServiceStrategy:
 def outside_services(surfaces: list[SurfaceItem], fake_mode: bool) -> list[OutsideService]:
     names = sorted({s.name for s in surfaces if s.kind == "outside_call"})
     return [OutsideService(name=n, strategy=pick_strategy(fake_mode)) for n in names]
+
+
+def read_targets(root: Path, cfg: NetConfig) -> dict[str, str]:
+    """The programs the same tests run against: `targets` of the harness manifest, `{name: command-that-starts-the-server}`
+    (a value is the command, or `{"command": ...}`). Empty = one program, the harness's own default."""
+    try:
+        raw = json.loads((harness_dir(root, cfg) / MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    targets = raw.get("targets") if isinstance(raw, dict) else None
+    out: dict[str, str] = {}
+    for name, value in (targets.items() if isinstance(targets, dict) else []):
+        command = value.get("command") if isinstance(value, dict) else value
+        if isinstance(name, str) and name.strip() and isinstance(command, str) and command.strip():
+            out[name.strip()] = command.strip()
+    return out

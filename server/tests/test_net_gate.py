@@ -131,3 +131,32 @@ def test_lint_flags_imports_that_leave_the_net_folder(rel: str, text: str) -> No
 ])
 def test_lint_passes_imports_that_stay_in_the_net_folder(rel: str, text: str) -> None:
     assert net_gate.lint_text(rel, text) == []
+
+
+def _run(project, issue: int, *, status: str = "succeeded", sha: str = SHA, verdicts: tuple = ("approve",)) -> None:
+    from mifal.runtime.paths import RuntimePaths
+    from mifal.schemas import RunRecord, StepRecord
+
+    steps = [StepRecord(id=f"0{i}-review", index=i, node_id=f"n{i}", node_type="agent", node_name="Code review", verdict=v)  # type: ignore[arg-type]
+             for i, v in enumerate(verdicts, start=1)]
+    record = RunRecord(ticket=str(issue), seq=1, kind="issue", created_at="t", status=status, verified_sha=sha, steps=steps)  # type: ignore[arg-type]
+    path = RuntimePaths(project).run_json(str(issue), 1)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(record.model_dump_json(), encoding="utf-8")
+
+
+def test_mifals_own_code_review_on_the_current_head_is_the_approval(project) -> None:
+    files = [f"{FOLDER}/a.spec.ts"]
+    _record(project)
+    no_review = _Gh(files, [])
+    assert not _gate(project, no_review).ok  # no GitHub review and no run: nothing approved it
+    _run(project, 7)
+    assert _gate(project, no_review).ok
+    _run(project, 7, sha="old")
+    assert not _gate(project, no_review).ok  # it reviewed another head
+    _run(project, 7, verdicts=("request_changes", "approve"))
+    assert _gate(project, no_review).ok  # the last verdict counts: the Coder fixed it
+    _run(project, 7, verdicts=("approve", "request_changes"))
+    assert not _gate(project, no_review).ok
+    _run(project, 7, status="failed")
+    assert not _gate(project, no_review).ok

@@ -22,7 +22,7 @@ const survey = (over: Partial<Survey> = {}): Survey => ({
   harness: { action: 'build', folder: 'e2e/net/harness', note: 'The first net also builds the harness.' },
   targets: { surface: 100, reach: 90, mutation: 80 }, plateau_rounds: 2, budget_usd: 12, allowed_differences: [], reason: '', ...over,
 })
-const net = (over: Partial<NetView> = {}): NetView => ({ issue: 7, state: 'ready', scope: 'repo', paths: [], area: '', harness_issue: null, survey: survey(), ...over })
+const net = (over: Partial<NetView> = {}): NetView => ({ issue: 7, state: 'ready', scope: 'repo', paths: [], area: '', harness_issue: null, survey: survey(), check_folders: [], ...over })
 
 const renderDialog = () => renderApp(<NetDialog open onClose={() => {}} />, { path: '/r/widgets/net', route: '/r/:repo/net' })
 const renderSurvey = () => renderApp(<SurveyPage />, { path: '/r/widgets/net/7', route: '/r/:repo/net/:issue' })

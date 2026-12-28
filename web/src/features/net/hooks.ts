@@ -85,6 +85,41 @@ export function useCloseNet(issue: number) {
 
 const LIVE = ['building_harness', 'running', 'paused']
 
+export function usePauseNet(issue: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.pauseNetLoop(repo, issue),
+    onSuccess: (state) => qc.setQueryData(qk.netLoop(repo, issue), state),
+    onError: (e) => toast.error('Could not pause the net', { description: e instanceof Error ? e.message : undefined }),
+  })
+}
+
+export function useResumeNet(issue: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.resumeNetLoop(repo, issue),
+    onSuccess: (state) => qc.setQueryData(qk.netLoop(repo, issue), state),
+    onError: (e) => toast.error('Could not go on', { description: e instanceof Error ? e.message : undefined }),
+  })
+}
+
+/** "Check new routes in": the folders the Safety net check judges new routes in. */
+export function useNetSettings(issue: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (check_folders: string[]) => api.setNetSettings(repo, issue, { check_folders }),
+    onSuccess: (net) => {
+      qc.setQueryData(qk.net(repo, issue), net)
+      void qc.invalidateQueries({ queryKey: qk.nets(repo) })
+      toast.success(net.check_folders.length ? `New routes are checked in ${net.check_folders.join(', ')}` : 'New routes are checked everywhere')
+    },
+    onError: (e) => toast.error('Could not save the folders', { description: e instanceof Error ? e.message : undefined }),
+  })
+}
+
 /** The gauge loop of a net; polled while it is live, quiet once it has stopped. */
 export function useNetLoop(issue: number, enabled = true) {
   const repo = useRepoId()

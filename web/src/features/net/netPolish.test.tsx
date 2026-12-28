@@ -23,11 +23,11 @@ const survey = (): Survey => ({
   summary: 's', languages: [], surfaces: [], counts: {}, outside_services: [], harness: null,
   targets: { surface: 100, reach: 90, mutation: 80 }, plateau_rounds: 2, budget_usd: 12, allowed_differences: [], reason: '',
 })
-const net = (over: Partial<NetView> = {}): NetView => ({ issue: 7, state: 'ready', scope: 'repo', paths: [], area: '', harness_issue: null, survey: survey(), ...over })
+const net = (over: Partial<NetView> = {}): NetView => ({ issue: 7, state: 'ready', scope: 'repo', paths: [], area: '', harness_issue: null, survey: survey(), check_folders: [], ...over })
 const child = (over: Partial<ChildTicket> = {}): ChildTicket => ({ issue: 9, kind: 'scenario', targets: ['a'], status: 'open', pr: null, cost_usd: 0.5, round: 1, ...over })
 const loop = (over: Partial<NetLoopState> = {}): NetLoopState => ({
   issue: 7, stop: { state: 'paused', reason: '' }, gauges: { surface: null, reach: null, mutation: null }, rounds: [], children: [], spent_usd: 0,
-  paused_reason: 'queued', bugs: [], dead_code: [], survivors: [], weak: [], uncovered: [], unavailable: {}, round_open: false, check_step: null, ...over,
+  paused_reason: 'queued', bugs: [], dead_code: [], survivors: [], weak: [], uncovered: [], unavailable: {}, round_open: false, check_step: null, user_paused: false, next_step: '', measuring: false, missing: [], programs: [], measured_on: '', result_sent: false, ...over,
 })
 
 describe('checkChipLabel', () => {

@@ -227,6 +227,18 @@ describe('InboxPage kinds', () => {
     expect(row.getByTestId('inbox-action')).toHaveAttribute('href', '/r/widgets')
   })
 
+  it('net_result is one row that opens the gauges page (#1480)', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([makeItem({
+      id: 'n', kind: 'net_result', action: 'open_board', issue_number: null, title: 'The safety net has a result', link: '/r/widgets/net/gauges',
+      summary: 'The safety net is done: every target is met. After 3 rounds: Surface 100%, Code reach 93%, Mutation score 84%.',
+    })]))
+    open()
+    const row = within(await screen.findByTestId('inbox-row'))
+    expect(row.getByTestId('inbox-kind')).toHaveTextContent('Safety net')
+    expect(row.getByText(/every target is met/)).toBeInTheDocument()
+    expect(row.getByTestId('inbox-action')).toHaveAttribute('href', '/r/widgets/net/gauges')
+  })
+
   it('more_time shows the three answers on the row and a link to the run', async () => {
     m.answerStepTime.mockResolvedValue({})
     m.getAttention.mockResolvedValue(makeAttention([makeItem({ id: 't', kind: 'more_time', action: 'more_time', issue_number: 4, link: '/r/widgets/runs/4/1' })]))

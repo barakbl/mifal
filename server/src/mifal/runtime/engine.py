@@ -286,6 +286,7 @@ LOOPS: dict[str, tuple[str, str | None]] = {  # name -> (coroutine method, task 
     "manager": ("_manager_loop", "mifal-manager"),
     "scorecard_backfill": ("_scorecard_backfill", "mifal-scorecard-backfill"),  # one-time
     "challenger": ("_challenger_loop", "mifal-challenger"),
+    "net": ("_net_loop", "mifal-net"),  # #1480: the approved safety net's rounds, one step at a time
     "lab": ("_lab_loop", "mifal-lab"),  # #1386: the Lab's jobs, one at a time, behind the real tickets
 }
 
@@ -341,6 +342,10 @@ class Runtime:
         self._background: set[asyncio.Task[Any]] = set()
         #: #1488: compares the parts of the repo with the profile when a run delivers and when the base moves
         self._parts_sync = PartsSync(self)
+        #: #1480: the safety net's rounds (the `net` loop); its kick wakes it when a ticket of the net is closed or merged
+        from ..net_driver import NetDriver  # here: it imports the loop's env, which imports the runtime
+
+        self.net_driver = NetDriver(self)
         #: Prod verify failure policy (docs/prod.md): toggle off or roll back, revert PR, one fix run
         self.recovery = VerifyRecovery(self)
         self.deploy_group = DeployGroup(self)
@@ -1335,6 +1340,11 @@ class Runtime:
             except Exception:  # noqa: BLE001 - a failing pass never stops the loop
                 log.exception("challenger weekly pass failed")
             await asyncio.sleep(CHALLENGER_CHECK_S)
+
+    async def _net_loop(self) -> None:
+        """#1480: moves the repo's approved safety net forward (`net_driver.NetDriver`)."""
+        with repo_context(self.repo_key):
+            await self.net_driver.run()
 
     async def _lab_loop(self) -> None:
         """#1386: the Lab's jobs, one at a time, when no real ticket needs Claude (`lab_loop.run`)."""

@@ -16,6 +16,7 @@ AttentionKind = Literal[
     "tip_compare",  # #1309: the effort comparison has enough runs in each hard group
     "author_ok",  # #1471: a start label stands on another author's ticket: it waits for the owner's OK
     "lab",  # #1424: an experiment waits for approval, or has a verdict and no decision
+    "net_result",  # #1480: the safety net stopped (targets met, no more progress, budget used) or cannot be measured
     "agents_killed",  # #1490: several agents were stopped from outside within 10 seconds: one card for all
 ]
 AttentionAction = Literal[

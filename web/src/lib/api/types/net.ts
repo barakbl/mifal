@@ -33,16 +33,18 @@ export interface NetView {
   area: string
   harness_issue: number | null
   survey: Survey | null
+  /** "Check new routes in": the folders new routes are judged in; empty = the whole repo */
+  check_folders: string[]
 }
 
 export interface StartNetRequest { scope: NetScope; paths?: string[]; area?: string }
-export interface ApproveNetRequest { targets?: NetTargets; plateau_rounds?: number; budget_usd?: number; allowed_differences?: string[] }
+export interface ApproveNetRequest { targets?: NetTargets; plateau_rounds?: number; budget_usd?: number; allowed_differences?: string[]; check_folders?: string[] }
 
 // The gauge loop (server/src/mifal/schemas/net_loop.py) and the surface map (net_surface_map.py)
 export type ChildKind = 'harness' | 'scenario' | 'gap'
 export type ChildStatus = 'open' | 'in_progress' | 'merged' | 'closed'
-export type LoopStatus = 'building_harness' | 'running' | 'paused' | 'targets_met' | 'plateau' | 'budget'
-export type PauseReason = 'queued' | 'usage_limit'
+export type LoopStatus = 'building_harness' | 'running' | 'paused' | 'targets_met' | 'plateau' | 'budget' | 'cannot_measure'
+export type PauseReason = 'queued' | 'usage_limit' | 'user'
 export type GaugeName = 'surface' | 'reach' | 'mutation'
 
 export interface Gauges { surface: number | null; reach: number | null; mutation: number | null }

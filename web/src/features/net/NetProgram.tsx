@@ -22,11 +22,13 @@ const TONES: Record<LoopStatus, Tone> = {
   targets_met: { icon: <CheckCircle2Icon className="size-4" />, title: 'Targets met', tone: 'border-status-ok/40 bg-status-ok/5' },
   plateau: { icon: <TargetIcon className="size-4" />, title: 'Stopped on a plateau', tone: 'border-status-warn/40 bg-status-warn/5' },
   budget: { icon: <AlertTriangleIcon className="size-4" />, title: 'Stopped on the budget', tone: 'border-status-warn/40 bg-status-warn/5' },
+  cannot_measure: { icon: <AlertTriangleIcon className="size-4" />, title: 'Cannot measure', tone: 'border-status-warn/40 bg-status-warn/5' },
 }
 
 const PAUSE_TEXT = {
   queued: 'Other tickets are waiting for a run slot. Normal tickets come first; the net goes on by itself when they are done.',
   usage_limit: 'The Claude usage limit is in effect. The net goes on by itself when it lifts.',
+  user: 'You paused the net. Press Go on to continue.',
 } as const
 
 const openTickets = (loop: NetLoopState) => loop.children.filter((c) => c.status === 'open' || c.status === 'in_progress').length
@@ -41,6 +43,7 @@ function detail(loop: NetLoopState, net: NetView): string {
     case 'paused': return loop.paused_reason ? PAUSE_TEXT[loop.paused_reason] : s.reason
     case 'targets_met': return 'All the gauges that can be measured reached their targets.'
     case 'plateau': return `Less than 1% gain for ${survey?.plateau_rounds ?? 'several'} rounds in a row. ${s.reason}`.trim()
+    case 'cannot_measure': return s.reason || 'No gauge could be measured. Each gauge below says why.'
     case 'budget': return `Spent ${formatCost(loop.spent_usd)} of the ${formatCost(survey?.budget_usd)} budget. ${s.reason}`.trim()
   }
 }

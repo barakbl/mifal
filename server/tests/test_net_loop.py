@@ -380,7 +380,7 @@ def test_a_blank_reach_gauge_carries_the_env_reason(project, gh, env) -> None:
     _routes(project, [("a", "")])
     env.last_reach_error = "the reach command failed (exit 3): boom"
     s = _loop(project, gh, env).tick(1)
-    assert s.unavailable["reach"] == "the reach tool could not run: the reach command failed (exit 3): boom"
+    assert s.unavailable["reach"].startswith("the reach tool could not run: the reach command failed (exit 3): boom. Next: ")
 
 
 def test_a_failed_second_create_keeps_the_round_open_for_the_first_child(project, env) -> None:
@@ -416,3 +416,154 @@ def test_rejecting_dead_code_on_a_finished_net_is_refused(project, gh, env, term
         loop.reject_dead_code(1, "d1")
     assert e.value.status == 409
     assert not gh.issues and loop.get(1).dead_code[0].status == "waiting"
+
+
+# -- #1480: the loop moves by itself: why it waits, Pause, a measurement that fails, two starts of one step -----------------
+
+
+def test_the_page_says_why_the_net_waits_and_what_comes_next(project, gh, env) -> None:
+    _approve(project)
+    _routes(project, [("a", "")])
+    loop = _loop(project, gh, env)
+    env.pressure_value = "usage_limit"
+    s = loop.tick(1)
+    assert s.paused_reason == "usage_limit" and "Claude usage limit" in s.stop.reason and "Claude limit is over" in s.next_step
+    env.pressure_value = "queued"
+    s = loop.tick(1)
+    assert "run slot" in s.stop.reason and "have a slot" in s.next_step
+    env.pressure_value = None
+    s = loop.tick(1)
+    assert "being written" in s.next_step and s.measured_on == ""
+
+
+def test_pause_stops_the_net_and_go_on_continues_it(project, gh, env) -> None:
+    _approve(project)
+    _routes(project, [("a", "")])
+    loop = _loop(project, gh, env)
+    paused = loop.pause(1)
+    assert paused.user_paused and paused.paused_reason == "user" and paused.stop.state == "paused" and "Go on" in paused.next_step
+    s = loop.tick(1)
+    assert s.stop.state == "paused" and not s.rounds and not gh.issues  # nothing measured or filed
+    s = loop.resume(1)
+    assert not s.user_paused and s.paused_reason is None and s.stop.state == "running"
+    s = loop.tick(1)
+    assert len(s.rounds) == 1 and len(gh.issues) == 1
+    # a person's pause beats the Claude limit: the page says it was the person
+    env.pressure_value = "usage_limit"
+    assert loop.pause(1).paused_reason == "user" and loop.tick(1).paused_reason == "user"
+
+
+def test_pause_and_go_on_need_a_running_net(project, gh, env) -> None:
+    _approve(project)
+    _routes(project, [("a", "")])
+    _tag(project, ["http_route:/a"])
+    loop = _loop(project, gh, env)
+    assert loop.tick(1).stop.state == "targets_met"
+    for call in (loop.pause, loop.resume):
+        with pytest.raises(NetError) as e:
+            call(1)
+        assert e.value.status == 409 and e.value.reason == "net_finished"
+
+
+def test_a_net_that_cannot_be_measured_says_so_on_every_gauge_and_goes_on_after_go_on(project, gh, env) -> None:
+    _approve(project)  # no routes at all and no reach report
+    loop = _loop(project, gh, env)
+    s = loop.tick(1)
+    assert s.stop.state == "cannot_measure" and not gh.issues
+    assert set(s.unavailable) == {"surface", "reach", "mutation"}
+    assert all("Next:" in why for why in s.unavailable.values())
+    assert "check the folders under Check new routes in" in s.unavailable["surface"]
+    assert loop.tick(1).stop.state == "cannot_measure"  # a tick does not keep trying
+    _routes(project, [("a", "")])
+    assert loop.resume(1).stop.state == "running"
+    assert len(loop.tick(1).rounds) == 2  # measured again
+
+
+def test_a_measuring_copy_that_cannot_be_made_stops_with_the_reason(project, gh, env) -> None:
+    from mifal.net_tree import TreeError
+
+    _approve(project)
+    _routes(project, [("a", "")])
+
+    def broken():
+        raise TreeError("the base branch main was not found in the repo")
+
+    env.measure_tree = broken
+    s = _loop(project, gh, env).tick(1)
+    assert s.stop.state == "cannot_measure" and "base branch main was not found" in s.stop.reason
+    assert all("Next: fix it, then press Go on" in why for why in s.unavailable.values()) and not s.rounds and not s.measuring
+
+
+def test_a_failed_mutation_run_names_the_reason_and_the_next_step(project, gh, env) -> None:
+    _approve(project)
+    _routes(project, [("a", "")])
+    _tag(project, ["http_route:/a"])
+    (project.root / "app" / "api.py").write_text('@r.get("/a")\ndef a(x):\n    if x == 1:\n        return 2\n', encoding="utf-8")
+    env.report = {"files": {"app/api.py": {"executed_lines": [1, 2, 3, 4], "missing_lines": []}}}
+    env.run_mutants = lambda mutants: []
+    env.last_mutation_error = "the test command failed on the untouched code (exit 1)"
+    s = _loop(project, gh, env).tick(1)
+    assert s.gauges.mutation is None
+    assert s.unavailable["mutation"].startswith("the test command failed on the untouched code (exit 1). Next: ")
+
+
+def test_check_new_routes_in_limits_which_surfaces_the_net_judges(project, gh, env) -> None:
+    _approve(project)
+    for folder in ("server", "rewrite"):
+        d = project.root / folder
+        d.mkdir()
+        (d / "api.py").write_text(f'@r.get("/{folder}")\ndef f(): ...\n', encoding="utf-8")
+    path = project.mifal_dir / "net" / "1.json"
+    view = NetView.model_validate_json(path.read_text(encoding="utf-8"))
+    path.write_text(view.model_copy(update={"check_folders": ["server"]}).model_dump_json(), encoding="utf-8")
+    s = _loop(project, gh, env).tick(1)
+    assert [c.targets for c in s.children] == [["http_route:/server"]]  # the program in `rewrite` is left out until it is ready
+
+
+def test_two_starts_of_one_step_measure_once(project, gh, env) -> None:
+    import threading
+
+    _approve(project)
+    _routes(project, [("a", "")])
+    inside, release = threading.Event(), threading.Event()
+    calls: list[int] = []
+
+    def blocked(language):
+        calls.append(1)
+        inside.set()
+        assert release.wait(60)
+        return None
+
+    env.run_reach = blocked
+    loop = _loop(project, gh, env)
+    first: list = []
+    t = threading.Thread(target=lambda: first.append(loop.tick(1)), name="run-first-tick")
+    t.start()
+    try:
+        assert inside.wait(60)
+        second = _loop(project, gh, env).tick(1)  # another start of the same step: it does not wait and does not measure
+        assert second.measuring and not second.rounds and calls == [1]
+        assert loop.get(1).measuring  # the state is readable while it measures
+    finally:
+        release.set()
+        t.join(60)
+    assert len(first[0].rounds) == 1 and len(gh.issues) == 1 and calls == [1]
+
+
+def test_two_repos_do_not_share_a_step(project, tmp_path, gh, env) -> None:
+    from mifal.net_loop import step_lock
+
+    other = tmp_path / "other"
+    assert step_lock(project.root) is not step_lock(other) and step_lock(project.root) is step_lock(project.root)
+
+
+def test_the_result_text_names_the_stop(project, gh, env) -> None:
+    from mifal.net_driver import result_text
+    from mifal.schemas import Gauges, NetLoopState
+
+    view = NetView(issue=1, state="approved", scope="repo")
+    for stop, words in (("targets_met", "every target is met"), ("plateau", "almost nothing new"), ("budget", "budget is used")):
+        state = NetLoopState(issue=1, stop=StopStatus(state=stop), gauges=Gauges(surface=90, reach=None), missing=["1 of 3 surfaces still need a test"])
+        text = result_text(view, state, False)
+        assert words in text and "Surface 90%" in text and "Code reach not measured" in text
+    assert "was closed" in result_text(view, NetLoopState(issue=1), True)

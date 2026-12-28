@@ -130,3 +130,20 @@ def test_one_copy_serves_every_mutant_and_each_is_put_back(tmp_path: Path) -> No
 def test_mutants_left_when_the_budget_runs_out_stay_unjudged(tmp_path: Path) -> None:
     out = net_mutant_run.judge(_repo(tmp_path), "h", [_mutant(), _mutant()], run=lambda *a: 0, budget_s=0)
     assert [m.killed for m in out] == [None, None]
+
+
+def test_a_mutant_outside_the_copy_is_never_written(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    target = tmp_path / "real.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    ran = []
+    evil = [Mutant(file=str(target), line=1, kind="change_constant", before="x = 1", after="x = 2"),
+            Mutant(file="../real.py", line=1, kind="change_constant", before="x = 1", after="x = 2")]
+    out = net_mutant_run.judge(root, "harness", evil, run=lambda argv, cwd, timeout: ran.append(cwd) or 0)
+    assert [m.killed for m in out] == [None, None] and target.read_text(encoding="utf-8") == "x = 1\n"
+
+
+def test_a_failing_baseline_says_why(tmp_path: Path) -> None:
+    reasons: list[str] = []
+    out = net_mutant_run.judge(_repo(tmp_path), "harness", [_mutant()], run=lambda argv, cwd, timeout: 3, reasons=reasons)
+    assert out == [] and reasons == ["the test command failed on the untouched code (exit 3)"]

@@ -10,6 +10,7 @@ import { LoadError, PageHeader } from '@/features/settings/layout'
 import { usePageTitle } from '@/hooks/use-page-title'
 import type { NetTargets, NetView, ServiceStrategy, SurfaceKind, Survey } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
+import { splitFolders } from './CheckFolders'
 import { useApproveNet, useCloseNet, useNet, useRetrySurvey } from './hooks'
 import { NetNav } from './NetNav'
 import { NetProgram } from './NetProgram'
@@ -109,6 +110,7 @@ function ReadySurvey({ net, survey }: { net: NetView; survey: Survey }) {
   const [plateau, setPlateau] = useState(String(survey.plateau_rounds))
   const [budget, setBudget] = useState(String(survey.budget_usd))
   const [diffs, setDiffs] = useState(survey.allowed_differences.join('\n'))
+  const [folders, setFolders] = useState((net.check_folders ?? []).join(', '))
   const close = useCloseNet(net.issue)
   const done = net.state === 'approved' || net.state === 'closed'
   const unsupported = survey.languages.filter((l) => !l.reach_available || !l.mutation_available)
@@ -196,6 +198,10 @@ function ReadySurvey({ net, survey }: { net: NetView; survey: Survey }) {
         <label className="mt-3 grid gap-1 text-sm font-medium">Allowed differences (one per line)
           <Textarea data-testid="allowed-differences" rows={3} value={diffs} disabled={done} onChange={(e) => setDiffs(e.target.value)} placeholder="timestamps, generated ids" />
         </label>
+        <label className="mt-3 grid gap-1 text-sm font-medium">Check new routes in (folders, separated by commas)
+          <Input data-testid="check-folders-survey" className="max-md:h-11" value={folders} disabled={done} onChange={(e) => setFolders(e.target.value)} placeholder="the whole repo" aria-describedby="check-folders-survey-hint" />
+          <Hint id="check-folders-survey-hint">A change that adds a route in one of these folders needs a test. A second program in its own folder can stay out until it is ready.</Hint>
+        </label>
       </Section>
       {!done && (
         <div className="flex flex-wrap gap-2">
@@ -205,6 +211,7 @@ function ReadySurvey({ net, survey }: { net: NetView; survey: Survey }) {
               targets: { surface: num(targets.surface, 100), reach: num(targets.reach, 90), mutation: num(targets.mutation, 80) },
               plateau_rounds: num(plateau, 2), budget_usd: num(budget, 50),
               allowed_differences: diffs.split('\n').map((d) => d.trim()).filter(Boolean),
+              ...(folders.trim() ? { check_folders: splitFolders(folders) } : {}),
             })}
           >{approve.isPending ? 'Approving…' : 'Approve'}</Button>
           <Button variant="outline" className="max-md:h-11" nativeButton={false} render={<Link to={repoPath(repo, '/net')} />}>Back</Button>

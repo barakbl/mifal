@@ -73,3 +73,41 @@ def test_a_command_over_the_timeout_is_killed(project) -> None:
     report, reason = net_reach.run_reach(project, CFG, "python", timeout=1)
     assert report is None and "timed out" in reason
     assert not marker.exists()
+
+
+def test_a_report_with_absolute_paths_is_made_relative_and_what_is_outside_is_dropped(project, tmp_path) -> None:
+    inside = str(project.root.resolve() / "app" / "api.py")
+    report = {"files": {inside: {"executed_lines": [1]}, "/somewhere/else/x.py": {"executed_lines": [1]}, "../up.py": {}, "app/b.py": {"executed_lines": [2]}}}
+    clean = net_reach.relative_report(report, project.root)
+    assert sorted(clean["files"]) == ["app/api.py", "app/b.py"]
+    istanbul = {inside: {"statementMap": {}}, "/other/y.js": {"statementMap": {}}}
+    assert list(net_reach.relative_report(istanbul, project.root)) == ["app/api.py"]
+
+
+def test_a_recipe_runs_in_the_given_tree_and_never_in_the_repo(project, tmp_path) -> None:
+    tree = tmp_path / "tree"
+    (tree / CFG.folder / "harness").mkdir(parents=True)
+    (tree / CFG.folder / "harness" / "harness.json").write_text(json.dumps({"reach": _recipe("import json, os, sys; json.dump({'cwd': os.getcwd()}, open(sys.argv[1], 'w'))".replace("sys.argv[1]", "'r.json'"), "r.json")}), encoding="utf-8")
+    report, reason = net_reach.run_reach(project, CFG, "python", timeout=30, root=tree)
+    assert reason == "" and report["cwd"] == str(tree.resolve())  # the manifest and the command are the tree's
+    assert not (project.root / "r.json").exists()
+
+
+def test_reach_per_scenario_runs_each_scenario_alone_and_records_what_it_reaches(project, tmp_path) -> None:
+    script = (
+        "import json, sys\n"
+        "name = sys.argv[1].split('/')[-1]\n"
+        "files = {'app/a.py': {'executed_lines': [1], 'missing_lines': []}} if name == 'a.spec.ts' else {'app/b.py': {'executed_lines': [1], 'missing_lines': []}}\n"
+        "files['e2e/net/helper.py'] = {'executed_lines': [1], 'missing_lines': []}\n"
+        "json.dump({'files': files}, open(sys.argv[2], 'w'))\n"
+    )
+    (project.root / "emit.py").write_text(script, encoding="utf-8")
+    _manifest(project, {"python": {"command": f'"{PY}" emit.py {{scenarios}} {{report}}', "report": "reach.json"}})
+    got = net_reach.per_scenario(project, CFG, "python", project.root, {"a.spec.ts": {"http_route:/a"}, "b.spec.ts": {"http_route:/b"}})
+    assert got == {"a.spec.ts": {"files": ["app/a.py"], "surfaces": ["http_route:/a"]},
+                   "b.spec.ts": {"files": ["app/b.py"], "surfaces": ["http_route:/b"]}}  # the net's own files are left out
+
+
+def test_a_recipe_without_the_scenarios_placeholder_cannot_tell_scenarios_apart(project) -> None:
+    _manifest(project, _recipe("pass"))
+    assert net_reach.per_scenario(project, CFG, "python", project.root, {"a.spec.ts": set()}) is None

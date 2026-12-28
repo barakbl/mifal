@@ -10,7 +10,7 @@ from fastapi import Path as PathParam
 from ..net_loop import NetLoop
 from ..net_loop_env import HubLoopEnv
 from ..net_service import NetError, NetService
-from ..schemas import ApproveNetRequest, NetLoopState, NetView, StartNetRequest, SurfaceMap
+from ..schemas import ApproveNetRequest, NetLoopState, NetSettingsRequest, NetView, StartNetRequest, SurfaceMap
 from .deps import ApiError, ctx_of, resolve_ctx
 
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
@@ -64,18 +64,39 @@ def retry_survey(issue: IssueParam, request: Request) -> NetView:
         raise _error(exc) from exc
 
 
+def _driver(request: Request):
+    runtime = ctx_of(request).runtime
+    return getattr(runtime, "net_driver", None)
+
+
 @router.post("/net/{issue}/approve")
 def approve_net(issue: IssueParam, body: ApproveNetRequest, request: Request) -> NetView:
     try:
-        return _service(request).approve(issue, body)
+        view = _service(request).approve(issue, body)
     except NetError as exc:
         raise _error(exc) from exc
+    if (driver := _driver(request)) is not None:
+        driver.kick()  # the rounds start now, not at the next regular check
+    return view
 
 
 @router.post("/net/{issue}/close")
 def close_net(issue: IssueParam, request: Request) -> NetView:
     try:
-        return _service(request).close(issue)
+        view = _service(request).close(issue)
+    except NetError as exc:
+        raise _error(exc) from exc
+    if (driver := _driver(request)) is not None:
+        driver.cancel_running()  # a round being measured is thrown away
+        driver.kick()  # the one message goes out
+    return view
+
+
+@router.put("/net/{issue}/settings")
+def net_settings(issue: IssueParam, body: NetSettingsRequest, request: Request) -> NetView:
+    """"Check new routes in": the folders the Safety net check judges new routes in (empty = the whole repo)."""
+    try:
+        return _service(request).set_check_folders(issue, body.check_folders)
     except NetError as exc:
         raise _error(exc) from exc
 
@@ -101,10 +122,41 @@ def get_loop(issue: IssueParam, request: Request) -> NetLoopState:
 
 @router.post("/net/{issue}/loop/tick")
 def tick_loop(issue: IssueParam, request: Request) -> NetLoopState:
+    """Ask for a step now. With the engine's `net` loop running it only wakes the loop (a step takes minutes and never
+    runs on a request thread); the answer is the state as it is. Without the loop (tests, a standalone runtime) it runs one."""
     try:
-        return _loop(request).tick(issue)
+        loop = _loop(request)
+        driver = _driver(request)
+        if driver is not None and driver.running:
+            if loop.service.get(issue).state != "approved":
+                raise NetError(409, "the net is not approved", "not_approved")
+            driver.kick()
+            return loop.get(issue)
+        return loop.tick(issue)
     except NetError as exc:
         raise _error(exc) from exc
+
+
+@router.post("/net/{issue}/loop/pause")
+def pause_loop(issue: IssueParam, request: Request) -> NetLoopState:
+    try:
+        state = _loop(request).pause(issue)
+    except NetError as exc:
+        raise _error(exc) from exc
+    if (driver := _driver(request)) is not None:
+        driver.cancel_running()  # a round being measured is thrown away
+    return state
+
+
+@router.post("/net/{issue}/loop/resume")
+def resume_loop(issue: IssueParam, request: Request) -> NetLoopState:
+    try:
+        state = _loop(request).resume(issue)
+    except NetError as exc:
+        raise _error(exc) from exc
+    if (driver := _driver(request)) is not None:
+        driver.kick()
+    return state
 
 
 @router.post("/net/{issue}/loop/dead-code/{ident}/{action}")

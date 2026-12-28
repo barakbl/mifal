@@ -305,3 +305,59 @@ def test_the_migration_adds_the_steps_once_as_a_new_active_version(tmp_path):
     assert store.draft("default") is not None
     store.publish("default", without_net(store.latest("default").graph), "removed by a person")
     assert migrate_net_nodes(h.project, store) == []  # once: a person who removes the steps keeps them removed
+
+
+def set_check_folders(h, folders: list[str]) -> None:
+    path = h.project.mifal_dir / "net" / "900.json"
+    path.write_text(NetView.model_validate_json(path.read_text()).model_copy(update={"check_folders": folders}).model_dump_json())
+
+
+def test_a_new_route_in_a_left_out_folder_passes(tmp_path, monkeypatch):
+    """"Check new routes in" lists the folders; a second program in another folder is left out until it is ready (#1480)."""
+    fake_harness(monkeypatch)
+
+    async def main():
+        h = Harness(tmp_path, responses=[plan(), coder(edit("rewrite/app.py", APP2))])
+        with_net(h)
+        set_check_folders(h, ["src"])
+        n = h.issue()
+        rec = await finished(h, n)
+        assert rec.status == "succeeded", rec.error
+        assert step_of(h, n, "net").status != "failed"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_new_route_in_a_checked_folder_goes_back(tmp_path, monkeypatch):
+    fake_harness(monkeypatch)
+
+    async def main():
+        h = Harness(tmp_path, responses=[plan(), coder(edit("rewrite/app.py", APP2), edit("src/more.py", '@app.get("/new")\ndef new(): ...\n'))])
+        with_net(h)
+        set_check_folders(h, ["src"])
+        n = h.issue()
+        rec = await finished(h, n)
+        failed = [s for s in rec.steps if s.check_kind == "net" and s.status == "failed"]
+        assert failed and failed[0].summary == "A new surface has no scenario: http_route:/new"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_scenario_with_no_recorded_reach_always_runs(tmp_path, monkeypatch):
+    """The rounds record `.mifal/net/reach.json`; a scenario that is not in it is not known to be unaffected (#1480)."""
+    calls = fake_harness(monkeypatch)
+
+    async def main():
+        h = Harness(tmp_path, responses=[plan(), coder(edit("src/other.py", "x = 1\n"))])
+        with_net(h)
+        (h.project.mifal_dir / "net" / "reach.json").write_text(json.dumps({"old.spec.ts": {"files": ["src/nowhere.py"], "surfaces": []}}))
+        n = h.issue()
+        rec = await finished(h, n)
+        assert rec.status == "succeeded", rec.error
+        assert details(h, n, step_of(h, n, "net"))["affected"] == ["items.spec.ts"]  # recorded reach exists, this scenario has none
+        assert calls == [["e2e/net/items.spec.ts"]]
+        await h.rt.stop()
+
+    run(main())

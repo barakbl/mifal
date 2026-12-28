@@ -21,13 +21,13 @@ const net = (over: Partial<NetView> = {}): NetView => ({
     summary: '', languages: [], surfaces: [], counts: {}, outside_services: [], harness: null,
     targets: { surface: 100, reach: 90, mutation: 80 }, plateau_rounds: 2, budget_usd: 12, allowed_differences: [], reason: '',
   },
-  ...over,
+  check_folders: [], ...over,
 })
 const none = { surface: null, reach: null, mutation: null }
 const child = (over: Partial<ChildTicket> = {}): ChildTicket => ({ issue: 9, kind: 'scenario', targets: ['a'], status: 'open', pr: null, cost_usd: 0.5, round: 1, ...over })
 const loop = (over: Partial<NetLoopState> = {}): NetLoopState => ({
   issue: 7, stop: { state: 'running', reason: '' }, gauges: none, rounds: [], children: [], spent_usd: 0, paused_reason: null,
-  bugs: [], dead_code: [], survivors: [], weak: [], uncovered: [], unavailable: {}, round_open: false, check_step: null, ...over,
+  bugs: [], dead_code: [], survivors: [], weak: [], uncovered: [], unavailable: {}, round_open: false, check_step: null, user_paused: false, next_step: '', measuring: false, missing: [], programs: [], measured_on: '', result_sent: false, ...over,
 })
 const rounds = [
   { n: 1, scenarios_added: 4, gauges: { surface: 40, reach: 55, mutation: null }, delta: { surface: 40, reach: 55, mutation: null }, cost_usd: 2, at: '' },
