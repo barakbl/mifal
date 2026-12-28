@@ -13,6 +13,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tarfile
 import time
 
 WORK = "/work"
@@ -21,6 +22,9 @@ FILE_BYTES = 2 * 1024 * 1024
 RUN_DEFAULT_S, RUN_MAX_S = 120.0, 600.0
 SEARCH_LINES, SEARCH_S = 200, 30.0
 WRITE_BYTES = 5 * 1024 * 1024
+OUT = "out"  # the one folder the agent puts its results in (under /work)
+PACK_FILES, PACK_BYTES = 200, 50 * 1024 * 1024
+PACK_ENTRIES, PACK_DEPTH, PACK_NAMES = 5000, 10, 100
 
 
 def cut(text, limit=OUTPUT_CHARS):
@@ -402,12 +406,124 @@ def op_lockcheck(req):
     return {"checks": results}
 
 
+# ---- the results (#1463) ----
+
+
+class Left:
+    """What was left out of the tar: at most `PACK_NAMES` names (cut at 200 characters), the rest only counted."""
+
+    def __init__(self):
+        self.items = []
+        self.more = 0
+
+    def add(self, path, why):
+        if len(self.items) < PACK_NAMES:
+            self.items.append({"path": path[:200], "why": why})
+        else:
+            self.more += 1
+
+
+def pack_candidates(root, left):
+    """(relative name, lstat result) of what lies under `root`, by an own stack (no recursion), links never followed. Files of
+    the top folder come first, then the rest by name."""
+    found, stack, seen = [], [("", 0)], 0
+    while stack:
+        rel, depth = stack.pop()
+        try:
+            names = sorted(os.listdir(os.path.join(root, rel) if rel else root))
+        except OSError as e:
+            left.add(rel or OUT, f"not readable ({e.__class__.__name__})")
+            continue
+        subs = []
+        for name in names:
+            seen += 1
+            if seen > PACK_ENTRIES:
+                left.more += 1
+                continue
+            child = f"{rel}/{name}" if rel else name
+            try:
+                st = os.lstat(os.path.join(root, child))
+            except OSError:
+                left.add(child, "not readable")
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                if depth + 1 >= PACK_DEPTH:
+                    left.add(child, f"deeper than {PACK_DEPTH} folders")
+                else:
+                    subs.append((child, depth + 1))
+            elif stat.S_ISREG(st.st_mode):
+                found.append((child, st))
+            elif stat.S_ISLNK(st.st_mode):
+                left.add(child, "a link")
+            else:
+                left.add(child, "not a regular file")
+        stack.extend(reversed(subs))
+    found.sort(key=lambda item: ("/" in item[0], item[0]))
+    return found
+
+
+def op_pack(_req):
+    """Write the regular files of `/work/out` as one tar on stdout, and what was left out as one JSON line on stderr. A link,
+    pipe, device or socket is never opened. This runs as the same user as the agent: the host checks every member again."""
+    root = os.path.join(WORK, OUT)
+    try:
+        st = os.lstat(root)
+    except OSError:
+        raise ValueError(f"{root} does not exist: the results go in {root}")
+    if not stat.S_ISDIR(st.st_mode):
+        raise ValueError(f"{root} is not a folder")
+    left = Left()
+    files, total, taken = pack_candidates(root, left), 0, 0
+    out = sys.stdout.buffer
+    with tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+        for rel, st in files:
+            try:
+                rel.encode("utf-8")
+            except UnicodeEncodeError:
+                left.add(rel.encode("utf-8", "replace").decode(), "the name is not text")
+                continue
+            if st.st_size > PACK_BYTES:
+                left.add(rel, f"over {PACK_BYTES // (1024 * 1024)} MB")
+                continue
+            if taken >= PACK_FILES:
+                left.add(rel, f"over {PACK_FILES} files")
+                continue
+            if total + st.st_size > PACK_BYTES:
+                left.add(rel, f"over {PACK_BYTES // (1024 * 1024)} MB in all")
+                continue
+            try:
+                fd = os.open(os.path.join(root, rel), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except OSError as e:
+                left.add(rel, f"not readable ({e.__class__.__name__})")
+                continue
+            with os.fdopen(fd, "rb") as fh:
+                now = os.fstat(fh.fileno())
+                if not stat.S_ISREG(now.st_mode) or (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino):
+                    left.add(rel, "not a regular file")
+                    continue
+                info = tarfile.TarInfo(rel)
+                info.size, info.mode, info.mtime = now.st_size, 0o644, int(now.st_mtime)
+                tar.addfile(info, fh)
+            total += now.st_size
+            taken += 1
+    out.flush()
+    sys.stderr.write(json.dumps({"left_out": left.items, "more": left.more}) + "\n")
+    sys.stderr.flush()
+
+
 OPS = {"run": op_run, "read": op_read, "write": op_write, "edit": op_edit, "search": op_search, "stop": op_stop, "lockcheck": op_lockcheck}
 
 
 def main():
     try:
         req = json.loads(sys.stdin.read())
+        if isinstance(req, dict) and req.get("op") == "pack":  # stdout is only the tar
+            try:
+                op_pack(req)
+            except Exception as e:
+                sys.stderr.write(f"{type(e).__name__}: {e}\n")
+                sys.exit(1)
+            return
         op = OPS.get(req.get("op")) if isinstance(req, dict) else None
         if op is None:
             raise ValueError("unknown op")

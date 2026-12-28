@@ -9,6 +9,7 @@ from pathlib import Path
 from ..config import Project
 
 EXPLORE_TICKET = "explore"
+LAB_DIR = "_lab"
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 
@@ -37,6 +38,10 @@ class RuntimePaths:
     @property
     def lock(self) -> Path:
         return self.root / ".lock"
+
+    def lab_dir(self, experiment: int) -> Path:
+        """Everything the Lab stores for one experiment: its traces and, from #1463, `inputs.json` and `results/`."""
+        return self.root / LAB_DIR / str(experiment)
 
     @property
     def requests_dir(self) -> Path:

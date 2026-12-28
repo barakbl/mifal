@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,7 @@ def good() -> dict[str, Any]:
             "SecurityOpt": ["no-new-privileges"], "NanoCpus": 4_000_000_000, "Memory": 4 * 1024**3, "MemorySwap": 4 * 1024**3,
             "PidsLimit": 512, "Binds": None, "Devices": None, "DeviceRequests": None, "PortBindings": {}, "ExtraHosts": None,
             "GroupAdd": None, "Links": None, "Sysctls": None, "VolumesFrom": None, "PidMode": "", "IpcMode": "private",
-            "UTSMode": "", "UsernsMode": "", "CgroupnsMode": "private", "Tmpfs": {"/work": "rw", "/tmp": "rw"},
+            "UTSMode": "", "UsernsMode": "", "CgroupnsMode": "private", "Tmpfs": {"/work": f"rw,exec,size={lab_box.WORK_BYTES},uid=1000", "/tmp": f"rw,exec,size={lab_box.TMP_BYTES}"},
         },
         "Mounts": [{"Type": "tmpfs", "Destination": "/work"}],
     }
@@ -88,6 +89,11 @@ RULES = {
     "login variable": lambda r: r["Config"]["Env"].append("CLAUDE_CODE_OAUTH_TOKEN=x"),
     "host variable": lambda r: r["Config"]["Env"].append("GITHUB_TOKEN=x"),
     "proxy": lambda r: r["Config"]["Env"].append("HTTP_PROXY=http://proxy:3128"),
+    "work without a size": lambda r: r["HostConfig"]["Tmpfs"].update({"/work": "rw,exec"}),
+    "work too small": lambda r: r["HostConfig"]["Tmpfs"].update({"/work": "rw,size=1g"}),
+    "work too big": lambda r: r["HostConfig"]["Tmpfs"].update({"/work": f"rw,size={lab_box.WORK_BYTES * 2}"}),
+    "tmp without a size": lambda r: r["HostConfig"]["Tmpfs"].update({"/tmp": "rw"}),
+    "work missing": lambda r: r["HostConfig"]["Tmpfs"].pop("/work"),
     "no label": lambda r: r["Config"].update(Labels={}),
     "no host config": lambda r: r.pop("HostConfig"),
 }
@@ -106,6 +112,21 @@ def test_unreadable_records_are_broken() -> None:
 def test_a_kernel_without_a_process_limit_is_allowed() -> None:
     """The ticket asks for a limit on processes 'where Docker supports it': Docker leaves the field null then."""
     assert lab_box.rule_breaks(broken(lambda r: r["HostConfig"].update(PidsLimit=None)), IMAGE_ENV) == []
+
+
+def test_the_sizes_of_the_memory_folders_are_read_in_every_form_docker_keeps() -> None:
+    assert lab_box.tmpfs_size("rw,exec,size=2147483648,uid=1000") == 2 * 1024**3
+    assert lab_box.tmpfs_size("rw,size=2g") == 2 * 1024**3 and lab_box.tmpfs_size("size=512m,mode=1777") == 512 * 1024**2
+    assert lab_box.tmpfs_size("rw,size=") is None and lab_box.tmpfs_size("rw,size=big") is None and lab_box.tmpfs_size(None) is None
+
+
+def test_the_box_has_room_for_a_repo_and_lives_four_hours() -> None:
+    args = lab_box.create_args("x")
+    assert f"/work:rw,exec,nosuid,nodev,size={lab_box.WORK_BYTES},uid=1000,gid=1000,mode=0755" in args
+    assert f"/tmp:rw,exec,nosuid,nodev,size={lab_box.TMP_BYTES},mode=1777" in args
+    assert args[args.index(lab_box.IMAGE) + 1:] == [str(4 * 3600), "cat"] and lab_box.SWEEP_MIN_AGE_S == 4 * 3600
+    assert lab_box.WORK_BYTES - lab_box.WORK_RESERVE_BYTES >= 1024**3 + 400 * 1024**2  # a repo of 350 MB with its history fits
+    assert lab_box.WORK_BYTES + lab_box.TMP_BYTES <= lab_box.MEMORY_BYTES
 
 
 def test_create_args_hold_every_rule_and_nothing_of_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -197,6 +218,69 @@ def test_an_unchecked_or_removed_box_refuses_every_call(monkeypatch: pytest.Monk
     with pytest.raises(BoxError):
         asyncio.run(checked_box().call("rm_rf", {}))
     assert rec.calls == []
+
+
+def test_put_and_take_refuse_a_box_that_is_not_checked_or_is_removed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rec = Recorder()
+    monkeypatch.setattr(lab_box, "run_docker", rec)
+    tar = tmp_path / "in.tar"
+    tar.write_bytes(b"")
+    with pytest.raises(BoxError):
+        asyncio.run(Box(CID, "t").put(tar))
+    with pytest.raises(BoxError):
+        asyncio.run(Box(CID, "t").take())
+    closed = checked_box()
+    closed._closed = True
+    with pytest.raises(BoxError):
+        asyncio.run(closed.take())
+    assert rec.calls == []
+    assert "put" not in lab_box.TOOL_OPS and "take" not in lab_box.TOOL_OPS and "pack" not in lab_box.TOOL_OPS
+
+
+def test_put_streams_one_tar_with_fixed_arguments(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    seen: list[tuple[str, ...]] = []
+
+    async def fake(*argv: str, stdin: Any = None, limit_s: float = 30.0, max_bytes: int = 0) -> Done:
+        seen.append(argv)
+        assert stdin.read() == b"tar-bytes"  # an open file, not bytes held in memory
+        return Done(0)
+
+    monkeypatch.setattr(lab_box, "run_docker", fake)
+    tar = tmp_path / "in.tar"
+    tar.write_bytes(b"tar-bytes")
+    asyncio.run(checked_box().put(tar))
+    assert seen == [("exec", "-i", "--user", "1000:1000", CID, "tar", "-x", "-f", "-", "-C", "/work", "--no-same-owner")]
+
+
+def test_put_says_when_the_box_is_full_and_when_it_fails(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    answers = iter([Done(2, err=b"tar: x: Cannot write: No space left on device\n"), Done(1, err=b"boom\n")])
+    monkeypatch.setattr(lab_box, "run_docker", Recorder(lambda argv, stdin: next(answers)))
+    tar = tmp_path / "in.tar"
+    tar.write_bytes(b"x")
+    with pytest.raises(lab_box.NoSpace):
+        asyncio.run(checked_box().put(tar))
+    with pytest.raises(BoxError, match="boom"):
+        asyncio.run(checked_box().put(tar))
+
+
+def test_take_ends_every_process_before_it_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    def answer(argv: tuple[str, ...], stdin: bytes | None) -> Done:
+        op = json.loads(stdin or b"{}")["op"]
+        return Done(0, json.dumps({"ok": True, "ended_all": True}).encode()) if op == "stop" else Done(0, b"TAR", b'{"left_out": [], "more": 0}\n')
+
+    rec = Recorder(answer)
+    monkeypatch.setattr(lab_box, "run_docker", rec)
+    done = asyncio.run(checked_box().take())
+    assert done.out == b"TAR"
+    assert [json.loads(c[1] or b"{}")["op"] for c in rec.calls] == ["stop", "pack"]
+
+
+def test_take_refuses_when_a_process_cannot_be_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    rec = Recorder(lambda argv, stdin: Done(0, json.dumps({"ok": True, "ended_all": False}).encode()))
+    monkeypatch.setattr(lab_box, "run_docker", rec)
+    with pytest.raises(BoxError, match="still has running"):
+        asyncio.run(checked_box().take())
+    assert len(rec.calls) == 1
 
 
 def test_a_call_that_gets_no_answer_ends_everything_and_then_removes_the_box(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -313,6 +397,18 @@ def test_sweep_removes_an_old_box_even_when_the_pid_looks_alive(monkeypatch: pyt
     daemon = Daemon({CID: {"labels": lab_labels(222), "created": "2020-01-01T00:00:00Z"}})
     monkeypatch.setattr(lab_box, "run_docker", Recorder(daemon))
     assert asyncio.run(lab_box.sweep(pid_alive=lambda pid: True)) == [CID]
+
+
+def _created(hours_ago: float) -> str:
+    return (datetime.now(timezone.utc) - timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_sweep_keeps_a_three_hour_box_of_a_live_mifal_and_removes_a_five_hour_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    young, old = "5" * 64, "6" * 64
+    daemon = Daemon({young: {"labels": lab_labels(222), "created": _created(3)}, old: {"labels": lab_labels(222), "created": _created(5)}})
+    monkeypatch.setattr(lab_box, "run_docker", Recorder(daemon))
+    assert asyncio.run(lab_box.sweep(pid_alive=lambda pid: True)) == [old]
+    assert young in daemon.containers
 
 
 def test_sweep_leaves_a_young_box_of_another_host(monkeypatch: pytest.MonkeyPatch) -> None:

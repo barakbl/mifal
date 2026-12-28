@@ -24,7 +24,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +43,17 @@ MADE_BY = "mifal-lab"
 
 class CopyError(Exception):
     """The copy could not be made or did not pass its checks. It is removed before this reaches the caller."""
+
+
+@dataclass(frozen=True)
+class At:
+    """A copy that is not for a pool entry (#1463): a commit and nothing else. With `ticket` 0 the branch is `explore`; an empty
+    `merge_commit` leaves out only the check that a later commit is unknown (the caller then has no later commit to name)."""
+
+    start_commit: str
+    merge_commit: str = ""
+    ticket: int = 0
+    run: int = 0
 
 
 @dataclass(frozen=True)
@@ -93,7 +104,18 @@ def _work_dir(source: Path, base: Path | None) -> Path:
     return parent
 
 
-def _make_dir(source: Path, entry: PoolEntry, base: Path | None) -> Path:
+async def in_thread(fn: Callable[..., object], *args: object) -> object:
+    """`fn(*args)` in a thread. A cancel waits for the thread to end before it is raised: nothing keeps writing to a folder that
+    the caller is about to remove."""
+    work = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        await asyncio.wait({work})
+        raise
+
+
+def _make_dir(source: Path, entry: PoolEntry | At, base: Path | None) -> Path:
     parent = _work_dir(source, base)
     root = Path(tempfile.mkdtemp(prefix=PREFIX, dir=parent)).resolve()
     mark = {
@@ -104,12 +126,12 @@ def _make_dir(source: Path, entry: PoolEntry, base: Path | None) -> Path:
     return root
 
 
-def _build(source: Path, entry: PoolEntry, root: Path) -> None:
+def _build(source: Path, entry: PoolEntry | At, root: Path) -> None:
     """Make `root/repo` and `root/step`, then check the copy. Raises `CopyError`."""
     repo, step = root / "repo", root / "step"
     repo.mkdir()
     step.mkdir()
-    branch = issue_branch(entry.ticket)
+    branch = issue_branch(entry.ticket) if entry.ticket else "explore"
     git(repo, "init", "--quiet", "--template=", "--initial-branch", branch)
     git(repo, "config", "core.logAllRefUpdates", "false")
     pack = subprocess.Popen(  # noqa: S603
@@ -139,7 +161,7 @@ def _build(source: Path, entry: PoolEntry, root: Path) -> None:
     verify(repo, entry)
 
 
-def verify(repo: Path, entry: PoolEntry) -> None:
+def verify(repo: Path, entry: PoolEntry | At) -> None:
     """Raise `CopyError` unless the copy is what it should be: no shared objects, no remote, one ref, the start commit's
     history whole, and the merge commit unknown."""
     git_dir = repo / ".git"
@@ -153,7 +175,7 @@ def verify(repo: Path, entry: PoolEntry) -> None:
         raise CopyError(f"the copy must hold exactly one ref at the start commit, not {refs}")
     if git(repo, "rev-list", "--objects", "--quiet", "HEAD", check=False).returncode != 0:
         raise CopyError("the history of the start commit is not whole in the copy")
-    if git(repo, "cat-file", "-e", f"{entry.merge_commit}^{{commit}}", check=False).returncode == 0:
+    if entry.merge_commit and git(repo, "cat-file", "-e", f"{entry.merge_commit}^{{commit}}", check=False).returncode == 0:
         raise CopyError("the merge commit is in the copy")
 
 
@@ -173,27 +195,17 @@ def _remove(root: Path) -> None:
 
 
 @contextlib.asynccontextmanager
-async def clean_copy(source: Path, entry: PoolEntry, *, base: Path | None = None) -> AsyncIterator[Copy]:
+async def clean_copy(source: Path, entry: PoolEntry | At, *, base: Path | None = None) -> AsyncIterator[Copy]:
     """A clean copy of `source` at `entry.start_commit`, removed when the block ends: after success, an exception and a
     cancel (also one that comes while the copy is being made)."""
     root = _make_dir(Path(source), entry, base)
     with _live_lock:
         _live.add(root)
     try:
-        made = asyncio.ensure_future(asyncio.to_thread(_build, Path(source), entry, root))
-        try:
-            await asyncio.shield(made)
-        except asyncio.CancelledError:
-            await asyncio.wait({made})  # the git work runs in a thread: let it end before the folder goes
-            raise
+        await in_thread(_build, Path(source), entry, root)  # the git work runs in a thread: it ends before the folder goes
         yield Copy(root=root, repo=root / "repo", step=root / "step")
     finally:
-        removal = asyncio.ensure_future(asyncio.to_thread(_remove, root))
-        try:
-            await asyncio.shield(removal)
-        except asyncio.CancelledError:
-            await asyncio.wait({removal})
-            raise
+        await in_thread(_remove, root)
 
 
 def _mark_of(path: Path) -> dict | None:

@@ -8,7 +8,9 @@ box. Everything goes through the `docker` command, with a list of arguments (nev
 - `Box.open` is the only way to a box that tools may use. A box that is not `checked` refuses every call.
 - Every tool call is `docker exec -i --user 1000:1000 <id> python3 -I -c <helper>`: the host's argument list is the same
   for every call, and the agent's text travels as JSON on stdin (`lab_box_helper.py` does the work inside).
-- The box dies with mifal: its main process is `timeout 7200 cat`, and mifal holds the stdin of `docker start -ai`. When
+- `put` streams one tar into `/work` and `take` reads one tar from `/work/out` (#1463): both through `docker exec -i`, never
+  a shared folder (`docker cp` does not reach in-memory folders).
+- The box dies with mifal: its main process is `timeout 14400 cat` (4 h), and mifal holds the stdin of `docker start -ai`. When
   mifal is killed the pipe closes, `cat` ends and `--rm` removes the container. `sweep` covers what is left (a container
   that was created and never started), by the Lab's label only."""
 
@@ -27,7 +29,7 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 #: `node:22-bookworm` (official; amd64 and arm64), pinned by its multi-platform digest. 356 to 409 MB to download.
 IMAGE = "node@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63"
@@ -41,11 +43,20 @@ LABEL_PID = "mifal.lab.pid"
 
 LEASE_USER = "10001:10001"  # the box's main process
 TOOL_USER = "1000:1000"  # every tool call
-MAX_LIFE_S = 7200
+MAX_LIFE_S = 4 * 3600
 CPUS, MEMORY, PIDS = 4, "4g", 512
 MEMORY_BYTES = 4 * 1024**3
-#: where a box left by a mifal that is still alive is not touched
-SWEEP_MIN_AGE_S = 2 * 3600
+#: where a box left by a mifal that is still alive is not touched: as old as a box may get
+SWEEP_MIN_AGE_S = MAX_LIFE_S
+#: the in-memory folders, in bytes: a hard limit that holds on every Docker setup (#1463). 512 MB of `/work` are kept for the
+#: agent's own work; the copy of the repo and the past runs may take the rest.
+WORK_BYTES = 2 * 1024**3
+TMP_BYTES = 512 * 1024**2
+WORK_RESERVE_BYTES = 512 * 1024**2
+#: what may come out of a box
+MAX_RESULT_FILES = 200
+MAX_RESULT_BYTES = 50 * 1024 * 1024
+PUT_LIMIT_S, TAKE_LIMIT_S = 600.0, 300.0
 
 TOOL_OPS = frozenset({"run", "read", "write", "edit", "search"})
 RUN_DEFAULT_S, RUN_MAX_S = 120.0, 600.0
@@ -89,6 +100,13 @@ class DockerMissing(BoxError):
 class DockerNotRunning(BoxError):
     def __init__(self) -> None:
         super().__init__("Docker is not running", NEXT_START)
+
+
+class NoSpace(BoxError):
+    """The box's memory folder is full."""
+
+    def __init__(self) -> None:
+        super().__init__("the box has no room left in /work", "name fewer past runs, or explore a smaller repo")
 
 
 class BoxLocked(BoxError):
@@ -139,13 +157,14 @@ def _kill_group(proc: asyncio.subprocess.Process) -> None:
         proc.kill()
 
 
-async def run_docker(*argv: str, stdin: bytes | None = None, limit_s: float = 30.0, max_bytes: int = 1 << 20) -> Done:
-    """Run `docker <argv>` with a list of arguments (never a shell), a time limit and a cap on what is read back."""
+async def run_docker(*argv: str, stdin: bytes | IO[bytes] | None = None, limit_s: float = 30.0, max_bytes: int = 1 << 20) -> Done:
+    """Run `docker <argv>` with a list of arguments (never a shell), a time limit and a cap on what is read back. `stdin` is
+    bytes, or an open binary file that the subprocess reads itself (a tar is never held in memory)."""
     path = docker_path()
     if path is None:
         raise DockerMissing()
     proc = await asyncio.create_subprocess_exec(
-        path, *argv, stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
+        path, *argv, stdin=(asyncio.subprocess.PIPE if isinstance(stdin, bytes) else stdin) if stdin is not None else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=host_env(), start_new_session=True,
     )
 
@@ -153,7 +172,7 @@ async def run_docker(*argv: str, stdin: bytes | None = None, limit_s: float = 30
         if proc.stdin is None:
             return
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
-            proc.stdin.write(stdin or b"")
+            proc.stdin.write(stdin if isinstance(stdin, bytes) else b"")
             await proc.stdin.drain()
         with contextlib.suppress(BrokenPipeError, ConnectionResetError, OSError):
             proc.stdin.close()
@@ -206,8 +225,8 @@ def create_args(experiment: str, *, host: str | None = None, pid: int | None = N
     args = [
         "create", "--rm", "-i", "--init", "--pull", "never",
         "--network", "none", "--read-only",
-        "--tmpfs", "/work:rw,exec,nosuid,nodev,size=1g,uid=1000,gid=1000,mode=0755",
-        "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=512m,mode=1777",
+        "--tmpfs", f"/work:rw,exec,nosuid,nodev,size={WORK_BYTES},uid=1000,gid=1000,mode=0755",
+        "--tmpfs", f"/tmp:rw,exec,nosuid,nodev,size={TMP_BYTES},mode=1777",
         "--workdir", "/work", "--user", LEASE_USER,
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--cpus", str(CPUS), "--memory", MEMORY, "--memory-swap", MEMORY, "--pids-limit", str(PIDS),
@@ -234,6 +253,17 @@ def _env_names(env: Any) -> dict[str, str]:
 def _empty(d: dict[str, Any], key: str) -> bool:
     """A list or map that must be empty (Docker leaves a field out, or null, when nothing is set)."""
     return not d.get(key)
+
+
+def tmpfs_size(options: Any) -> int | None:
+    """The `size=` of the mount options Docker keeps for a tmpfs ('rw,size=2147483648,...'), in bytes; None when there is none."""
+    for part in str(options or "").split(","):
+        key, _, value = part.partition("=")
+        if key.strip() == "size":
+            m = re.fullmatch(r"(\d+)([kmg]?)", value.strip().lower())
+            if m:
+                return int(m.group(1)) * {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}[m.group(2)]
+    return None
 
 
 def rule_breaks(inspect: Any, image_env: list[str] | None = None) -> list[str]:
@@ -284,7 +314,12 @@ def rule_breaks(inspect: Any, image_env: list[str] | None = None) -> list[str]:
                       ("UsernsMode", "the host's user name space")):
         value = str(host.get(key) or "")
         need(value != "host" and not value.startswith("container:"), f"the box shares {what} ({value})")
-    need(set(host.get("Tmpfs") or {}) <= {"/work", "/tmp"}, "a memory folder other than /work and /tmp is set")
+    tmpfs = host.get("Tmpfs") or {}
+    need(isinstance(tmpfs, dict) and set(tmpfs) <= {"/work", "/tmp"}, "a memory folder other than /work and /tmp is set")
+    if isinstance(tmpfs, dict):
+        for folder, want in (("/work", WORK_BYTES), ("/tmp", TMP_BYTES)):
+            got = tmpfs_size(tmpfs.get(folder))
+            need(got == want, f"{folder} has no hard size limit of {want} bytes" if got is None else f"{folder} is {got} bytes, not {want}")
     for mount in inspect.get("Mounts") or []:
         if not (isinstance(mount, dict) and mount.get("Type") == "tmpfs" and mount.get("Destination") in ("/work", "/tmp")):
             where = mount.get("Source") or mount.get("Name") or mount.get("Destination") if isinstance(mount, dict) else mount
@@ -591,6 +626,45 @@ class Box:
             what = str(args.get("command") or args.get("path") or args.get("pattern") or "")[:120]
             self.log.calls.append({"tool": op, "what": what, "seconds": seconds, "exit_code": answer.get("exit_code"), "ok": bool(answer.get("ok"))})
             return answer
+
+    def _ready(self) -> None:
+        if not self.checked or self._closed:
+            raise BoxError("the box is not checked or already removed")
+
+    async def put(self, tar: Path) -> None:
+        """Unpack one tar file into `/work` (as the tool user). The tar is streamed from the file, never held in memory. Not a
+        tool op: the agent cannot call it."""
+        self._ready()
+        async with self._lock:
+            self._ready()
+            with open(tar, "rb") as fh:
+                done = await run_docker(
+                    "exec", "-i", "--user", TOOL_USER, self.id, "tar", "-x", "-f", "-", "-C", "/work", "--no-same-owner",
+                    stdin=fh, limit_s=PUT_LIMIT_S,
+                )
+        if done.timed_out:
+            raise BoxError(f"the files did not reach the box within {PUT_LIMIT_S:g} s", "try again; mifal doctor")
+        if done.code != 0:
+            said = done.err.decode("utf-8", "replace")
+            if "No space left" in said:
+                raise NoSpace()
+            raise BoxError("the files could not be put in the box: " + (said.strip().splitlines() or ["no answer"])[-1][:200], "mifal doctor")
+
+    async def take(self) -> Done:
+        """End every process of the tools, then read `/work/out` as one tar (`Done.out`; `Done.err` has the helper's list of what
+        it left out). Not a tool op. The host treats the tar as hostile (`lab_files.read_results`)."""
+        self._ready()
+        async with self._lock:
+            self._ready()
+            stopped = await helper_call(self.id, {"op": "stop"}, 30)
+            if not stopped.get("ok") or stopped.get("ended_all") is False:
+                raise BoxError("the box still has running processes, so its results were not read", "mifal doctor")
+            room = MAX_RESULT_BYTES + 4 * 1024 * 1024
+            done = await run_docker(*exec_args(self.id), stdin=json.dumps({"op": "pack"}).encode(), limit_s=TAKE_LIMIT_S, max_bytes=room)
+        if done.timed_out or done.code != 0:
+            why = "no answer in time" if done.timed_out else (done.err.decode("utf-8", "replace").strip().splitlines() or ["no answer"])[-1][:200]
+            raise BoxError(f"the results could not be read from the box: {why}", "mifal doctor")
+        return done
 
     async def _recover(self, why: str) -> dict[str, Any]:
         """The helper gave no valid answer or passed its limit: end every process of the tools; if that fails, remove the box."""

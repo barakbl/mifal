@@ -52,7 +52,6 @@ JOB_MAX_USD = 5.0
 JOB_TIMEOUT_S = 1200
 TRIES = 2  # a side runs once, and once more after a technical error
 LIMIT_NOTE = lab_blocks.LIMIT_NOTE  # the note of file match; a measure of the catalog has its own
-TRACE_DIR = "_lab"
 _KEY = re.compile(r"t(\d+):([ab]):(\d+)")
 _MODEL = re.compile(MODEL_PATTERN)
 _REPAIR = re.compile(r"\n\n## Repair\n\n.*\Z", re.S)
@@ -463,7 +462,7 @@ class PlannerTrial:
         block = block_of((lab.plan_of(row)["change"] or {}).get("field"))
         paths = RuntimePaths(rt.project)
         saved = await asyncio.to_thread(self._read, paths.step_dir(str(ticket), entry.run, entry.step_id) / PROMPT_MD)
-        trace_dir = paths.root / TRACE_DIR / str(job.experiment_id) / job.key.replace(":", "-")
+        trace_dir = paths.lab_dir(job.experiment_id) / job.key.replace(":", "-")
         redactor = redactor_for(load_allowed_env(rt.project))
         async with lab_copy.clean_copy(rt.project.root, entry, base=self.copy_base) as copy:
             prompt = lab_copy.replay_prompt(

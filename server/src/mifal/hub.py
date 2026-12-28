@@ -604,7 +604,7 @@ class Hub:
     async def _clean_lab_copies(self) -> None:
         """#1387: remove the clean copies a crash left in the temp folder (only the Lab's own, marked ones), while the Lab
         toggle is on. Best effort: a failure is logged and never blocks the start."""
-        from . import lab, lab_copy
+        from . import lab, lab_copy, lab_files
 
         try:
             if not await asyncio.to_thread(lab.enabled, self.home.root):
@@ -612,6 +612,10 @@ class Hub:
             removed = await asyncio.to_thread(lab_copy.clean_up)
             if removed:
                 log.info("lab: removed %d left-over copies", len(removed))
+            roots = [Path(row.path) / ".mifal" / "runtime" for row in self._rows()]  # #1463: staging folders of collected results
+            staged = [p for root in roots for p in await asyncio.to_thread(lab_files.clean_incoming, root)]
+            if staged:
+                log.info("lab: removed %d left-over staging folders", len(staged))
         except Exception:  # noqa: BLE001 - never block the start
             log.exception("clean-up of the Lab's copies failed")
 
