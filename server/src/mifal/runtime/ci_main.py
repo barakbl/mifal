@@ -10,14 +10,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from .. import main_failures, merge_ci
 from .. import merge_manager as mm
 from ..schemas import StepRecord, WaitingOn
-from . import ci_failures
+from . import ci_failures, junit
 from .deliver import _call
 from .ports import GhCheck
 
@@ -48,21 +48,40 @@ class MainView:
     unexplained: bool = False  # a failed job or check the read cannot explain: it counts as the ticket's own
     whole: bool = False  # no test is named: the whole signature was compared
     watch: list[str] = field(default_factory=list)  # what to look for in main's newest commit
+    extra: list[str] = field(default_factory=list)  # whole signature: what the PR fails with that main's failure does not
 
     @property
     def found(self) -> bool:
         return bool(self.now or self.had)
 
-    def still_on_main(self, newest_now: list[str]) -> bool:
+    def still_on_main(self, rows: list[dict]) -> bool:
+        """Main still has (some of) the failure. A browser finding is judged by the newest commit that ran the phone audit:
+        a push to main audits no pages, so an unaudited head says nothing about it."""
+        if not rows:
+            return False
         if self.whole:
-            return ci_failures.same_failure(newest_now, self.watch)
-        return any(ci_failures.same_failure([i], newest_now) for i in self.watch)
+            return ci_failures.same_failure(rows[0]["now"], self.watch)
+        return any(ci_failures.same_failure([i], (now_row(rows, i) or {}).get("now", [])) for i in self.watch)
+
+    def shows_on(self, row: dict) -> bool:
+        """This one commit shows all of the failure (an unaudited commit cannot show a browser finding)."""
+        if self.whole:
+            return ci_failures.same_failure(row["now"], self.watch)
+        return bool(self.watch) and all(ci_failures.same_failure([i], row["now"]) for i in self.watch)
 
     def main_ids(self) -> set[str]:
         return set(self.now) | set(self.had)
 
     def sha(self) -> str:
         return next(iter([*self.now.values(), *self.had.values()]), "")
+
+
+def now_row(rows: list[dict], test_id: str) -> dict | None:
+    """The stored commit that says what main has now for `test_id`: the newest one, but for a browser finding the newest that
+    ran the phone audit."""
+    if junit.is_browser_id(test_id):
+        return next((e for e in rows if e.get("audited")), None)
+    return rows[0] if rows else None
 
 
 def label(test_id: str) -> str:
@@ -147,8 +166,8 @@ async def _look(ex: "RunExecutor", read: merge_ci.ReportRead, sel: list[GhCheck]
             hit = None if named_in_ticket(i, text) else next((e for e in rows if ci_failures.same_failure([i], e["had"])), None)
             if hit is None:
                 view.own.append(i)
-            elif ci_failures.same_failure([i], newest["now"]):
-                view.now[i] = newest["sha"]
+            elif (nrow := now_row(rows, i)) is not None and ci_failures.same_failure([i], nrow["now"]):
+                view.now[i] = nrow["sha"]
             else:
                 view.had[i] = hit["sha"]
         view.watch = [*view.now, *view.had]
@@ -158,11 +177,17 @@ async def _look(ex: "RunExecutor", read: merge_ci.ReportRead, sel: list[GhCheck]
         return view
     view.whole, view.watch = True, sig
     if ci_failures.same_failure(newest["now"], sig):
-        view.now[label(sig[-1])] = newest["sha"]
+        shared = [x for x in sig if x in newest["now"]]
+        view.now[label(shared[-1])] = newest["sha"]
+        view.extra = [x for x in sig if x not in newest["now"]]
     elif (hit := next((e for e in rows if ci_failures.same_failure(e["had"], sig)), None)) is not None:
-        view.had[label(sig[-1])] = hit["sha"]
+        shared = [x for x in sig if x in hit["had"]]
+        view.had[label(shared[-1])] = hit["sha"]
+        view.extra = [x for x in sig if x not in hit["had"]]
     else:
         view.own = list(sig)
+    if view.extra:
+        view.unexplained = True  # the PR fails with more than main's failure: that part is the ticket's
     return view
 
 
@@ -174,8 +199,11 @@ async def without_main_now(ex: "RunExecutor", read: merge_ci.ReportRead, sel: li
     view = await look(ex, read, sel)
     if view.whole or not view.now:
         return read
-    out = merge_ci.ReportRead(**{**read.__dict__, "failed_now": {k: v for k, v in read.failed_now.items() if k not in view.now}})
-    return out
+    left = {k: v for k, v in read.failed_now.items() if k not in view.now}
+    fields = {**read.__dict__, "failed_now": left}
+    if not left and not read.unreadable_jobs:  # nothing of ours: no "failed jobs" entry for the Coder either
+        fields["scan"] = replace(read.scan, job="")
+    return merge_ci.ReportRead(**fields)
 
 
 def line_for(view: MainView, head_text: str = "") -> str:
@@ -224,15 +252,18 @@ async def wait_for_main(
             main_head = await _main_head(ex, step, base)
             if main_head is None:
                 continue
-            outcome = await _bring_in(ex, step, base, main_head)
-            if outcome == "busy":
-                continue  # not judged on the old merge: main is brought in when the reviewers are done
-            if outcome is not None:
-                return outcome
+            finished = await _main_finished(ex, main_head)
             await asyncio.to_thread(main_failures.note, gh, env.engine, base, main_head)
             rows = main_failures.entries(env.engine, base)
-            if rows and rows[0]["sha"] == main_head and not view.still_on_main(rows[0]["now"]) and (
-                    await _main_finished(ex, main_head)):
+            head_row = rows[0] if rows and rows[0]["sha"] == main_head else None
+            if finished and head_row is not None and not view.shows_on(head_row):
+                # main's head is done and does not show all of the failure (or cannot tell): worth bringing in
+                outcome = await _bring_in(ex, step, base, main_head)
+                if outcome == "busy":
+                    continue  # not judged on the old merge: main is brought in when the reviewers are done
+                if outcome is not None:
+                    return outcome
+            if head_row is not None and finished and not view.still_on_main(rows):
                 ex._event("info", f"main no longer has the failure at {main_head[:7]}", step=step.id)
                 return "again"
         mins = int(r.ci_main_wait_s // 60)

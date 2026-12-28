@@ -114,15 +114,16 @@ def _trim(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def refresh(hub: GitHub, engine: Engine, branch: str, commits: list[str]) -> None:
-    """Read the CI of the commits of `branch` (`commits`, newest first) that are not stored yet: until `KEEP` with a finished
-    CI are known, at most `LOOK_BACK` commits. The newest is read again (its CI may have changed). Never raises."""
+    """Read the CI of the commits of `branch` (`commits`, newest first): until `KEEP` with a finished CI are known, at
+    most `LOOK_BACK` commits. A stored commit is read again too (a nightly audit finishes after main moved on); `note` reads
+    no report or log when its checks did not change. Never raises."""
     have = {e["sha"] for e in entries(engine, branch)}
     found = 0
-    for i, sha in enumerate(commits[:LOOK_BACK]):
+    for sha in commits[:LOOK_BACK]:
         if found >= KEEP:
             break
-        if (sha not in have or i == 0) and not note(hub, engine, branch, sha) and sha not in have:
-            continue
+        if not note(hub, engine, branch, sha) and sha not in have:
+            continue  # not finished; a stored commit whose re-read failed still counts
         found += 1
     order = {sha: i for i, sha in enumerate(commits)}
     with mm._store_lock:

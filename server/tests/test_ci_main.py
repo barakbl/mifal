@@ -11,6 +11,7 @@ from test_ci_node import RUN, URL, ci_harness, ci_steps, finish, pr_of, run, sti
 from test_main_moved import someone
 from test_stacked_runs import coder, git
 
+from mifal import merge_manager as mm
 from mifal.runtime import ci_main
 from mifal.runtime.ports import GhCheck
 
@@ -27,13 +28,21 @@ def url(n: int) -> str:
     return f"https://github.com/acme/widgets/actions/runs/{n}/job/1"
 
 
+def main_checks(h: Harness, sha: str, n: int, state: str) -> None:
+    """Main's commit: its push CI is green, and the nightly audit (a `schedule` run, the only one that audits pages since
+    #1508) says `state`."""
+    h.gh.set_checks(sha, [GhCheck(name="test", state="success", url=url(n + 1000)),
+                          GhCheck(name=mm.PHONE_AUDIT_CHECK, state=state, url=url(n))])
+    h.gh.set_run_event(n, "schedule")
+
+
 def main_red(h: Harness, sha: str, n: int = MAIN_RUN, log: str = OVERLAP) -> None:
-    h.gh.set_checks(sha, [GhCheck(name=CHECK, state="failure", url=url(n))])
+    main_checks(h, sha, n, "failure")
     h.gh.set_run_log(n, log)
 
 
 def main_green(h: Harness, sha: str, n: int = 56) -> None:
-    h.gh.set_checks(sha, [GhCheck(name=CHECK, state="success", url=url(n))])
+    main_checks(h, sha, n, "success")
 
 
 def pr_red(h: Harness, sha: str, log: str = OVERLAP) -> None:
@@ -257,6 +266,7 @@ def test_a_failed_job_that_names_no_test_matches_the_same_job_of_main(tmp_path):
         n = h.issue()
         main_red(h, main_sha(h), log=log)
         h.gh.set_checks(main_sha(h), [GhCheck(name="lint", state="failure", url=url(MAIN_RUN))])
+        h.gh.set_run_event(MAIN_RUN, "push")  # a failed job of main's own push CI
 
         async def driver():
             pr = await pr_of(h)
@@ -364,3 +374,62 @@ def test_labels_show_page_and_rule_once_at_most_three_and_count_the_rest():
     ids = [f"/dashboard | {w} | light | overlap" for w in (390, 768, 1280)] + [f"/p{i} | 390 | dark | clipped" for i in range(4)]
     assert ci_main.label(ids[0]) == "/dashboard, overlap"
     assert ci_main.labels(ids) == "/dashboard, overlap, /p0, clipped, /p1, clipped, +2 more"
+
+
+def test_a_newer_commit_without_a_phone_audit_does_not_clear_a_browser_finding_of_the_nightly_run(tmp_path):
+    async def main():
+        h = ci_harness(tmp_path)
+        push = someone(h)
+        await h.rt.start()
+        n = h.issue()
+        old = main_sha(h)
+        main_red(h, old)  # the nightly audit found the overlap on this commit
+        newest = push("later.txt", "a push to main audits no pages\n")
+        h.gh.set_checks(newest, [GhCheck(name="test", state="success", url=url(70)),
+                                 GhCheck(name=mm.PHONE_AUDIT_CHECK, state="success", url=url(71))])  # skipped: audited nothing
+
+        async def driver():
+            pr = await pr_of(h)
+            pr_red(h, pr.head_sha)
+            step = await wait_for(lambda: waiting_step(h, n))
+            assert step.summary == WAITING.format(sha=old[:7]) and h.gh.state.reruns == []
+            assert len([s for s in h.record(n).steps if s.role == "coder"]) == 1
+            pr_green(h, "fixed0001")  # the PR moves on (a push of its own)
+            h.gh.set_head_sha(pr.number, "fixed0001")
+
+        await finish(h, n, driver())
+        assert h.record(n).status == "succeeded"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_job_of_the_pr_next_to_the_job_main_fails_is_the_tickets_own(tmp_path, still_clock):
+    log = "##[mifal-job] lint\nruff: 3 errors\n##[error]lint failed in src/a.py\n##[error]Process completed with exit code 1.\n"
+    both = log + "##[mifal-job] build\nboom\n##[error]build failed in src/b.py\n##[error]Process completed with exit code 1.\n"
+
+    async def main():
+        h = ci_harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+        h.gh.set_checks(main_sha(h), [GhCheck(name="lint", state="failure", url=url(MAIN_RUN))])
+        h.gh.set_run_event(MAIN_RUN, "push")
+        h.gh.set_run_log(MAIN_RUN, log)
+
+        async def driver():
+            pr = await pr_of(h)
+            h.gh.set_checks(pr.head_sha, [GhCheck(name="lint", state="failure", url=URL), GhCheck(name="build", state="failure", url=URL)])
+            h.gh.set_run_log(RUN, both)
+            await wait_for(lambda: h.gh.state.reruns)  # a job that names no test: the one re-run, as always
+            still_clock.go(minutes=10)
+            await wait_for(lambda: any(s.outcome == "fail" for s in ci_steps(h, n)))
+            first = ci_steps(h, n)[0]
+            assert first.waiting_on is None and "Not main's, from this ticket: build" in first.summary
+            h.gh.set_checks("fixed0001", [GhCheck(name="lint", state="success", url=URL)])
+            h.gh.set_head_sha(pr.number, "fixed0001")
+
+        await finish(h, n, driver())
+        assert h.record(n).ci_main_wait_s == 0
+        await h.rt.stop()
+
+    run(main())

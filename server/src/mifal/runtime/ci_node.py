@@ -915,6 +915,9 @@ def _fail(
         else:
             waited = f"; CI waited {int(r.ci_main_wait_s // 60)} min for it to go" if main.now and r.ci_main_wait_s >= ci_main.WAIT_MAX_S else ""
             main_line = f"Main {'has' if main.now else 'had'} it too at {main.sha()[:7]}: {ci_main.labels(sorted(main.main_ids()))}" + waited
+            if split and main.whole and main.extra:  # main's failure is only part of what the PR fails with
+                own_jobs = [x[5:] for x in main.extra if x.startswith("job: ")] or main.extra[:2]
+                main_line += f". Not main's, from this ticket: {', '.join(own_jobs)}"
     if why is None:  # a red run
         if head not in r.ci_red_heads:
             r.ci_red_heads.append(head)

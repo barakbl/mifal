@@ -137,3 +137,20 @@ def test_a_red_nightly_run_alone_does_not_pause_merging_but_its_finding_is_kept(
     health = base_health.evaluate(hub, engine, MergeRules())
     assert health.state == "green" and not health.paused
     assert main_failures.entries(engine, "main")[0]["now"] == [ID]
+
+
+def test_a_nightly_audit_that_finishes_on_a_stored_commit_after_main_moved_is_read(engine):
+    hub = FakeGitHub()
+    for i, sha in enumerate(["n1", "n0"]):  # n0 is the newest
+        hub.set_checks(sha, [GhCheck(name="test", state="success", url=url(300 + i))])
+    main_failures.refresh(hub, engine, "main", ["n0", "n1"])
+    assert [e["now"] for e in main_failures.entries(engine, "main")] == [[], []]
+    hub.set_checks("n1", [
+        GhCheck(name="test", state="success", url=url(301)),
+        GhCheck(name=main_failures.mm.PHONE_AUDIT_CHECK, state="failure", url=url(310)),
+    ])
+    hub.set_run_log(310, LINE)
+    hub.set_run_event(310, "schedule")
+    main_failures.refresh(hub, engine, "main", ["n0", "n1"])  # n1 is no longer main's newest
+    old = next(e for e in main_failures.entries(engine, "main") if e["sha"] == "n1")
+    assert old["now"] == [ID] and old["audited"]
