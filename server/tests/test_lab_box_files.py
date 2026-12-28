@@ -157,7 +157,7 @@ def test_too_many_files_keep_the_first_200_and_list_the_rest() -> None:
     assert result.left_out.items == [{"path": "f200.txt", "why": "over 200 files"}]
 
 
-def test_the_listing_of_what_was_left_out_is_short() -> None:
+def test_the_listing_of_what_was_left_out_is_bounded() -> None:
     tar = make_tar([reg(f"b{i}.bin", b"\0") for i in range(lab_files.LEFT_OUT_NAMES + 5)])
     result = lab_files.read_results(tar, red())
     assert len(result.left_out.items) == lab_files.LEFT_OUT_NAMES and result.left_out.more == 5
@@ -404,7 +404,9 @@ def test_what_the_helper_says_it_left_out_is_untrusted_text(project: Project) ->
     said = json.dumps({"left_out": [{"path": f"{TOKEN}\x1b[31m" + "p" * 500, "why": "a link"}, {"path": 5}, "x"], "more": 3}).encode()
     items, more = lab_files._helper_list(b"warning\n" + said + b"\n", red())
     assert more == 3 and len(items) == 1 and TOKEN not in items[0]["path"] and len(items[0]["path"]) <= 200 and "\x1b" not in items[0]["path"]
-    assert lab_files._helper_list(b"nothing useful\n", red()) == ([], 0)
+    unread, _more = lab_files._helper_list(b"nothing useful\n", red())
+    assert len(unread) == 1 and "could not be read" in unread[0]["why"]
+    assert lab_files._helper_list(b"", red()) == ([], 0)
     assert lab_files._helper_list(json.dumps({"more": True}).encode(), red()) == ([], 0)
 
 
@@ -674,3 +676,11 @@ def test_what_lab_copy_made_for_a_pool_entry_still_needs_its_merge_commit_check(
     assert run(go(lab_copy.At(start_commit=past.start, ticket=5))) == "mifal/issue-5"
     with pytest.raises(lab_copy.CopyError, match="merge commit"):  # a later commit named as the one that must be unknown, and it is known
         run(go(lab_copy.At(start_commit=past.later, merge_commit=past.start)))
+
+
+def test_a_long_non_ascii_list_from_the_helper_is_read_whole() -> None:
+    names = [{"path": "\u05d0" * 200, "why": "a link"} for _ in range(300)]
+    line = json.dumps({"left_out": names, "more": 0}).encode()
+    assert len(line) > 64 * 1024 and lab_box.PACK_ERR_BYTES > 5000 * 200 * 12
+    items, more = lab_files._helper_list(line + b"\n", red())
+    assert len(items) == 300 and more == 0

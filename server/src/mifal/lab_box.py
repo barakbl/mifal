@@ -56,6 +56,7 @@ WORK_RESERVE_BYTES = 512 * 1024**2
 #: what may come out of a box
 MAX_RESULT_FILES = 200
 MAX_RESULT_BYTES = 50 * 1024 * 1024
+PACK_ERR_BYTES = 16 * 1024 * 1024  # the helper's list of left-out files: 5000 names of 200 characters, 12 bytes each in JSON
 PUT_LIMIT_S, TAKE_LIMIT_S = 600.0, 300.0
 
 TOOL_OPS = frozenset({"run", "read", "write", "edit", "search"})
@@ -157,7 +158,7 @@ def _kill_group(proc: asyncio.subprocess.Process) -> None:
         proc.kill()
 
 
-async def run_docker(*argv: str, stdin: bytes | IO[bytes] | None = None, limit_s: float = 30.0, max_bytes: int = 1 << 20) -> Done:
+async def run_docker(*argv: str, stdin: bytes | IO[bytes] | None = None, limit_s: float = 30.0, max_bytes: int = 1 << 20, max_err: int = 64 * 1024) -> Done:
     """Run `docker <argv>` with a list of arguments (never a shell), a time limit and a cap on what is read back. `stdin` is
     bytes, or an open binary file that the subprocess reads itself (a tar is never held in memory)."""
     path = docker_path()
@@ -177,7 +178,7 @@ async def run_docker(*argv: str, stdin: bytes | IO[bytes] | None = None, limit_s
         with contextlib.suppress(BrokenPipeError, ConnectionResetError, OSError):
             proc.stdin.close()
 
-    work = asyncio.gather(feed(), _read_capped(proc.stdout, max_bytes), _read_capped(proc.stderr, 64 * 1024), proc.wait())
+    work = asyncio.gather(feed(), _read_capped(proc.stdout, max_bytes), _read_capped(proc.stderr, max_err), proc.wait())
     try:
         _, out, err, code = await asyncio.wait_for(asyncio.shield(work), timeout=limit_s)
     except asyncio.TimeoutError:
@@ -660,7 +661,7 @@ class Box:
             if not stopped.get("ok") or stopped.get("ended_all") is False:
                 raise BoxError("the box still has running processes, so its results were not read", "mifal doctor")
             room = MAX_RESULT_BYTES + 4 * 1024 * 1024
-            done = await run_docker(*exec_args(self.id), stdin=json.dumps({"op": "pack"}).encode(), limit_s=TAKE_LIMIT_S, max_bytes=room)
+            done = await run_docker(*exec_args(self.id), stdin=json.dumps({"op": "pack"}).encode(), limit_s=TAKE_LIMIT_S, max_bytes=room, max_err=PACK_ERR_BYTES)
         if done.timed_out or done.code != 0:
             why = "no answer in time" if done.timed_out else (done.err.decode("utf-8", "replace").strip().splitlines() or ["no answer"])[-1][:200]
             raise BoxError(f"the results could not be read from the box: {why}", "mifal doctor")

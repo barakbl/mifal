@@ -49,7 +49,7 @@ BLOCK = 4096  # a file or a folder in memory takes whole pages
 OWNER = 1000  # the box's tool user
 RUN_FILE_BYTES = 20 * 1024 * 1024  # a past run's file over this is left out
 NAME_CHARS, NAME_PARTS = 200, 10
-LEFT_OUT_NAMES = 100  # what is listed by name; the rest is only counted
+LEFT_OUT_NAMES = 5000  # what is listed by name (the helper walks at most as many entries); the rest is only counted
 INCOMING = re.compile(r"^\.incoming-(\d+)-")
 RESULTS = "results"
 NEXT_FEWER = "name fewer past runs, or explore a smaller repo"
@@ -593,6 +593,8 @@ def _helper_list(err: bytes, redactor: Redactor) -> tuple[list[dict[str, str]], 
     except ValueError:
         said = None
     if not isinstance(said, dict):
+        if lines:
+            return [{"path": "(the box's list)", "why": "the list of files the box left out could not be read"}], 0
         return [], 0
     items = []
     for item in (said.get("left_out") if isinstance(said.get("left_out"), list) else [])[:LEFT_OUT_NAMES]:

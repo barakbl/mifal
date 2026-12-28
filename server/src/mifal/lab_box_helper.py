@@ -24,7 +24,7 @@ SEARCH_LINES, SEARCH_S = 200, 30.0
 WRITE_BYTES = 5 * 1024 * 1024
 OUT = "out"  # the one folder the agent puts its results in (under /work)
 PACK_FILES, PACK_BYTES = 200, 50 * 1024 * 1024
-PACK_ENTRIES, PACK_DEPTH, PACK_NAMES = 5000, 10, 100
+PACK_ENTRIES, PACK_DEPTH, PACK_NAMES = 5000, 10, 5000
 
 
 def cut(text, limit=OUTPUT_CHARS):

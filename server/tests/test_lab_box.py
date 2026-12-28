@@ -165,7 +165,7 @@ class Recorder:
         self.calls: list[tuple[tuple[str, ...], bytes | None]] = []
         self.answer = answer or (lambda argv, stdin: Done(0, json.dumps({"ok": True, "output": "ok", "exit_code": 0}).encode()))
 
-    async def __call__(self, *argv: str, stdin: bytes | None = None, limit_s: float = 30.0, max_bytes: int = 0) -> Done:
+    async def __call__(self, *argv: str, stdin: bytes | None = None, limit_s: float = 30.0, max_bytes: int = 0, max_err: int = 0) -> Done:
         self.calls.append((argv, stdin))
         return self.answer(argv, stdin)
 
@@ -240,7 +240,7 @@ def test_put_and_take_refuse_a_box_that_is_not_checked_or_is_removed(monkeypatch
 def test_put_streams_one_tar_with_fixed_arguments(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     seen: list[tuple[str, ...]] = []
 
-    async def fake(*argv: str, stdin: Any = None, limit_s: float = 30.0, max_bytes: int = 0) -> Done:
+    async def fake(*argv: str, stdin: Any = None, limit_s: float = 30.0, max_bytes: int = 0, max_err: int = 0) -> Done:
         seen.append(argv)
         assert stdin.read() == b"tar-bytes"  # an open file, not bytes held in memory
         return Done(0)
@@ -622,7 +622,7 @@ def test_an_odd_mount_is_found(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_box_open_removes_a_box_that_breaks_a_rule_before_anything_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     ran: list[str] = []
 
-    async def fake(*argv: str, stdin: bytes | None = None, limit_s: float = 30.0, max_bytes: int = 0) -> Done:
+    async def fake(*argv: str, stdin: bytes | None = None, limit_s: float = 30.0, max_bytes: int = 0, max_err: int = 0) -> Done:
         ran.append(argv[0])
         if argv[:2] == ("image", "inspect"):
             return Done(0, json.dumps(IMAGE_ENV).encode())
@@ -653,7 +653,7 @@ def test_box_open_removes_a_container_made_while_the_create_was_stopped(monkeypa
     ran: list[tuple[str, ...]] = []
     labels = {"mifal.lab": "1", "mifal.lab.host": lab_box.socket.gethostname(), "mifal.lab.pid": str(os.getpid())}
 
-    async def fake(*argv: str, stdin: bytes | None = None, limit_s: float = 30.0, max_bytes: int = 0) -> Done:
+    async def fake(*argv: str, stdin: bytes | None = None, limit_s: float = 30.0, max_bytes: int = 0, max_err: int = 0) -> Done:
         ran.append(argv)
         if argv[0] == "create":
             raise asyncio.CancelledError
