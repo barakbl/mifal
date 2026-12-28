@@ -21,7 +21,7 @@ from . import net_check, net_gate, net_gauges, net_mutate, net_stop
 from .config import Project
 from .net_service import NetError, NetService
 from .net_surface_map import build_surface_map
-from .net_surface import adapter_for, scan_surfaces, scenario_tags, source_files
+from .net_surface import adapter_for, scan_surfaces, source_files
 from .net_tree import TreeError
 from .schemas import (
     ChildTicket, DeadCode, Gauges, Mutant, NetConfig, NetLoopState, NetView, ProgramResult, Round, StopStatus, SuspectedBug, SurfaceItem,
