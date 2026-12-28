@@ -434,7 +434,6 @@ def test_the_cost_of_a_turn_is_priced_from_the_prices_file_and_the_sink_reports_
 
 
 def checked(w: World, i: int, files: dict[str, str]) -> lab_report.Checked:
-    state = {"commit": w.base, "runs": [[3, 1]]}
     sources = lab_report.Sources(w.h.project, w.base, [lab_files.RunRef(3, 1)], lab_files.project_redactor(w.h.project), files)
     return lab_report.check(files, sources, w.h.project, REPO, i)
 

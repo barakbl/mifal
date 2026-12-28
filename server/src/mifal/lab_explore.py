@@ -65,7 +65,7 @@ _PATCH_FILE = "/work/out/" + lab_report.PATCH
 PATCH_COMMAND = "cd /work/repo && git add -A -N && git diff {commit} > " + _PATCH_FILE + "; [ -s " + _PATCH_FILE + " ] || rm -f " + _PATCH_FILE
 _REF = re.compile(r"#(\d+)")
 
-SYSTEM = f"""You are the lab operator of mifal's Lab. You do an Explore: you work freely in a locked box to answer one question, and you hand over what you found. Nothing you do is proof of anything; a Trial, which code counts, is the proof.
+SYSTEM = """You are the lab operator of mifal's Lab. You do an Explore: you work freely in a locked box to answer one question, and you hand over what you found. Nothing you do is proof of anything; a Trial, which code counts, is the proof.
 
 Your tools are run, read, write, edit and search, and they work INSIDE the box: a Linux container with bash, git, python3 and node, and no network. A sixth tool, left, says how much time and money you have left. You have no other tool.
 
