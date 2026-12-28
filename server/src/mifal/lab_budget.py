@@ -130,6 +130,42 @@ def give_back(engine: Engine, job_id: int, now: datetime, spent: float = 0.0, bi
         return True
 
 
+def resize_job(engine: Engine, job_id: int, max_usd: float) -> bool:
+    """An open job that was given back asks for what is left now (#1464): its maximum changes, and nothing else. False when the job
+    is not open (a running job holds its maximum)."""
+    with Session(engine) as s:
+        job = s.get(LabJobRow, job_id)
+        if job is None or job.status != "open":
+            return False
+        job.max_usd = float(max_usd)
+        s.add(job)
+        s.commit()
+        return True
+
+
+def drop_job(engine: Engine, job_id: int, result: Any, now: datetime) -> bool:
+    """An open job that must not run again (nothing left to pay it with) is `done` with `result`, at no cost, so that the
+    experiment concludes (#1464). False when the job is not open."""
+    with Session(engine) as s:
+        job = s.get(LabJobRow, job_id)
+        if job is None or job.status != "open":
+            return False
+        job.status, job.result_json, job.finished, job.cost_usd = "done", json.dumps(result, ensure_ascii=False), now.isoformat(), 0.0
+        s.add(job)
+        s.commit()
+        return True
+
+
+def book_extra(engine: Engine, experiment_id: int, job_id: int, usd: float, billing: str, now: datetime) -> None:
+    """Book money a killed process spent that no job closed (an estimate), as a `booked` line of its own (#1464)."""
+    _check_billing(billing)
+    if usd <= 0:
+        return
+    with Session(engine) as s:
+        s.add(LabSpendRow(at=now.isoformat(), experiment_id=experiment_id, job_id=job_id, status="booked", amount=float(usd), billing=billing))
+        s.commit()
+
+
 def recover(engine: Engine, now: datetime) -> list[int]:
     """After a start: every job a killed process left `running` goes back to `open` with its hold released. Returns their
     ids. A finished job is never touched, so it never runs twice."""

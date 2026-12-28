@@ -282,3 +282,23 @@ def test_an_old_database_gets_the_no_wait_column_switched_off(tmp_path, monkeypa
     row = lab.get_row(e, i)
     assert row.no_wait is False and row.state == "running"
     e.dispose()
+
+
+# -- a job that was given back asks for what is left (#1464) ----------------------------------------------------------------
+
+
+def test_an_open_job_can_be_resized_dropped_or_given_extra_money_booked(engine, exp):
+    (jid,) = plan(engine, exp, 1, max_usd=4.0)
+    assert lab_budget.resize_job(engine, jid, 2.5) and job(engine, jid).max_usd == 2.5
+    lab_budget.book_extra(engine, exp, jid, 0.7, "api", NOW)
+    lab_budget.book_extra(engine, exp, jid, 0.0, "api", NOW)  # nothing to book
+    assert spend(engine) == [("booked", 0.7)] and lab_budget.left(engine, lab.get_row(engine, exp)) == pytest.approx(5.0 - 0.7)
+    with pytest.raises(ValueError):
+        lab_budget.book_extra(engine, exp, jid, 1.0, "gold", NOW)
+    assert lab_budget.begin_job(engine, jid, "api", NOW)
+    assert not lab_budget.resize_job(engine, jid, 1.0) and job(engine, jid).max_usd == 2.5  # a running job holds its maximum
+    assert not lab_budget.drop_job(engine, jid, {"x": 1}, NOW)
+    lab_budget.give_back(engine, jid, NOW)
+    assert lab_budget.drop_job(engine, jid, {"x": 1}, NOW)
+    done = job(engine, jid)
+    assert (done.status, done.cost_usd, done.result_json) == ("done", 0.0, '{"x": 1}') and lab_budget.next_open(engine, exp) is None

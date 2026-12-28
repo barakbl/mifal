@@ -15,9 +15,9 @@ export const ENDED_SHOWN = 20
 
 const isSelfCheck = (e: Pick<LabListItem, 'self_check'>) => e.self_check !== ''
 
-/** Waiting ones first, then counted Trials that need a decision (a counted self-check has nothing to decide). */
+/** Waiting ones first, then counted Trials that need a decision (a counted self-check has nothing to decide, and neither has an Explore: it has no verdict, #1464). */
 const group = (e: LabListItem): GroupKey => {
-  if (e.state === 'waiting' || (e.state === 'counted' && !isSelfCheck(e))) return 'waits'
+  if (e.state === 'waiting' || (e.state === 'counted' && !isSelfCheck(e) && e.mode === 'trial')) return 'waits'
   if (e.state === 'running' || e.state === 'paused') return 'running'
   if (e.state === 'draft') return 'drafts'
   return 'ended'

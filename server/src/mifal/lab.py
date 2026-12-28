@@ -13,10 +13,10 @@ import threading
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from sqlalchemy import Engine, update
+from sqlalchemy import Engine, and_, or_, update
 from sqlmodel import Session, col, select
 
-from . import features, lab_blocks, lab_budget
+from . import features, lab_blocks, lab_budget, yamlio
 from .db import LabEventRow, LabExperimentRow
 from .lab_runner import LabRunner
 
@@ -79,7 +79,7 @@ def template() -> str:
     changes, measures = lab_blocks.changes("planner"), lab_blocks.measures("planner")
     return f"""\
 # A Lab experiment (docs/lab.md). Save it as a file and run: mifal lab new --file <file>
-mode: trial            # trial (code counts, only a Trial is proof) or explore (an agent works freely and hands over drafts)
+mode: trial            # trial (code counts, only a Trial is proof) or explore (an agent works freely in a box and hands over a report and up to 3 drafts of Trials; it proves nothing)
 question: Does Opus plan better than Sonnet?   # plain words, ends with a question mark
 source: owner          # owner, or the id of a challenge
 # background: what is already known, before the hypothesis. "Nothing known" is allowed, but it must be written.
@@ -387,7 +387,7 @@ def list_experiments(engine: Engine, repo: str, state: str | None = None) -> dic
 def owner_rows(engine: Engine, repo: str) -> list[LabExperimentRow]:
     """#1424: the experiments that need the owner now: waiting for approval, or counted (a verdict, no decision) and not a
     self-check (the Lab page's own rule)."""
-    return [r for r in _rows(engine, repo) if r.state == "waiting" or (r.state == "counted" and not r.self_check)]
+    return [r for r in _rows(engine, repo) if r.state == "waiting" or (r.state == "counted" and not r.self_check and r.mode == "trial")]
 
 
 def count(rows: list[LabExperimentRow]) -> dict[str, Any]:
@@ -751,11 +751,66 @@ def resume(engine: Engine, experiment_id: int, who: str = "lab") -> LabExperimen
     return _move(engine, experiment_id, "running", who)
 
 
-def finish(engine: Engine, experiment_id: int, verdict: str, result: dict[str, Any], who: str = "lab") -> LabExperimentRow:
-    """running -> counted with the verdict code gave. Only code calls this (no route)."""
+def finish(engine: Engine, experiment_id: int, verdict: str | None, result: dict[str, Any], who: str = "lab") -> LabExperimentRow:
+    """running -> counted with the verdict code gave. Only code calls this (no route). An Explore has no verdict (None, and only an
+    Explore): its drafts become records now (#1464)."""
+    if verdict is None:
+        if get_row(engine, experiment_id).mode != "explore":
+            raise _bad("a Trial needs a verdict", f"use one of {', '.join(VERDICTS)}")
+        moved = _move(engine, experiment_id, "counted", who, note="done", verdict=None, result_json=json.dumps(result, ensure_ascii=False))
+        return make_drafts(engine, moved)
     if verdict not in VERDICTS:
         raise _bad(f"unknown verdict {verdict!r}", f"use one of {', '.join(VERDICTS)}")
     return _move(engine, experiment_id, "counted", who, note=verdict, verdict=verdict, result_json=json.dumps(result))
+
+
+def set_explore_result(engine: Engine, experiment_id: int, result: dict[str, Any]) -> LabExperimentRow:
+    """The outcome of an Explore that ends without being counted (a stop, or a runner that failed) (#1464): what was collected is
+    kept, and its drafts become records. Only once: a result that is already there stays. Only code calls this (no route)."""
+    with _LOCK, Session(engine) as s:
+        row = s.get(LabExperimentRow, experiment_id)
+        if row is None:
+            raise refusal(404, f"no experiment {experiment_id}", "mifal lab list")
+        if row.mode != "explore" or row.state not in ("running", "paused", "stopped"):
+            raise refusal(409, f"experiment {experiment_id} is {row.mode} and {row.state}: no outcome is kept for it", f"mifal lab show {experiment_id}")
+        if (json.loads(row.result_json or "null") or {}).get("report"):
+            return row
+        row.result_json, row.updated = json.dumps(result, ensure_ascii=False), _now()
+        s.add(row)
+        s.commit()
+        s.refresh(row)
+        s.expunge(row)
+    return make_drafts(engine, row)
+
+
+def make_drafts(engine: Engine, row: LabExperimentRow) -> LabExperimentRow:
+    """The drafts of an Explore's result that passed the checks become draft Trials (`source: explore:ID`), once each: the id is
+    stored in the result, so a second call makes none. They are drafts: the owner submits and approves them like any other. One that
+    the rules refuse now is kept as text with the reason."""
+    with _LOCK:
+        fresh = get_row(engine, row.id or 0)
+        result = json.loads(fresh.result_json or "null")
+        if fresh.mode != "explore" or not isinstance(result, dict):
+            return fresh
+        changed = False
+        for d in result.get("drafts") or []:
+            if not (isinstance(d, dict) and d.get("ok") and d.get("id") is None):
+                continue
+            try:
+                made = create(engine, fresh.repo, yamlio.load(d["text"]), "explore")
+            except (LabError, yamlio.YAMLError, KeyError) as exc:
+                d["ok"], d["reason"] = False, (exc.message if isinstance(exc, LabError) else str(exc)).removeprefix("error: ")
+            else:
+                d["id"] = made.id
+            changed = True
+        if changed:
+            with Session(engine) as s:
+                stored = s.get(LabExperimentRow, fresh.id)
+                assert stored is not None
+                stored.result_json = json.dumps(result, ensure_ascii=False)
+                s.add(stored)
+                s.commit()
+        return get_row(engine, fresh.id or 0)
 
 
 def ticket_entries(row: LabExperimentRow) -> list[dict[str, Any]]:
@@ -924,6 +979,8 @@ def decide(engine: Engine, repo: str, experiment_id: int, decision: Any, note: A
         raise _bad("the note of a decision must be text", "write the note as text, or leave it out")
     text = (note or "").strip()  # #1422: the note is optional; a missing or blank one is stored as an empty note
     row = get_row(engine, experiment_id, repo)
+    if row.mode == "explore":
+        raise refusal(409, f"experiment {row.id} is an Explore: it has no verdict, so there is nothing to decide", f"mifal lab show {row.id}; the Trials it drafted are decided on their own")
     warnings: list[str] = []
     if decision == "adopted" and row.verdict == "clear" and row.mode == "trial" and replication_of(engine, row) != "confirmed":
         warnings.append("This result is not confirmed by a replication. It is adopted anyway: the decision is yours.")
@@ -960,6 +1017,17 @@ def live_rows(engine: Engine) -> list[LabExperimentRow]:
     with Session(engine) as s:
         return list(s.exec(select(LabExperimentRow).where(col(LabExperimentRow.state).in_(("running", "paused")))
                            .order_by(col(LabExperimentRow.locked_at), col(LabExperimentRow.id))).all())
+
+
+def loop_rows(engine: Engine) -> tuple[list[LabExperimentRow], list[LabExperimentRow]]:
+    """What the loop looks at, in one query: (the live rows as `live_rows`, the Explores that were approved, are stopped and have no
+    outcome yet (#1464): the loop hands over what they collected). Once the outcome is written a row no longer matches."""
+    stopped = and_(LabExperimentRow.mode == "explore", LabExperimentRow.state == "stopped", col(LabExperimentRow.locked_at).is_not(None),
+                   col(LabExperimentRow.result_json).in_(("null", "")))
+    with Session(engine) as s:
+        rows = list(s.exec(select(LabExperimentRow).where(or_(col(LabExperimentRow.state).in_(("running", "paused")), stopped))
+                           .order_by(col(LabExperimentRow.locked_at), col(LabExperimentRow.id))).all())
+    return [r for r in rows if r.state != "stopped"], [r for r in rows if r.state == "stopped"]
 
 
 def budget_reason(row: LabExperimentRow, summary: dict[str, Any], max_usd: float) -> str:

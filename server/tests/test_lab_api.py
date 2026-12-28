@@ -526,3 +526,28 @@ def test_the_server_stores_the_text_of_each_instruction_side_and_never_reads_a_p
     refused = client.post(L, json=trial(change={"field": "planner_instructions", "a": "today", "b": {"file": "/etc/hosts"}}))
     assert refused.status_code == 422
     assert refused.json()["detail"] == "error: the server does not read a file path. next: send the text and its name: {text, name}; the CLI and the page read the file"
+
+
+# -- an Explore's outcome (#1464) -------------------------------------------------------------------------------------------
+
+
+def test_an_explore_carries_its_outcome_in_result_and_its_patch_in_patch_text(client, on, runner):
+    d = client.post(L, json={"mode": "explore", "question": "What?", "background": "Nothing known.", "budget_usd": 5}).json()
+    assert d["patch_text"] is None and d["result"] is None and d["verdict"] is None
+    client.post(f"{L}/{d['id']}/submit")
+    assert client.post(f"{L}/{d['id']}/approve").status_code == 200
+    engine = ctx_of(client).engine
+    lab.finish(engine, d["id"], None, {
+        "report": "This is exploration. Nothing here is proven.\n", "end_reason": "the agent was done", "drafts": [{"ok": False, "text": "x: 1", "reason": "no", "id": None}],
+        "needs": ["a package index"], "patch": None, "refused_calls": 0, "left_out": [],
+    })
+    got = client.get(f"{L}/{d['id']}").json()
+    assert got["state"] == "counted" and got["verdict"] is None and got["patch_text"] is None
+    assert got["result"]["report"].startswith("This is exploration.") and got["result"]["needs"] == ["a package index"]
+    decided = client.post(f"{L}/{d['id']}/decide", json={"decision": "adopted", "note": ""})
+    assert decided.status_code == 409 and "Explore" in decided.json()["detail"]
+    assert client.get(L).json()["count"]["counted"] == 0  # not among the Trials
+
+
+def test_a_trial_has_no_patch_text(client, on, runner):
+    assert make(client)["patch_text"] is None

@@ -90,6 +90,8 @@ class LabRunner(Protocol):
     #   `check(row)`: called when the plan is submitted; raises `lab.LabError` (a 422) for a plan it cannot run
     #   `async prepare(rt, row)`: called before `plan` when no job is open (the pick of the tickets needs the repo); may raise
     #   `LabStop`
+    #   `resize(rt, row, job) -> (max_usd | None, result)`: called before the gate for an open job (#1464); a number is the most
+    #   the job may cost now, None drops the job (it is done at no cost with `result`)
 
     async def plan(self, engine: Engine, row: LabExperimentRow, jobs: list[LabJobRow]) -> list[JobSpec]:
         """Called when no job is open: the jobs still to do. Empty means there are no more. May raise `LabStop`."""
