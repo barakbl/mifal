@@ -644,6 +644,14 @@ describe('the decision, the stopped view and the ticket plans (#1422)', () => {
     expect(screen.getByText('Repeat opens a new form with this plan filled in. Nothing is saved or spent yet.')).toBeInTheDocument()
   })
 
+  it('an ended Explore has no verdict and says to read its report with the command, not that its result failed to load (#1464)', async () => {
+    m.getLabExperiment.mockResolvedValue(labDetail({ id: 70, mode: 'explore', state: 'counted', verdict: null, result: { report: 'This is exploration. Nothing here is proven.' } as never, locked_at: '2026-12-21T09:30:00+00:00', replicates: null }))
+    page('/70')
+    expect((await screen.findAllByText(/mifal lab show 70/)).length).toBeGreaterThan(0)
+    expect(screen.queryByText('The result could not be loaded.')).toBeNull()
+    expect(choices()).toHaveLength(0)
+  })
+
   it('a self-check says there is nothing to decide and still offers Repeat', async () => {
     await read(labEnded('self_check', { id: 6 }))
     expect(screen.getByTestId('self-check-note')).toHaveTextContent('Nothing to decide')

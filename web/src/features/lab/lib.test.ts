@@ -21,6 +21,11 @@ describe('groupExperiments', () => {
     expect(groupExperiments([])).toEqual([])
   })
 
+  it('puts a counted Explore under Ended: it has no verdict, so it waits for no decision (#1464)', () => {
+    const items = [labItem({ id: 1, state: 'counted', mode: 'explore', verdict: null }), labItem({ id: 2, state: 'counted', mode: 'trial', verdict: 'clear' })]
+    expect(groupExperiments(items).map((g) => [g.key, g.items.map((e) => e.id)])).toEqual([['waits', [2]], ['ended', [1]]])
+  })
+
   it('orders a group by newest update, then by number', () => {
     const items = [
       labItem({ id: 1, state: 'draft', updated: '2026-12-01T10:00:00+00:00' }),

@@ -275,6 +275,19 @@ def test_take_ends_every_process_before_it_reads(monkeypatch: pytest.MonkeyPatch
     assert [json.loads(c[1] or b"{}")["op"] for c in rec.calls] == ["stop", "pack"]
 
 
+def test_a_snapshot_reads_the_results_and_ends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    rec = Recorder(lambda argv, stdin: Done(0, b"TAR", b'{"left_out": [], "more": 0}\n'))
+    monkeypatch.setattr(lab_box, "run_docker", rec)
+    done = asyncio.run(checked_box().take(end=False))  # #1464: an Explore's results every minute, while the agent works
+    assert done.out == b"TAR"
+    assert [json.loads(c[1] or b"{}")["op"] for c in rec.calls] == ["pack"]
+
+
+def test_a_box_has_no_status_or_note_unless_an_explore_sets_them() -> None:
+    box = checked_box()
+    assert box.status is None and box.note is None
+
+
 def test_take_refuses_when_a_process_cannot_be_ended(monkeypatch: pytest.MonkeyPatch) -> None:
     rec = Recorder(lambda argv, stdin: Done(0, json.dumps({"ok": True, "ended_all": False}).encode()))
     monkeypatch.setattr(lab_box, "run_docker", rec)

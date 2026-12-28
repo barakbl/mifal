@@ -1058,3 +1058,63 @@ def test_check_refuses_an_experiment_that_is_not_an_own_test_and_an_agent(fake, 
 def test_check_with_dry_run_runs_nothing(fake, on):
     out = runner.invoke(app, ["lab", "check", "7", "--dry-run"])
     assert out.exit_code == 0 and "no verdict, no money" in out.stdout and fake.calls == []
+
+
+# -- an Explore (#1464) ----------------------------------------------------------------------------------------------------
+
+EXPLORE = {
+    **DETAIL, "mode": "explore", "state": "counted", "verdict": None, "change": None, "main_measure": "", "side_measures": [], "tickets": None, "looks": [],
+    "h1": "", "h0": "", "other_explanations": "", "min_difference": None, "earlier": [],
+    "question": "Why does the Coder run long test suites several times?",
+    "result": {
+        "report": "This is exploration. Nothing here is proven.\n\n## What it tried\n\nIt ran 4 suites [runs/3/1/run.json] and 9 [not found in the files].\n",
+        "end_reason": "the agent was done",
+        "drafts": [
+            {"ok": True, "text": "question: Does effort help?\nmode: trial\n", "reason": "", "id": 8},
+            {"ok": False, "text": "question: Is it?\nchange: {field: planner_vibes}\n", "reason": "the Planner's change must be one of planner_model, not 'planner_vibes'", "id": None},
+        ],
+        "needs": ["a package index", "the site example.org"], "patch": {"path": "/x/_lab/3/results/files/changes.patch", "lines": 6}, "refused_calls": 2,
+        "left_out": [{"path": "big.bin", "why": "not text"}], "numbers_not_found": 1,
+    },
+    "patch_text": "diff --git a/x b/x\n+x = 2\n",
+}
+
+
+def test_show_an_explore_prints_the_report_the_drafts_what_it_asked_for_and_the_patch(fake, monkeypatch):
+    monkeypatch.setattr(fake, "_answer", lambda method, path, body: EXPLORE)
+    out = runner.invoke(app, ["lab", "show", "3"])
+    assert out.exit_code == 0, out.stderr
+    lines = out.stdout.splitlines()
+    assert "    This is exploration. Nothing here is proven." in lines
+    for text in ("how it ended: the agent was done", "9 [not found in the files]", "drafts of Trials: 2", "1. draft Trial #8: Does effort help?",
+                 "2. kept as text, not a draft: the Planner's change must be one of planner_model", "it asked for (shown to you; nothing is granted by itself):",
+                 "- a package index", "- the site example.org", "patch: 6 lines, saved at /x/_lab/3/results/files/changes.patch; it is only shown and mifal never applies it",
+                 "mifal lab show 3 --patch", "1 numbers in the report are marked: not found in the files", "refused: 2", "files left out of the results: 1"):
+        assert text in out.stdout, text
+
+
+def test_show_an_explore_that_has_no_report_yet_or_left_none(fake, monkeypatch):
+    monkeypatch.setattr(fake, "_answer", lambda method, path, body: {**EXPLORE, "state": "running", "result": None})
+    assert "explore: no report yet" in runner.invoke(app, ["lab", "show", "3"]).stdout
+    monkeypatch.setattr(fake, "_answer", lambda method, path, body: {**EXPLORE, "state": "stopped", "result": None})
+    assert "explore: it left no report" in runner.invoke(app, ["lab", "show", "3"]).stdout
+
+
+def test_show_an_explore_cleans_what_the_agent_wrote(fake, monkeypatch):
+    dirty = {**EXPLORE, "result": {**EXPLORE["result"], "report": "This is exploration. Nothing here is proven.\n\x1b[31mred\x1b[0m text\n", "needs": ["a \x1b[2Jthing"]}}
+    monkeypatch.setattr(fake, "_answer", lambda method, path, body: dirty)
+    out = runner.invoke(app, ["lab", "show", "3"])
+    assert "\x1b" not in out.stdout and "red" in out.stdout and "a [2Jthing" in out.stdout
+
+
+def test_show_patch_prints_the_patch_and_json_has_the_text(fake, monkeypatch):
+    monkeypatch.setattr(fake, "_answer", lambda method, path, body: EXPLORE)
+    out = runner.invoke(app, ["lab", "show", "3", "--patch"])
+    assert out.exit_code == 0 and out.stdout == "diff --git a/x b/x\n+x = 2\n"
+    as_json = json.loads(runner.invoke(app, ["lab", "show", "3", "--patch", "--json"]).stdout)
+    assert as_json["patch_text"] == EXPLORE["patch_text"] and as_json["id"] == 3
+    full = json.loads(runner.invoke(app, ["lab", "show", "3", "--json"]).stdout)
+    assert full["result"]["drafts"][0]["id"] == 8 and full["result"]["needs"] == ["a package index", "the site example.org"] and full["patch_text"]
+    monkeypatch.setattr(fake, "_answer", lambda method, path, body: {**EXPLORE, "patch_text": None})
+    none = runner.invoke(app, ["lab", "show", "3", "--patch"])
+    assert none.exit_code == 2 and "left no patch" in none.stderr

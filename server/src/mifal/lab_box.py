@@ -527,6 +527,10 @@ class Box:
         self._lock = asyncio.Lock()
         self._lease: asyncio.subprocess.Process | None = None
         self._closed = False
+        #: #1464: an Explore's agent may ask what is left (`left` tool, `status() -> text`), and `note() -> text` is added to every
+        #: answer a tool gives (the time and money are nearly used). Both None for any other box.
+        self.status: Callable[[], str] | None = None
+        self.note: Callable[[], str] | None = None
 
     @classmethod
     @contextlib.asynccontextmanager
@@ -651,15 +655,17 @@ class Box:
                 raise NoSpace()
             raise BoxError("the files could not be put in the box: " + (said.strip().splitlines() or ["no answer"])[-1][:200], "mifal doctor")
 
-    async def take(self) -> Done:
-        """End every process of the tools, then read `/work/out` as one tar (`Done.out`; `Done.err` has the helper's list of what
-        it left out). Not a tool op. The host treats the tar as hostile (`lab_files.read_results`)."""
+    async def take(self, end: bool = True) -> Done:
+        """End every process of the tools (unless `end` is false: a snapshot while the agent works), then read `/work/out` as one tar
+        (`Done.out`; `Done.err` has the helper's list of what it left out). Not a tool op. The host treats the tar as hostile
+        (`lab_files.read_results`)."""
         self._ready()
         async with self._lock:
             self._ready()
-            stopped = await helper_call(self.id, {"op": "stop"}, 30)
-            if not stopped.get("ok") or stopped.get("ended_all") is False:
-                raise BoxError("the box still has running processes, so its results were not read", "mifal doctor")
+            if end:
+                stopped = await helper_call(self.id, {"op": "stop"}, 30)
+                if not stopped.get("ok") or stopped.get("ended_all") is False:
+                    raise BoxError("the box still has running processes, so its results were not read", "mifal doctor")
             room = MAX_RESULT_BYTES + 4 * 1024 * 1024
             done = await run_docker(*exec_args(self.id), stdin=json.dumps({"op": "pack"}).encode(), limit_s=TAKE_LIMIT_S, max_bytes=room, max_err=PACK_ERR_BYTES)
         if done.timed_out or done.code != 0:

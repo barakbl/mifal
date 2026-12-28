@@ -33,7 +33,7 @@ from .states import (
     is_live,
     is_succeeded_or_waiting,
 )
-from .. import blind_pick, challenges, deploy_manager, disk, features, lab, lab_ask, lab_own, lab_trial, ticket_ok, ticket_questions
+from .. import blind_pick, challenges, deploy_manager, disk, features, lab, lab_ask, lab_explore, lab_own, lab_trial, ticket_ok, ticket_questions
 from ..config import Project
 from ..db import IssueRow, PremortemRiskRow, RunRow, utcnow
 from .. import profile as repo_profile
@@ -441,6 +441,8 @@ class Runtime:
         lab.RUNNERS.setdefault(("trial", "planner"), lab_trial.PlannerTrial())
         #: #1465: the second one, a bring-your-own test that runs in the box and calls no model
         lab.RUNNERS.setdefault(("trial", "own"), lab_own.OwnTrial())
+        #: #1464: the second one, an Explore: one agent that works freely in the filled box
+        lab.RUNNERS.setdefault(("explore", "planner"), lab_explore.Explore())
         #: #1462: the questions asked of the Lab in plain words (`lab_ask`): in memory, one running at a time
         self.lab_asks = lab_ask.Asks(self)
         #: #1386: the local time the Lab's hours are read against (aware); tests put in a fixed one

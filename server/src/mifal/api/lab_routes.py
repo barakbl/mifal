@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, Request, Response
 
-from .. import lab, lab_bench, lab_blocks, lab_box, lab_budget, lab_instructions, lab_own, lab_pdf, lab_trial
+from .. import lab, lab_bench, lab_blocks, lab_box, lab_budget, lab_explore, lab_instructions, lab_own, lab_pdf, lab_trial
 from ..repo_base import base_branch_of
 from ..schemas import LabAsk, LabBench, LabBlocks, LabDecided, LabExperimentDetail, LabList, LabOwnCheck, LabTicketPlans
 from .deps import ApiError, ctx_of, resolve_ctx
@@ -54,6 +54,8 @@ def _detail(request: Request, row: Any) -> dict[str, Any]:
     out = lab.detail(ctx.engine, row)
     if row.mode == "trial" and row.step in ("planner", lab.OWN_STEP):  # #1388: the estimate, the counts and the limit of the measure
         out.update(lab_trial.extras(ctx.project, ctx.engine, row))
+    if row.mode == "explore":  # #1464: the patch an Explore left; its report and drafts are in `result`
+        out["patch_text"] = lab_explore.patch_text(ctx.project, row)
     return out
 
 

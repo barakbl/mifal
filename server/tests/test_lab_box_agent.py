@@ -39,7 +39,8 @@ class FakeBox:
 
 def box_request(tmp_path: Path, box: Any, **kw: Any) -> AgentRequest:
     kw.setdefault("ticket", "lab-try-box")
-    return agent_request(tmp_path, role="explorer", tools=list(lab_tools.NAMES), box=box, **kw)
+    kw.setdefault("tools", list(lab_tools.NAMES))
+    return agent_request(tmp_path, role="explorer", box=box, **kw)
 
 
 def hook_of(options: Any) -> Any:
@@ -213,3 +214,55 @@ def test_the_report_of_a_paid_run_survives_a_box_that_was_removed_during_it(tmp_
     assert report.cost_usd == 0.42 and report.turns == 3 and report.refused == ["Bash"] and report.trace
     (failed,) = report.worked
     assert not failed.ok and "already removed" in failed.detail
+
+
+# -- the `left` tool of an Explore (#1464) ------------------------------------------------------------------------------------
+
+
+class ExploreBox(FakeBox):
+    def __init__(self) -> None:
+        super().__init__()
+        self.status = lambda: "Time left: 12 minutes of work."
+        self.note = lambda: "Write your report now."
+
+
+def test_a_box_with_a_status_has_the_left_tool_and_no_other_box_has_it() -> None:
+    assert lab_tools.names(FakeBox()) == lab_tools.NAMES and "mcp__box__left" not in lab_tools.names(None)
+    assert lab_tools.names(ExploreBox()) == [*lab_tools.NAMES, "mcp__box__left"]
+    assert lab_tools.allowed("mcp__box__left", None, ExploreBox()) and not lab_tools.allowed("mcp__box__left", None, FakeBox())
+    assert not lab_tools.allowed("mcp__box__left")
+    assert [t.name for t in lab_tools.make_tools(FakeBox())] == list(lab_tools.TOOLS)
+    assert [t.name for t in lab_tools.make_tools(ExploreBox())] == [*lab_tools.TOOLS, "left"]
+
+
+def test_left_says_what_is_left_and_every_answer_carries_the_note(tmp_path: Path) -> None:
+    box = ExploreBox()
+    tools = {t.name: t for t in lab_tools.make_tools(box)}
+    left = asyncio.run(tools["left"].handler({}))
+    assert left["content"][0]["text"] == "Time left: 12 minutes of work.\n\nWrite your report now."
+    ran = asyncio.run(tools["run"].handler({"command": "ls"}))
+    assert ran["content"][0]["text"] == "did run\n[exit code 0]\n\nWrite your report now."
+    box.note = lambda: ""
+    assert asyncio.run(tools["read"].handler({"path": "x"}))["content"][0]["text"] == "did read"  # no note, no change
+
+
+def test_the_sdk_options_and_the_hook_for_an_explore_allow_left_and_still_refuse_everything_else(tmp_path: Path) -> None:
+    box = ExploreBox()
+    options = build_options(box_request(tmp_path, box, tools=lab_tools.names(box)))
+    assert options.allowed_tools[-1] == "mcp__box__left" and set(BUILTINS) <= set(options.disallowed_tools)
+    hook = hook_of(options)
+    assert asyncio.run(hook({"tool_name": "mcp__box__left", "tool_input": {}}, "t", None)) == {}
+    out = asyncio.run(hook({"tool_name": "Bash", "tool_input": {}}, "t2", None))
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny" and "mcp__box__left" in out["hookSpecificOutput"]["permissionDecisionReason"]
+    assert box.log.refused == ["Bash"]
+
+
+def test_the_fake_agent_answers_left_from_the_box_status_and_refuses_the_rest(tmp_path: Path) -> None:
+    from mifal.runtime import agent_fake
+
+    box = ExploreBox()
+    req = box_request(tmp_path, box, tools=lab_tools.names(box))
+    entries = asyncio.run(agent_fake._box_call(req, "t1", {"tool": "mcp__box__left", "input": {}}))
+    assert entries[1].text == "Time left: 12 minutes of work.\n\nWrite your report now." and not entries[1].is_error
+    refused = asyncio.run(agent_fake._box_call(req, "t2", {"tool": "WebFetch", "input": {"url": "https://example.org"}}))
+    assert refused[1].is_error and box.log.refused == ["WebFetch"] and box.calls == []

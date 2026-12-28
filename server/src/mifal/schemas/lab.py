@@ -130,6 +130,10 @@ class LabExperimentDetail(LabExperiment):
     file_match_check: LabFileMatchCheck | None = None
 
 
+    #: #1464: an Explore that changed code: the patch it left (cut at 200 KB), shown and never applied; null otherwise
+    patch_text: str | None = None
+
+
 class LabDecided(LabExperimentDetail):
     warnings: list[str] = []
 

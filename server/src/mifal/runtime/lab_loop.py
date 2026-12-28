@@ -14,6 +14,7 @@ pass the gate. `asyncio.sleep` is called through this module's `asyncio` name, s
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -165,10 +166,30 @@ async def step(rt: Runtime) -> bool:
     no running experiment, this is one cheap read."""
     if rt.mode != "ui" or not lab.enabled(_home(rt)):
         return False
-    for row in lab.live_rows(rt.engine):
+    live, stopped = lab.loop_rows(rt.engine)
+    if stopped:
+        await _hand_over_stopped(rt, stopped)
+    for row in live:
         if await _work(rt, row):
             return True
     return False
+
+
+async def _hand_over_stopped(rt: Runtime, rows: list[LabExperimentRow]) -> None:
+    """An Explore that was stopped while no job of it ran (paused, or between a restart and the next session) still hands over what it
+    collected: its runner writes the outcome (#1464). Not while a job is in flight or a cancelled one has not ended: that one writes
+    it itself, from the final files. One cheap read when there is none."""
+    if [t for t in getattr(rt, "lab_stuck", ()) if not t.done()]:
+        return
+    busy = {j.experiment_id for j in lab_budget.in_flight(rt.engine)}
+    for row in rows:
+        hook = getattr(lab.RUNNERS.get((row.mode, row.step)), "stopped", None)
+        if hook is None or row.id in busy:
+            continue
+        try:
+            await hook(rt, row)
+        except Exception:  # noqa: BLE001 - never stops the step; the next one tries again
+            log.exception("lab: the outcome of stopped experiment %s was not kept", row.id)
 
 
 async def _work(rt: Runtime, row: LabExperimentRow) -> bool:
@@ -194,6 +215,12 @@ async def _work(rt: Runtime, row: LabExperimentRow) -> bool:
     if job is None:
         await _conclude(rt, runner, row)
         return False
+    resize = getattr(runner, "resize", None)
+    if resize is not None:  # a job that was given back may need less now (#1464); None: nothing is left to pay it with
+        job = await _resized(rt, resize, row, job)
+        if job is None:
+            await _conclude(rt, runner, lab.get_row(engine, row.id or 0))
+            return False
     ready = getattr(runner, "ready", None)  # #1465: something the job needs that is not there (Docker): paused with its own code
     if ready is not None:
         why = await ready(rt, row)
@@ -220,6 +247,20 @@ async def _work(rt: Runtime, row: LabExperimentRow) -> bool:
     job = lab_budget.get_job(engine, job.id or 0) or job
     await _drive(rt, runner, lab.get_row(engine, row.id or 0), job, billing)
     return True
+
+
+async def _resized(rt: Runtime, resize: Any, row: LabExperimentRow, job: LabJobRow) -> LabJobRow | None:
+    """Ask the runner what the open job may cost now. A number becomes the job's maximum; a runner that returns `(None, result)` drops
+    the job: it is done at no cost with that result, and the loop concludes the experiment. `resize` may be async (it may read files)."""
+    out = resize(rt, row, job)
+    new, result = await out if inspect.isawaitable(out) else out
+    if new is None:
+        lab_budget.drop_job(rt.engine, job.id or 0, result, _now())
+        return None
+    if abs(new - job.max_usd) > lab_budget.EPS:
+        lab_budget.resize_job(rt.engine, job.id or 0, new)
+        return lab_budget.get_job(rt.engine, job.id or 0) or job
+    return job
 
 
 def _stop(rt: Runtime, row: LabExperimentRow, reason: str) -> None:

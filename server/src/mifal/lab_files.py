@@ -647,12 +647,13 @@ def _helper_list(err: bytes, redactor: Redactor) -> tuple[list[dict[str, str]], 
     return items, more if isinstance(more, int) and not isinstance(more, bool) and more >= 0 else 0
 
 
-async def collect(project: Project, experiment: int, box: lab_box.Box) -> Collected:
-    """End everything the agent started in the box, read `/work/out`, check and redact it, and store it under
-    `.mifal/runtime/_lab/<experiment>/results/`. A file that is not taken is listed with the reason, never silently dropped."""
+async def collect(project: Project, experiment: int, box: lab_box.Box, *, end: bool = True) -> Collected:
+    """End everything the agent started in the box (unless `end` is false: a snapshot while it works), read `/work/out`, check and
+    redact it, and store it under `.mifal/runtime/_lab/<experiment>/results/`. A file that is not taken is listed with the reason,
+    never silently dropped."""
     paths = RuntimePaths(project)
     redactor = project_redactor(project)
-    done = await box.take()
+    done = await box.take() if end else await box.take(False)
     results = await lab_copy.in_thread(read_results, done.out, redactor)
     assert isinstance(results, Results)
     listed, more = _helper_list(done.err, redactor)
@@ -668,3 +669,39 @@ async def collect(project: Project, experiment: int, box: lab_box.Box) -> Collec
         folder=folder, files=[n for n, _d in results.files], left_out=results.left_out.items, more=results.left_out.more,
         broken=results.broken,
     )
+
+
+def stored_files(project: Project, experiment: int) -> dict[str, str]:
+    """The files `collect` stored last, by name (the names are the ones under `/work/out`). Nothing stored: an empty dict. A file
+    that cannot be read is left out; nothing is read through a link."""
+    root = RuntimePaths(project).lab_dir(experiment) / RESULTS / "files"
+    out: dict[str, str] = {}
+    if root.is_symlink() or not root.is_dir():
+        return out
+    for rel, path, st in _tree(root):
+        if not stat.S_ISREG(st.st_mode) or path.is_symlink():
+            continue
+        data = _read_small(path)
+        text = _text_of(data) if data is not None else None
+        if text is not None:
+            out[rel] = text
+    return out
+
+
+def restore_tar(project: Project, experiment: int, tar_path: Path) -> int:
+    """Write the stored results as a tar that puts them back under `/work/out` (`Box.put`), for an Explore that goes on after a
+    usage limit or a restart. Returns how many files went in; 0 and no file written when nothing was stored. Runs in a thread."""
+    files = stored_files(project, experiment)
+    if not files:
+        return 0
+    with tarfile.open(tar_path, "w", format=tarfile.PAX_FORMAT) as tar:
+        made: set[str] = {"out"}
+        tar.addfile(_info("out", tarfile.DIRTYPE, 0o755))
+        for rel, text in sorted(files.items()):
+            for parent in _parents(f"out/{rel}"):
+                if parent not in made:
+                    made.add(parent)
+                    tar.addfile(_info(parent, tarfile.DIRTYPE, 0o755))
+            body = text.encode("utf-8")
+            tar.addfile(_info(f"out/{rel}", tarfile.REGTYPE, 0o644, len(body)), io.BytesIO(body))
+    return len(files)
