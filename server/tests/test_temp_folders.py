@@ -121,6 +121,31 @@ def test_the_folders_of_stopped_programs_go_with_the_same_guards(temp: Path, mon
     assert used.exists() and other.exists() and foreign.exists() and not scratch.exists()
 
 
+def test_the_keep_list_holds_every_registered_repo_and_is_none_when_the_registry_is_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mifal import doctor
+
+    monkeypatch.setattr(doctor, "registered_roots", lambda home: [tmp_path / "a", tmp_path / "b"])
+    keep = temp_folders.keep_list(tmp_path / "a", tmp_path / "home")
+    assert keep is not None and {tmp_path / "a", tmp_path / "b", tmp_path / "home"} <= set(keep)
+    monkeypatch.setattr(doctor, "registered_roots", lambda home: [])  # unreadable or empty: any doubt keeps the folders
+    assert temp_folders.keep_list(tmp_path / "a", tmp_path / "home") is None
+
+
+def test_a_second_registered_repo_in_a_mifal_folder_is_never_removed(temp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mifal import doctor
+
+    other = folder(temp, "mifal-other-repo", 30)
+    (other / "proj").mkdir()
+    gone = folder(temp, "mifal-gone", 30)
+    monkeypatch.setattr(doctor, "registered_roots", lambda home: [other / "proj"])
+    keep = temp_folders.keep_list(temp / "elsewhere", temp / "home")
+    assert keep is not None
+    assert sweep(temp, keep=keep) == ["mifal-gone"]
+    assert other.exists() and not gone.exists()
+
+
 def test_a_marked_scratch_folder_records_its_owner(tmp_path: Path) -> None:
     temp_folders.mark(tmp_path)
     data = json.loads((tmp_path / temp_folders.MARK_FILE).read_text())

@@ -664,6 +664,10 @@ def _run_says_over(project_root: Path, run: str, step: str) -> bool | None:
     from .runtime.paths import RuntimePaths
     from .runtime.states import is_executing, is_in_flight
 
+    from .merge_stage import MERGE_CODER_STEP, MERGE_TESTS_STEP
+
+    if step in (MERGE_TESTS_STEP, MERGE_CODER_STEP):
+        return None  # a merge stage runs after its run has finished: only its owner can say that it is over
     parsed = leftovers.split_run(run)
     if parsed is None or not parsed[0].isdigit():
         return None  # work of the service that has no run of its own (a design check, a fact check)

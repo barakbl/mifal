@@ -1407,7 +1407,9 @@ class Runtime:
             except Exception:  # noqa: BLE001
                 log.exception("could not log the stopped processes of %s", run)
         try:
-            await asyncio.to_thread(temp_folders.remove_named, [p.command for p in stopped], keep=[root, home])
+            keep = await asyncio.to_thread(temp_folders.keep_list, root, home)
+            if keep is not None:
+                await asyncio.to_thread(temp_folders.remove_named, [p.command for p in stopped], keep=keep)
         except Exception:  # noqa: BLE001
             log.exception("could not remove the temp folders of the stopped programs")
 
@@ -1482,7 +1484,8 @@ class Runtime:
                     if left:
                         log.info("temp sweep: removed %d folders of port blocks nobody holds", len(left))
                     # #1482: the mifal-* folders of ended work, and those older than 3 days that no program uses
-                    folders = await asyncio.to_thread(temp_folders.sweep, keep=[self.project.root, self.project.home])
+                    keep = await asyncio.to_thread(temp_folders.keep_list, self.project.root, self.project.home)
+                    folders = await asyncio.to_thread(temp_folders.sweep, keep=keep) if keep is not None else []
                     if folders:
                         log.info("temp sweep: removed %d mifal-* folders nobody uses", len(folders))
                 try:

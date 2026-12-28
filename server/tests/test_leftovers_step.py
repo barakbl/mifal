@@ -377,3 +377,38 @@ def test_a_check_step_is_reaped_like_an_agent_step(tmp_path, monkeypatch):
         await h.rt.stop()
 
     run(main())
+
+
+def test_a_step_that_ends_removes_the_temp_folders_its_programs_named(tmp_path, monkeypatch):
+    """#1482: the programs a step left go, and the `mifal-*` folders in their command lines go with them (not a repo)."""
+    from mifal import doctor
+    from mifal.runtime import temp_folders
+
+    async def main():
+        h = Harness(tmp_path)
+        n = h.issue()
+        root = str(h.project.root)
+        scratch = tmp_path / "mifal-design-check-abc"
+        scratch.mkdir()
+        (scratch / "e2e.txt").write_text("x")
+        removed: list[list[str]] = []
+        left = [True]
+
+        def listing():
+            return [Proc(8100, 1, f"{n}/1", s.id, root, 0.0, 60, f"node {scratch}/server.js")
+                    for s in h.record(n).steps if s.node_type == "check"][:1] if left[0] else []
+
+        def fake_stop(procs, grace_s=0.0, **_kw):
+            left[0] = False
+            return list(procs)
+
+        monkeypatch.setattr(leftovers, "list_processes", listing)
+        monkeypatch.setattr(leftovers, "stop", fake_stop)
+        monkeypatch.setattr(doctor, "registered_roots", lambda home: [h.project.root])
+        monkeypatch.setattr(temp_folders, "remove_named", lambda commands, **kw: removed.append(list(commands)) or [])
+        await h.rt.start()
+        await h.run_to_idle()
+        assert any(f"{scratch}/server.js" in c for batch in removed for c in batch), "the folder of a stopped program stayed"
+        await h.rt.stop()
+
+    run(main())

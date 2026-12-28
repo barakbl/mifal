@@ -104,6 +104,10 @@ def end(
             _group_signal(pid, signal.SIGKILL)
         elif leader_running():
             _group_signal(pid, signal.SIGKILL)
+        # one more look: a teardown or a restarting server may have started something while the others stopped
+        again, _ = snapshot(pid, job, leader_alive=leader_running())
+        if again:
+            signalled += leftovers.stop(again, 0.0, alive=alive, sleep=sleep, clock=clock)
         return signalled
     except Exception:  # noqa: BLE001 - the end of a command never fails the step that waits for it
         log.exception("could not end the programs of job %s", job)
@@ -118,6 +122,14 @@ async def end_async(proc: Any, job: str, grace_s: float = STEP_GRACE_S) -> None:
 
     await asyncio.shield(asyncio.to_thread(
         end, proc.pid, job, leader_running=lambda: proc.returncode is None, grace_s=grace_s))
+
+
+def job_env(env: dict[str, str], mark: dict[str, str] | None = None) -> tuple[dict[str, str], str]:
+    """`env` with the mark of the current `work(...)` (or the given `mark`, which wins) and a fresh `MIFAL_JOB`: for a
+    command that is started by its caller and ended with `end` / `end_async`. Returns (environment, job)."""
+    w = current()
+    job = uuid.uuid4().hex[:12]
+    return {**env, **(w.env if w is not None else {}), **(mark or {}), JOB_VAR: job}, job
 
 
 # ---- work of the service ---------------------------------------------------------------------------------

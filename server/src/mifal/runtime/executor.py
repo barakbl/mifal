@@ -119,6 +119,7 @@ from . import (
     progress,
     retro,
     targeted_tests,
+    temp_folders,
     test_outcome,
     testmap,
 )
@@ -2349,6 +2350,11 @@ class RunExecutor(StepTimeMixin):
                     "warning", leftovers.describe(stopped, role), step=step.id if step is not None else None,
                     pids=[p.pid for p in stopped], commands=[leftovers.short(p.command) for p in stopped],
                 )
+                # #1482: the mifal-* temp folders their command lines name go too (a folder no program names waits for
+                # the 3-day sweep)
+                keep = temp_folders.keep_list(self.env.project.root, self.env.project.home)
+                if keep is not None:
+                    temp_folders.remove_named([p.command for p in stopped], keep=keep)
 
         try:
             await asyncio.shield(asyncio.to_thread(work))
@@ -7009,7 +7015,8 @@ class RunExecutor(StepTimeMixin):
         )
         call = explorer.verify(
             self.env.project, out, worktree, self.env.ports,
-            {**self._allowed, **check_env(self._allowed, check_slots=self.env.settings.max_concurrent_checks)},
+            {**self._allowed, **check_env(self._allowed, check_slots=self.env.settings.max_concurrent_checks),
+             **leftovers.marker_env(r.ticket, r.seq, step.id, self.env.project.root, self.env.project.home)},  # #1482
             step_dir, r.limits.check_timeout_s, mode=r.explore_mode or "full", test_sample=sample,
             quarantined=quarantined, slots=slots, done=self._interrupted_verify_progress(step),
             on_result=save_progress,

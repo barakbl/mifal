@@ -248,3 +248,137 @@ def test_the_design_check_run_keeps_what_was_printed_before_a_timeout(real_machi
     finally:
         if ready.exists():
             _kill(ready)
+
+
+# ---- the commands the executor starts itself (#1482): fix proof, explore install, safety-net harness, contract app ------------
+
+
+def _spawner(tmp_path: Path, ready: Path, how: str) -> str:
+    """A shell command: the fake Playwright (a server in a session of its own); `how` is `exit` or `wait`."""
+    f = tmp_path / "playwright.py"
+    f.write_text(PLAYWRIGHT)
+    return f"{sys.executable} {f} {ready} obeys {how} quiet"
+
+
+def test_job_env_carries_the_mark_of_the_work_and_a_fresh_job(tmp_path: Path) -> None:
+    async def go() -> tuple[dict, dict]:
+        async with proc_group.work("7", 2, "05-ui", tmp_path, tmp_path / "home") as w:
+            inside, _ = proc_group.job_env({"A": "1"})
+            assert inside[leftovers.RUN_VAR] == "7/2" and inside[leftovers.STEP_VAR] == "05-ui"
+            return inside, w.env
+
+    inside, mark = asyncio.run(go())
+    outside, job = proc_group.job_env({"A": "1"})
+    assert inside[leftovers.MARK_VAR] == mark[leftovers.MARK_VAR] and inside[leftovers.JOB_VAR]
+    assert leftovers.RUN_VAR not in outside and outside[leftovers.JOB_VAR] == job != inside[leftovers.JOB_VAR]
+
+
+@pytest.mark.parametrize("end", ["timeout", "cancel", "normal"])
+def test_the_fix_proof_shell_ends_the_server_it_started(real_machine, tmp_path: Path, end: str) -> None:
+    from mifal.runtime import fix_proof
+
+    ready = tmp_path / "ready"
+    command = _spawner(tmp_path, ready, "exit" if end == "normal" else "wait")
+
+    async def go() -> object:
+        if end == "cancel":
+            task = asyncio.ensure_future(fix_proof.run_shell(command, tmp_path, dict(os.environ), 300))
+            await asyncio.get_running_loop().run_in_executor(None, lambda: _poll(ready.exists, "the server"))
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            return None
+        return await fix_proof.run_shell(command, tmp_path, dict(os.environ), 0.1 if end == "timeout" else 300)
+
+    try:
+        got = asyncio.run(go())
+        assert got == (0 if end == "normal" else None)
+        if end != "timeout":  # the timeout of 0.1 s may come before the server is up
+            _poll(lambda: _gone(_server_pid(ready)), "the server to be gone")
+    finally:
+        if ready.exists():
+            _kill(ready)
+
+
+def test_the_explore_install_ends_what_it_started_unless_it_is_a_worktree_setup(real_machine, tmp_path: Path) -> None:
+    from mifal import explorer
+
+    kept, ended = tmp_path / "kept", tmp_path / "ended"
+    try:
+        code, _out, error = asyncio.run(explorer.run_install(_spawner(tmp_path, kept, "exit"), tmp_path, {}, 60))
+        assert (code, error) == (0, None)
+        code, _out, error = asyncio.run(explorer.run_install(_spawner(tmp_path, ended, "exit"), tmp_path, {}, 60, keep_running=False))
+        assert (code, error) == (0, None)
+        _poll(lambda: _gone(_server_pid(ended)), "the server of the install to be gone")
+        assert not _gone(_server_pid(kept))  # d5: a setup may leave a database for the checks that follow
+    finally:
+        for r in (kept, ended):
+            if r.exists():
+                _kill(r)
+
+
+def test_the_net_harness_ends_the_server_it_started_after_a_normal_end(real_machine, tmp_path: Path) -> None:
+    from mifal.runtime import net_node
+
+    ready = tmp_path / "ready"
+    try:
+        code, _out = asyncio.run(net_node.run_harness(_spawner(tmp_path, ready, "exit"), tmp_path, []))
+        assert code == 0
+        _poll(lambda: _gone(_server_pid(ready)), "the server to be gone")
+    finally:
+        if ready.exists():
+            _kill(ready)
+
+
+def test_the_contract_app_and_its_own_group_server_stop_with_the_client(real_machine, tmp_path: Path) -> None:
+    from mifal.runtime import contract_node
+
+    ready = tmp_path / "ready"
+    # the app answers on $PORT from a parent that also starts a server in a session of its own (what `webServer` does)
+    app = tmp_path / "app.py"
+    app.write_text(
+        "import os, subprocess, sys, http.server\n"
+        f"subprocess.Popen([sys.executable, '-c', {SERVER!r}, {str(ready)!r}, 'obeys'], start_new_session=True)\n"
+        "http.server.HTTPServer(('127.0.0.1', int(os.environ['PORT'])), http.server.SimpleHTTPRequestHandler).serve_forever()\n"
+    )
+
+    async def go() -> None:
+        async with contract_node.open_client({"command": f"{sys.executable} {app}", "ready_timeout_s": 30}, tmp_path):
+            _poll(ready.exists, "the server of the app")  # flaky-ok: polling with a deadline
+
+    try:
+        asyncio.run(go())
+        _poll(lambda: _gone(_server_pid(ready)), "the server of the app to be gone")
+    finally:
+        if ready.exists():
+            _kill(ready)
+
+
+def test_end_looks_once_more_and_stops_what_started_during_the_grace(real_machine, tmp_path: Path) -> None:
+    """A program that appears after the first look (a teardown, a restarting server) is signalled by the second one."""
+    ready = tmp_path / "ready"
+    job = "job-second-look"
+    up = tmp_path / "leader-up"
+    leader = subprocess.Popen([sys.executable, "-c", (  # ignores SIGTERM, so the grace is waited out
+        f"import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); open({str(up)!r}, 'w').write('1')\n"
+        "while True: time.sleep(0.2)")], start_new_session=True)
+    _poll(up.exists, "the leader")
+    late: list[subprocess.Popen] = []
+
+    def late_start(_s: float) -> None:  # the pause inside the grace: now the late server appears, with the job's mark
+        if not late:
+            late.append(subprocess.Popen(
+                [sys.executable, "-c", SERVER, str(ready), "obeys"], start_new_session=True,
+                env={**os.environ, leftovers.JOB_VAR: job}))
+            _poll(ready.exists, "the late server")
+        time.sleep(0.01)  # flaky-ok: a pause inside the grace loop, which has a deadline of its own
+
+    try:
+        proc_group.end(leader.pid, job, leader_running=lambda: leader.poll() is None, grace_s=1.0, sleep=late_start)
+        leader.wait(timeout=30)
+        _poll(lambda: _gone(_server_pid(ready)) if ready.exists() else False, "the late server to be gone")
+    finally:
+        for p in (leader, *late):
+            if p.poll() is None:
+                p.kill()
+            p.wait(timeout=30)

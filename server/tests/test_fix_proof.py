@@ -262,9 +262,9 @@ def executor(tmp_path, *, title="Fix flaky test `tests/test_calc.py::test_pick`"
     (wt / "code.txt").write_text("1")
     events = []
     ex = SimpleNamespace(
-        record=SimpleNamespace(kind="issue", ticket="7", fix_proof=None, fix_proof_rounds=0, base_branch="main"),
+        record=SimpleNamespace(kind="issue", ticket="7", seq=1, fix_proof=None, fix_proof_rounds=0, base_branch="main"),
         _issue=SimpleNamespace(title=title, body=flaky.marker_of(test_id)),
-        env=SimpleNamespace(engine=engine, ports=SimpleNamespace(git=FakeGit()), project=SimpleNamespace(home=tmp_path / "home"),
+        env=SimpleNamespace(engine=engine, ports=SimpleNamespace(git=FakeGit()), project=SimpleNamespace(home=tmp_path / "home", root=tmp_path / "repo"),
                             settings=SimpleNamespace(max_concurrent_checks=0)),
         _allowed={}, worktree=wt,
         paths=SimpleNamespace(ticket_dir=lambda t: tmp_path / "t"),

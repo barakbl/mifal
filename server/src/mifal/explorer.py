@@ -10,10 +10,8 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
 import re
 import shlex
-import signal
 import stat
 import subprocess
 import time
@@ -768,11 +766,18 @@ def plan_check_paths(project: Project, kinds: list[str], mode: ExploreMode, slug
     return out
 
 
-async def run_install(command: str, cwd: Path, env: dict[str, str], timeout_s: int) -> tuple[int | None, str, str | None]:
-    """(exit code, combined output, error). Own process group; killed on timeout or cancellation."""
+async def run_install(
+    command: str, cwd: Path, env: dict[str, str], timeout_s: int, *, keep_running: bool = True,
+) -> tuple[int | None, str, str | None]:
+    """(exit code, combined output, error). Own session with a `MIFAL_JOB`; at a timeout or a cancel everything of the job
+    is ended (SIGTERM, up to 10 s, SIGKILL: #1482). A normal end ends it too unless `keep_running`: an install that is
+    a worktree setup may start what later checks need (a database), so the default leaves it."""
+    from .runtime import proc_group
+
+    full, job = proc_group.job_env(child_environ(env))
     try:
         proc = await asyncio.create_subprocess_exec(
-            "bash", "-c", command, cwd=str(cwd), env=child_environ(env), stdin=asyncio.subprocess.DEVNULL,
+            "bash", "-c", command, cwd=str(cwd), env=full, stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True,
         )
     except OSError as e:
@@ -788,8 +793,7 @@ async def run_install(command: str, cwd: Path, env: dict[str, str], timeout_s: i
                 del buf[: len(buf) - _INSTALL_LOG_CAP]
 
     async def kill() -> None:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(proc.pid, signal.SIGKILL)
+        await proc_group.end_async(proc, job)
         await wait_exited(proc)
 
     reader = asyncio.create_task(drain())
@@ -804,6 +808,8 @@ async def run_install(command: str, cwd: Path, env: dict[str, str], timeout_s: i
             await asyncio.wait_for(asyncio.shield(reader), timeout=5)
         except asyncio.TimeoutError:  # a leftover child still holds the pipe
             await kill()
+        if not keep_running and error is None:
+            await proc_group.end_async(proc, job)
     except asyncio.CancelledError:
         await asyncio.shield(kill())
         raise

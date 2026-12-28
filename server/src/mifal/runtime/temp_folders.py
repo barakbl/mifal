@@ -230,6 +230,18 @@ def named_in(commands: Iterable[str], temp: Path | None = None) -> list[Path]:
     return list(found)
 
 
+def keep_list(root: Path | str | None, home: Path | str | None) -> list[Path] | None:
+    """The folders a clean-up must never remove: this repo, this mifal home and every checkout in the registry of the home.
+    None when the registry cannot be read (or is empty): with any doubt about what is a repo, nothing is removed."""
+    from .. import doctor
+
+    home_path = Path(home) if home else leftovers.home_path()
+    roots = doctor.registered_roots(home_path)
+    if not roots:
+        return None
+    return [*([Path(root)] if root else []), home_path, *roots]
+
+
 def remove_named(
     commands: Iterable[str], *, temp: Path | None = None, keep: Iterable[Path | str | None] = (),
 ) -> list[Path]:

@@ -329,7 +329,7 @@ def _read_ps() -> list[Proc]:
     found = infer(table, marked, own_pgid)
     for pid, (started, marks) in list(_known.items()):  # seen before: still the same process? (an `exec` keeps the start)
         if pid not in table or not same_start(table[pid].started, started):
-            del _known[pid]
+            _known.pop(pid, None)  # not `del`: a worker thread (the end of a command) may have dropped it already
         elif pid not in found:
             found[pid] = marks
     for pid, marks in found.items():

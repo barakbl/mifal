@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 from api_helpers import StubRuntime, save_workflow
@@ -224,6 +225,24 @@ def test_the_leftover_check_counts_age_and_memory_of_marked_programs_whose_owner
     assert check.status == "warn" and "1 program left running" in check.detail
     assert "3 d 0 h old" in check.detail and "200 MB" in check.detail and "pid 500" in check.detail
     assert check.fix and "within an hour" in check.fix and not check.fix_needs_person
+
+
+def test_the_tests_of_a_running_merge_stage_are_not_leftovers(tmp_path, monkeypatch):
+    import os
+
+    from mifal.runtime import leftovers
+    from mifal.runtime.leftovers import Proc
+
+    home_id, root_id = leftovers.path_id(tmp_path), leftovers.path_id("/repo")
+    mark = f"{os.getpid()}:{leftovers.read_starts([os.getpid()])[os.getpid()]}:{home_id}:{root_id}"  # a living owner
+    tests = Proc(510, 1, "7/1", "merge-tests", "/repo", 0.0, 60, "pytest", mark=mark)
+    coder = Proc(511, 1, "7/1", "merge-coder", "/repo", 0.0, 60, "claude", mark=mark)
+    _leftover_machine(monkeypatch, [tests, coder])
+    monkeypatch.setattr(doctor, "registered_roots", lambda root: [Path("/repo")])
+    assert doctor._run_says_over(Path("/repo"), "7/1", "merge-tests") is None  # before it reads any run.json
+    assert doctor._run_says_over(Path("/repo"), "7/1", "merge-coder") is None
+    check = doctor._check_leftover_programs(tmp_path)
+    assert check.status == "ok"
 
 
 def test_old_test_servers_without_the_mark_are_listed_and_need_a_person(tmp_path, monkeypatch):
