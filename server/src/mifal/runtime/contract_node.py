@@ -12,7 +12,6 @@ import asyncio
 import contextlib
 import logging
 import os
-import signal
 import socket
 import time
 from collections.abc import AsyncIterator
@@ -23,7 +22,7 @@ import httpx
 import yaml
 
 from ..schemas import CheckRunResult, StepRecord
-from . import contract_check
+from . import contract_check, proc_group
 from .paths import RESULT_JSON
 
 if TYPE_CHECKING:
@@ -35,7 +34,6 @@ API_DIR = "docs/api"
 FRAGMENT_NAMES = ("openapi.yaml", "asyncapi.yaml")
 READY_TIMEOUT_S = 60.0
 READY_POLL_S = 0.25
-STOP_GRACE_S = 5.0
 
 #: the clock and the sleep of the readiness poll, so tests run it without real waits
 _clock = time.monotonic
@@ -79,29 +77,16 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-async def _stop(proc: asyncio.subprocess.Process) -> None:
-    if proc.returncode is not None:
-        return
-    for sig, wait in ((signal.SIGTERM, STOP_GRACE_S), (signal.SIGKILL, STOP_GRACE_S)):
-        try:
-            os.killpg(proc.pid, sig)  # the app's own process group (it was started in a new session)
-        except ProcessLookupError:
-            return
-        try:
-            await asyncio.wait_for(proc.wait(), wait)
-            return
-        except asyncio.TimeoutError:
-            continue
-
-
 @contextlib.asynccontextmanager
 async def open_client(config: Any, worktree: Path) -> AsyncIterator[httpx.AsyncClient]:
     """Start the app of `config` (`command`, `ready_path`, `port_env`, `ready_timeout_s`) in `worktree`, wait until it
-    answers, yield a client on it, and stop it (its whole process group) afterwards. `AppNotStarted` says why not."""
+    answers, yield a client on it, and stop it afterwards: SIGTERM for all of its job (also a server with a group of its
+    own), then SIGKILL (#1482). It carries the mark of the current `proc_group.work(...)` (the step's), so a step end or a
+    sweep finds it. `AppNotStarted` says why not."""
     if not isinstance(config, dict) or not str(config.get("command") or "").strip():
         raise AppNotStarted("no run instructions: add a `contract:` block with a `command` to .mifal/config.yaml")
     port = _free_port()
-    env = {**os.environ, str(config.get("port_env") or "PORT"): str(port)}
+    env, job = proc_group.job_env({**os.environ, str(config.get("port_env") or "PORT"): str(port)})
     command = str(config["command"]).replace("{port}", str(port))
     ready = str(config.get("ready_path") or "/")
     timeout = float(config.get("ready_timeout_s") or READY_TIMEOUT_S)
@@ -129,7 +114,7 @@ async def open_client(config: Any, worktree: Path) -> AsyncIterator[httpx.AsyncC
                 await _sleep(READY_POLL_S)
             yield client
     finally:
-        await _stop(proc)
+        await proc_group.end_async(proc, job)
 
 
 def _write(ex: "RunExecutor", step: StepRecord, result: CheckRunResult) -> None:
@@ -171,8 +156,9 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
     if errors:
         return _fail(ex, step, "A contract fragment cannot be read", {"errors": errors})
     try:
-        async with open_client(ex.env.project.config.get("contract"), worktree) as client:
-            report = await contract_check.validate(client, docs)
+        async with proc_group.work(r.ticket, r.seq, step.id, ex.env.project.root, ex.env.project.home):  # #1482: the app's mark
+            async with open_client(ex.env.project.config.get("contract"), worktree) as client:
+                report = await contract_check.validate(client, docs)
     except AppNotStarted as exc:
         return _skip(ex, step, f"the app cannot be started ({exc})")
     if not report.ok:

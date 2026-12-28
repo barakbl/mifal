@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import pwd
+import re
 import shlex
 import shutil
 import socket
@@ -640,6 +641,106 @@ def check_one_vault(live: Path, repo_roots: list[Path]) -> DoctorCheck:
     return _check("brain_vault", label, "ok", f"One brain vault: {live}.")
 
 
+_SERVER_COMMAND = re.compile(r"mifal(?:\s+|/)(?:serve|ui)\b|fake_toggle_service\.py|uvicorn.*mifal\.app")
+_HOME_IN_TEXT = re.compile(r"(?:MIFAL_HOME=|--home[ =])(\S+)")
+_TEST_NAMES = ("mifal-", "demo-", "hero-")
+
+
+def _in_temp_with_test_name(path: str) -> bool:
+    """A path directly under the temp folder (or /tmp) whose first folder is named like a test run's scratch."""
+    import tempfile
+
+    for base in {tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir()), "/tmp", "/private/tmp"}:
+        prefix = base.rstrip("/") + "/"
+        if path.startswith(prefix) and path[len(prefix):].startswith(_TEST_NAMES):
+            return True
+    return False
+
+
+def _run_says_over(project_root: Path, run: str, step: str) -> bool | None:
+    """True when the run folder is gone (a real ticket) or says that the run or the step has ended; None when it cannot say."""
+    from .config import load_project
+    from .runtime import leftovers
+    from .runtime.paths import RuntimePaths
+    from .runtime.states import is_executing, is_in_flight
+
+    from .merge_stage import MERGE_CODER_STEP, MERGE_TESTS_STEP
+
+    if step in (MERGE_TESTS_STEP, MERGE_CODER_STEP):
+        return None  # a merge stage runs after its run has finished: only its owner can say that it is over
+    parsed = leftovers.split_run(run)
+    if parsed is None or not parsed[0].isdigit():
+        return None  # work of the service that has no run of its own (a design check, a fact check)
+    paths = RuntimePaths(load_project(project_root))
+    try:
+        data = json.loads(paths.run_json(parsed[0], parsed[1]).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    if not is_executing(data.get("status")):
+        return True
+    for st in data.get("steps") or []:
+        if isinstance(st, dict) and st.get("id") == step:
+            return not is_in_flight(st.get("status"))
+    return None
+
+
+def _check_leftover_programs(home: Path) -> DoctorCheck:
+    """Programs that mifal started for a step, an audit or a check and that nobody owns any more (#1482), and old test
+    servers without the mark. The first are stopped by `mifal serve` within an hour; the others are only listed."""
+    from .runtime import leftovers
+
+    label = "Leftover programs"
+    try:
+        procs = leftovers.scan()
+        table = leftovers.read_table()
+    except Exception as exc:  # noqa: BLE001 - a check never breaks the report
+        return _check("leftover_programs", label, "ok", f"Could not look at the programs ({type(exc).__name__}).")
+    hid = leftovers.path_id(home)
+    repos = {leftovers.path_id(r): r for r in registered_roots(home)}
+    marked: list = []
+    owner_alive = leftovers.owners_alive(procs)
+    for p in procs:
+        mark = leftovers.parse_mark(p.mark)
+        if not p.run or (mark is not None and mark.home != hid):
+            continue  # a job only, or another home
+        if mark is not None and not owner_alive(mark.owner_pid, mark.owner_start):
+            marked.append(p)
+            continue
+        root = repos.get(mark.root) if mark is not None else next((r for rid, r in repos.items() if str(r) == p.root), None)
+        if root is not None and _run_says_over(root, p.run, p.step) is True:
+            marked.append(p)
+    seen = {p.pid for p in procs}
+    me = {os.getpid(), *leftovers.lineage(os.getpid(), table)}
+    look_alike: list = []
+    maybe = [r for r in table.values() if r.pid not in seen and r.pid not in me and _SERVER_COMMAND.search(r.command)]
+    texts = leftovers.read_env_text([r.pid for r in maybe]) if maybe else {}
+    for r in maybe:
+        found = _HOME_IN_TEXT.search(texts.get(r.pid, r.command))
+        if found and _in_temp_with_test_name(found.group(1)):
+            look_alike.append(leftovers.Proc(r.pid, r.ppid, "", "", "", r.cpu, r.elapsed_s, r.command, r.started, r.rss_kb))
+    everything = marked + look_alike
+    if not everything:
+        return _check("leftover_programs", label, "ok", "No program that a step, an audit or a check started is left running.")
+    oldest = max(p.elapsed_s for p in everything)
+    memory = sum(p.rss_kb for p in everything)
+    names = ", ".join(f"`{leftovers.short(p.command, 60)}` (pid {p.pid})" for p in everything[:3])
+    detail = (
+        f"{len(everything)} program{'s' if len(everything) != 1 else ''} left running, the oldest {leftovers.age_text(oldest)} old, "
+        f"{leftovers.memory_text(memory)} of memory: {names}{' and more' if len(everything) > 3 else ''}."
+    )
+    if look_alike:
+        detail += f" {len(look_alike)} look like a mifal test server without mifal's mark: they are only listed."
+    if not look_alike:
+        return _check("leftover_programs", label, "warn", detail, "mifal serve stops them within an hour, or at its next start")
+    pids = " ".join(str(p.pid) for p in look_alike)
+    fix = f"kill {pids}" + ("; mifal serve stops the marked ones within an hour" if marked else "")
+    return _check("leftover_programs", label, "warn", detail, fix, True)
+
+
 def run_local(root: Path) -> DoctorReport:
     """The checks `mifal doctor` runs (ticket order): the tools, PATH, home, server and port, then the rest of the
     machine checks. Not used by `GET /api/doctor`: the server must not probe itself from a request handler."""
@@ -652,7 +753,8 @@ def run_local(root: Path) -> DoctorReport:
         _check_uv(), _check_node(), _which_fix("npm", "npm", "npm", "node@20", "npm"), _check_claude_on_path(),
         _check_path(), _check_mifal_home(root), _check_owner_key(root), _check_server(root), _check_port(root),
         *gh[2:], sdk, _check_claude_auth(cli), _check_agent_shell(), *_check_tailscale(),
-        _check_docker(), _check_fact_check_isolation(), check_one_vault(brain_resolve.resolve(root).path, registered_roots(root)),
+        _check_docker(), _check_fact_check_isolation(), _check_leftover_programs(root),
+        check_one_vault(brain_resolve.resolve(root).path, registered_roots(root)),
     ]
     return DoctorReport(checks=checks, ok=all(c.status != "error" for c in checks))
 

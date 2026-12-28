@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 from .. import phone_audit
+from . import proc_group
 from ..schemas.phone import PhoneSkip, PhoneState
 from ..util import atomic_write
 
@@ -209,9 +210,13 @@ def make_shots(
         head = ""
     web = worktree / "web"
 
+    def cancelled() -> bool:  # #1482: the step was cancelled while the first side ran: no second side
+        w = proc_group.current()
+        return w is not None and w.is_cancelled()
+
     # before: the run's base, each route once
     todo = [r for r in selected if r["pattern"] not in state.before_tried]
-    if todo and base_sha:
+    if todo and base_sha and not cancelled():
         report.ran = True
         tree = scratch or audit_dir / "base-wt"
         patterns = [r["pattern"] for r in todo]
@@ -243,7 +248,7 @@ def make_shots(
         state.after_sha is None or any(p not in state.after for p in patterns_now if not _skipped_for_good(state, p))
         or _web_changed(worktree, state.after_sha) or (reshoot_for is not None and reshoot_for not in state.reshot_for)
     )
-    if stale and head:
+    if stale and head and not cancelled():
         report.ran = True
         shutil.rmtree(audit_dir / "after", ignore_errors=True)
         done, outcome = _shoot(shooter, web, audit_dir / "after", selected, timeout_s, state, "after")

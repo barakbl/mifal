@@ -9,6 +9,7 @@ import os
 import re
 import signal
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,8 +18,10 @@ from typing import Any
 from pydantic import ValidationError
 
 from ..schemas import CheckResult, CheckRunResult
+from . import proc_group
 from .check_slots import check_slot
 from .childenv import child_environ
+from .leftovers import JOB_VAR
 from .paths import STDERR_LOG, STDOUT_LOG
 from .progress import POLL_S as PROGRESS_POLL_S
 from .progress import read_file as read_progress
@@ -49,7 +52,8 @@ class ScriptCheckRunner:
 
     async def _run(self, req: CheckRequest) -> CheckRunResult:
         started = time.monotonic()
-        env = child_environ(req.env)
+        job = uuid.uuid4().hex[:12]
+        env = {**_work_env(), **child_environ(req.env), JOB_VAR: job}
         if req.progress_file is not None:  # a file of an earlier attempt must not read as this run's progress
             with contextlib.suppress(OSError):
                 req.progress_file.unlink(missing_ok=True)
@@ -72,13 +76,14 @@ class ScriptCheckRunner:
                 await asyncio.wait_for(wait_exited(proc), timeout=req.timeout_s)
             except asyncio.TimeoutError:
                 timed_out = True
-                await _kill_group(proc)
+                await _end(proc, job)
             _, pending = await asyncio.wait({out_task, err_task}, timeout=_DRAIN_TIMEOUT_S)
             if pending:  # a leftover child still holds the pipes
-                await _kill_group(proc)
+                await _end(proc, job)
             stdout, stderr = await asyncio.gather(out_task, err_task)
+            await _end(proc, job)  # #1482: a normal end too: a server the script left running goes with it
         except asyncio.CancelledError:
-            await asyncio.shield(_kill_group(proc))
+            await asyncio.shield(_end(proc, job))
             for t in (out_task, err_task):
                 t.cancel()
             raise
@@ -212,13 +217,18 @@ class ShellResult:
     duration_ms: int = 0
 
 
-async def run_shell(command: str, *, cwd: Path, env: dict[str, str], timeout_s: int, cap: int = 1024 * 1024) -> ShellResult:
+async def run_shell(
+    command: str, *, cwd: Path, env: dict[str, str], timeout_s: int, cap: int = 1024 * 1024, keep_running: bool = False,
+) -> ShellResult:
     """`bash -c <command>` in its own process group (worktree setup, docs/repo-knowledge.md §4). Output is capped to
-    its last `cap` bytes. Never raises for command failures; re-raises CancelledError after killing the group."""
+    its last `cap` bytes. Never raises for command failures; re-raises CancelledError after ending the command and all
+    that it started (SIGTERM, 10 s, SIGKILL: #1482). That also happens after a normal end, unless `keep_running` (a setup
+    command may start a database that later checks need)."""
     started = time.monotonic()
+    job = uuid.uuid4().hex[:12]
     try:
         proc = await asyncio.create_subprocess_exec(
-            "bash", "-c", command, cwd=str(cwd), env=child_environ(env), stdin=asyncio.subprocess.DEVNULL,
+            "bash", "-c", command, cwd=str(cwd), env={**_work_env(), **child_environ(env), JOB_VAR: job}, stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True, limit=1024 * 1024,
         )
     except OSError as e:
@@ -230,13 +240,17 @@ async def run_shell(command: str, *, cwd: Path, env: dict[str, str], timeout_s: 
             await asyncio.wait_for(wait_exited(proc), timeout=timeout_s)
         except asyncio.TimeoutError:
             timed_out = True
-            await _kill_group(proc)
+            await _end(proc, job)
         _, pending = await asyncio.wait({reader}, timeout=_DRAIN_TIMEOUT_S)
-        if pending:  # a leftover child still holds the pipe
+        if pending and not keep_running:  # a leftover child still holds the pipe
+            await _end(proc, job)
+        elif pending:
             await _kill_group(proc)
         output = await reader
+        if not keep_running:
+            await _end(proc, job)
     except asyncio.CancelledError:
-        await asyncio.shield(_kill_group(proc))
+        await asyncio.shield(_end(proc, job))
         reader.cancel()
         raise
     finally:
@@ -255,6 +269,18 @@ async def wait_exited(proc: asyncio.subprocess.Process, poll_s: float = 0.05) ->
     while proc.returncode is None:
         await asyncio.sleep(poll_s)
     return proc.returncode
+
+
+def _work_env() -> dict[str, str]:
+    """The mark of the `proc_group.work(...)` this runs in (a merge stage, an integration check), if any."""
+    w = proc_group.current()
+    return dict(w.env) if w is not None else {}
+
+
+async def _end(proc: asyncio.subprocess.Process, job: str) -> None:
+    """End the command and everything of its job (SIGTERM, up to 10 s, SIGKILL), then reap the leader (#1482)."""
+    await proc_group.end_async(proc, job)
+    await wait_exited(proc)
 
 
 async def _kill_group(proc: asyncio.subprocess.Process) -> None:

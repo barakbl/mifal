@@ -119,6 +119,19 @@ def test_verify_narrows_the_test_command_and_takes_slots(tmp_path):
     assert by["lint"].note == ""
 
 
+def test_the_marks_of_mifal_are_not_hidden_in_the_install_output(tmp_path):
+    """#1482: the verify env carries mifal's mark; its values (the project root among them) are not secrets to redact."""
+    from mifal.runtime import leftovers
+
+    h = harness(tmp_path)
+    env = leftovers.marker_env(1, 1, "05-explore", tmp_path)
+    out = ExplorerOutput(summary_md="s", commands={}, install=DetectedCommand(command='echo "at $MIFAL_ROOT"', confidence="high"))
+    res = run(explorer.verify(h.project, out, tmp_path, _Ports(Spy()), env, tmp_path / "step", 60, mode="verify"))
+    install = next(r for r in res if r.kind == "install")
+    assert install.status == "pass"
+    assert f"at {tmp_path}" in install.output_tail  # not "[redacted]"
+
+
 def test_the_sample_leaves_out_opt_in_tests(tmp_path):
     write(tmp_path, {
         "server/tests/e2e/test_a.py": "a\n", "server/tests/test_b.py": "bbb\n", "server/tests/test_c.py": "cccccc\n",

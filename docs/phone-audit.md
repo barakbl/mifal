@@ -180,7 +180,11 @@ the Read calls on the two folders in the step's trace and writes `phone-opened.j
   unchanged commit is not raised a third time: it goes to the owner as "Nothing changed?" (docs/workflows.md).
 - **Limits** (repo settings `runtime.phone_audit_max_routes`, default 6, 0 = off; `runtime.phone_audit_timeout_s`, default 240; both in
   the repo's Settings page, "Engine"): at most that many routes per run, the rest named as `over the route limit`; the time limit is
-  **per side** (the before and the after audit each get their own), and the process group is killed at it. A route that misses any of its
+  **per side** (the before and the after audit each get their own). At the limit, or when the step is cancelled, everything the audit started
+  ends (#1482): SIGTERM for the whole tree (Playwright 1.65 handles only SIGINT, so mifal signals its `webServer` itself, also one in its own
+  process group), up to 10 seconds, then SIGKILL for what is left; the same after a normal end. The programs carry mifal's mark
+  (`MIFAL_MARK`, `MIFAL_JOB`), so a crash of mifal leaves nothing for long: the next start of `mifal serve`, and once an hour, stops them, and `mifal doctor`
+  (`leftover_programs`) lists what is left. A cancel does not start the second side. The scratch folder (`mifal-phone-*`) is removed with it. A route that misses any of its
   shots (three sizes, light and dark) is named with `before: time limit` (or `after: ...`) and is not tried again until the web files change.
 - It never fails a step: an error becomes a skipped route with its reason (`audit error: ...`, `web dependencies are not installed`, or `WebKit is not installed ... next: cd web && npx playwright install webkit` when the open-Duo shots cannot be made) and a
   `warn` event; the run's event `Phone shots: before N route(s), after N, skipped N` records each pass.

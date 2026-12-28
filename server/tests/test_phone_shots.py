@@ -343,3 +343,25 @@ def test_the_real_shooter_names_a_missing_webkit_as_the_reason_for_the_missing_s
     out = phone_shots.GitPhoneShooter().audit(web, tmp_path / "out", ["/r/:repo"], 240)
     assert "WebKit is not installed" in out.error and phone_audit.WEBKIT_INSTALL in out.error
     assert seen["sizes"] == ["360", "390", "iphone-open"] and seen["timeout"] == 240
+
+
+def test_a_cancel_during_the_first_side_does_not_start_the_second(tmp_path):
+    """#1482: the step is cancelled while the before shots run: the after side would start a second Playwright."""
+    from mifal.runtime import proc_group
+
+    run = Run(tmp_path)
+    work = proc_group.Work({})
+
+    class CancelledInTheFirstSide(FakeShooter):
+        def audit(self, web_dir, out_dir, patterns, timeout_s):
+            outcome = super().audit(web_dir, out_dir, patterns, timeout_s)
+            work.cancelled.set()  # what leaving `proc_group.work(...)` does while this thread is still running
+            return outcome
+
+    shooter = CancelledInTheFirstSide(ROUTES["routes"])
+    token = proc_group._current.set(work)
+    try:
+        run.make(shooter=shooter)
+    finally:
+        proc_group._current.reset(token)
+    assert shooter.sides() == ["before"]

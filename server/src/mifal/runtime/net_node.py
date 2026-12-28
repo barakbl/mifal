@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import shlex
 import subprocess
 import tempfile
@@ -20,6 +21,7 @@ from ..net_config import NetConfigError, load_net_config
 from ..net_service import HARNESS_LABEL, NetService
 from ..net_surface import scan_surfaces, scenario_tags
 from ..schemas import CheckRunResult, NetCheckReport, StepRecord
+from . import proc_group
 from .contract_node import _skip, _write
 
 if TYPE_CHECKING:
@@ -73,17 +75,23 @@ def recorded_reach_text(project) -> str:
 
 
 async def run_harness(command: str, worktree: Path, files: list[str]) -> tuple[int, str]:
-    """Run the harness command on the scenario files: (exit code, output). Replaced in tests."""
+    """Run the harness command on the scenario files: (exit code, output). Replaced in tests. It runs in a session of its
+    own with a `MIFAL_JOB` and the mark of the current `proc_group.work(...)`; at a timeout, a cancel and a normal end all of its job is ended (#1482)."""
+    env, job = proc_group.job_env(dict(os.environ))
     proc = await asyncio.create_subprocess_shell(
-        f"{command} {' '.join(shlex.quote(f) for f in files)}", cwd=worktree, stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        f"{command} {' '.join(shlex.quote(f) for f in files)}", cwd=worktree, env=env, stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True,
     )
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), HARNESS_TIMEOUT_S)
     except asyncio.TimeoutError:
-        proc.kill()
+        await proc_group.end_async(proc, job)
         await proc.wait()
         return 124, f"the harness did not finish within {int(HARNESS_TIMEOUT_S)}s"
+    except BaseException:
+        await proc_group.end_async(proc, job)
+        raise
+    await proc_group.end_async(proc, job)  # a normal end: what the harness left running goes too
     return proc.returncode or 0, out.decode("utf-8", errors="replace")
 
 
@@ -132,7 +140,8 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
     failed: list[str] = []
     if affected:
         files = [f"{cfg.folder.rstrip('/')}/{a}" for a in affected]
-        exit_code, output = await run_harness(cfg.harness_command, worktree, files)
+        async with proc_group.work(r.ticket, r.seq, step.id, project.root, project.home):  # #1482: the harness carries the mark
+            exit_code, output = await run_harness(cfg.harness_command, worktree, files)
         if exit_code != 0:
             failed = net_check.failed_from_output(output, affected)
     report = net_check.judge(

@@ -19,7 +19,6 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -29,7 +28,7 @@ from typing import TYPE_CHECKING, Awaitable, Callable
 
 from .. import flaky, stability
 from ..schemas.fix_proof import FixProof
-from . import junit, targeted_tests
+from . import checks_runner, junit, leftovers, proc_group, targeted_tests
 from .check_slots import check_env, check_slot, slots_dir
 from .childenv import child_environ
 
@@ -109,26 +108,23 @@ def base_id(nodeid: str) -> str:
 
 
 async def run_shell(command: str, cwd: Path, env: dict[str, str], timeout_s: float) -> int | None:
-    """Run `command` in its own process group; None when it was stopped after `timeout_s`."""
+    """Run `command` in its own session, with a `MIFAL_JOB` and the mark in `env`; None when it was stopped after `timeout_s`.
+    At a timeout, a cancel and a normal end everything of its job is ended: SIGTERM, up to 10 s, SIGKILL (#1482)."""
+    full, job = proc_group.job_env(env)
     proc = await asyncio.create_subprocess_exec(
-        "bash", "-c", command, cwd=str(cwd), env=env, stdin=asyncio.subprocess.DEVNULL,
+        "bash", "-c", command, cwd=str(cwd), env=full, stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
     try:
-        return await asyncio.wait_for(proc.wait(), max(timeout_s, 0.1))
+        code = await asyncio.wait_for(checks_runner.wait_exited(proc), max(timeout_s, 0.1))
     except asyncio.TimeoutError:
-        _kill(proc.pid)
+        await proc_group.end_async(proc, job)
         await proc.wait()
         return None
-    except asyncio.CancelledError:
-        _kill(proc.pid)
+    except BaseException:
+        await proc_group.end_async(proc, job)
         raise
-
-
-def _kill(pid: int) -> None:
-    try:
-        os.killpg(pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
+    await proc_group.end_async(proc, job)  # a normal end: what the command left running goes too
+    return code
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -474,7 +470,8 @@ async def _run(ex: "RunExecutor", step, issue) -> "Outcome":
                     for o in flaky.occurrences(row) if o.get("seed") is not None})
     install = profile.commands.get("install") if profile is not None else None
     prover = Prover(
-        env={**ex._allowed, **check_env(ex._allowed, check_slots=env.settings.max_concurrent_checks)},
+        env={**ex._allowed, **check_env(ex._allowed, check_slots=env.settings.max_concurrent_checks),
+             **leftovers.marker_env(r.ticket, r.seq, step.id, env.project.root, env.project.home)},  # #1482: found by the mark
         repo=ex.worktree, base_sha=base, tests=ids, command=command.command, changed=changed, known_seeds=known,
         work=ex.paths.ticket_dir(r.ticket) / "proof-worktree", install=install.command if install else None)
     try:  # one of the machine's check slots, as a check takes it; the limit of the proof starts inside `prove`

@@ -9,7 +9,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import socket
 import subprocess
 import tempfile
@@ -19,6 +18,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import tree_env as tree_env_mod
+from .runtime import leftovers, proc_group, temp_folders
 from .schemas.phone import PhoneRouteShots, PhoneShotPair, PhoneShots, PhoneState
 
 ROUTES_FILE = Path("web") / "e2e" / "phone-routes.json"
@@ -290,26 +290,10 @@ def failures_of(report: Path, live: bool) -> list[str]:
 
 
 def run_group(cmd: list[str], cwd: Path, env: dict[str, str], timeout: float | None = None) -> "subprocess.CompletedProcess":
-    """Like `subprocess.run`, but the whole process group dies at the timeout (Playwright starts a server and browsers);
-    raises `subprocess.TimeoutExpired` after killing it."""
-    proc = subprocess.Popen(cmd, cwd=cwd, env=env, start_new_session=True)
-    try:
-        code = proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _kill_group(proc)
-        raise
-    except BaseException:
-        _kill_group(proc)
-        raise
-    return subprocess.CompletedProcess(cmd, code)
-
-
-def _kill_group(proc: "subprocess.Popen") -> None:
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        proc.kill()
-    proc.wait()
+    """Like `subprocess.run`, but at the timeout (or a cancel of the work it belongs to) everything it started ends:
+    SIGTERM for the whole tree, 10 seconds for Playwright to stop its servers, then SIGKILL for what is left, also what
+    has a group of its own (`proc_group`, #1482). Raises `subprocess.TimeoutExpired` after that."""
+    return subprocess.CompletedProcess(cmd, proc_group.run(cmd, cwd, env, timeout))
 
 
 def _free_port() -> int:
@@ -348,6 +332,7 @@ def run_audit(
     if out is not None:
         out.mkdir(parents=True, exist_ok=True)
         scratch = Path(tempfile.mkdtemp(prefix="mifal-phone-"))
+        temp_folders.mark(scratch)
         env.update({
             "PHONE_AUDIT_OUT": str(out), "PHONE_AUDIT_PORT": str(_free_port()), "PHONE_AUDIT_ROOT": str(scratch / "e2e"),
         })
@@ -379,6 +364,9 @@ def run_audit(
             warning = f"WebKit is not installed: the iPhone sizes were skipped. next: {WEBKIT_INSTALL}"
     cmd = ["npx", "playwright", "test", *projects, "--reporter=line,./e2e/phone-audit-reporter.ts"]
     kwargs = {"timeout": timeout} if timeout else {}
+    if leftovers.MARK_VAR not in env and proc_group.current() is None:
+        # a person ran it: the programs still carry a mark, so a later sweep finds them once this process is gone
+        env = {**env, **leftovers.marker_env("phone-audit", os.getpid(), "phone-audit", web.parent)}
     timed_out, error = False, ""
     try:
         code = runner(cmd, cwd=web, env=env, **kwargs).returncode

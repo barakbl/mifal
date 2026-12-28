@@ -442,6 +442,33 @@ on Linux, `ps eww` on macOS; the current user's processes only).
 - The brief of a problem about a running step lists the step's marked processes (pid, parent, run time, CPU, command) next to the
   machine load, so "busy running tests", "waiting on a hung command" and "burning CPU" can be told apart.
 
+### What a step, an audit or a check leaves running (#1482)
+
+The mark above also covers the programs of a phone audit, a design check, a check script, a merge stage, an integration check, the app of the
+contract check, the safety-net harness, the fix proof and the explore verify, plus
+`MIFAL_MARK=<owner pid>:<owner start>:<home id>:<repo id>` (ids are 12 characters of a hash, so no path of the service reaches a check)
+and `MIFAL_JOB` (one command). `runtime/proc_group.py` runs a command in a session of its own and ends everything of its job at a timeout, a
+cancel and a normal end: the snapshot (mark and process tree) is taken before the first signal, SIGTERM goes to all of it, up to 10 s
+(`leftovers.STEP_GRACE_S`), then SIGKILL for what is left, also for a program with a group of its own or no parent. `proc_group.work(...)`
+gives work of the service (a merge stage, a design check, the phone shots of a step) the same mark and tells a waiting thread about a cancel.
+After the SIGKILL it looks once more, for what started during the 10 s. The worktree setup command is not marked and keeps what it starts, but a
+timeout or a cancel ends it completely. The install of an explore verify carries the step's mark, so the step end stops what it leaves.
+
+At the start of the runtime and once an hour (`leftovers.left_over`) the marked programs of this repo and this home are stopped when their
+owner process is gone (pid **and** start time), or this service owns them and their work is not live (no open `work`, no executing run with
+that step in flight). The processes are read first and the live work after. A living owner (a person's own `mifal phone-audit`, another mifal
+with the same home), another home and another repo are never touched. Every signal is preceded by a new reading of the start time: a reused
+process number gets nothing. One line in the log and, when the run folder exists, one `warning` event name what was stopped, how old and how
+big ("Stopped 2 programs left running by 05-ui-review: `uv run mifal serve` (3 d 4 h old, 212 MB)"). On a stop of the service the sweep runs
+after the merge stages are cancelled, so their tests do not look failed. `mifal doctor` has the check `leftover_programs`; older test servers
+without a mark that live under a `mifal-*`, `demo-*` or `hero-*` temp folder are only listed there.
+
+`runtime/temp_folders.py` removes `mifal-*` folders in the temp folder (hourly, with the pytest sweep): those whose mark file names a finished
+owner, and those older than 3 days, only when no open file, working folder or command line uses them; when that cannot be read nothing is removed;
+links, Lab copies and folders with the mifal home or any registered repo stay (an unreadable registry stops the sweep). When a step ends, the
+`mifal-*` folders named in the command lines of the programs it left go too, with the same guards; a folder that no stopped program names
+waits for the 3-day rule.
+
 ### An agent stops only what it started (#1490)
 
 On 25 Dec 2026 one Coder ran `pkill -f "playwright test"`; the instructions of every agent of the repo held "run `npx playwright

@@ -114,10 +114,12 @@ from . import (
     leftovers,
     librarian,
     main_ci,
+    proc_group,
     local_tests,
     progress,
     retro,
     targeted_tests,
+    temp_folders,
     test_outcome,
     testmap,
 )
@@ -2336,18 +2338,23 @@ class RunExecutor(StepTimeMixin):
     async def _reap(self, step: StepRecord | None = None) -> None:
         """Stop what an agent left running (#487): the step's marked processes, or the whole run's. Runs in a thread, shielded,
         so a cancelled step still stops them; says what it stopped in a `warning` event. Never raises."""
-        if step is not None and step.node_type in ("check", "join"):
-            return  # no agent ran there
+        if step is not None and step.node_type == "join":
+            return  # nothing ran there
         run = f"{self.record.ticket}/{self.record.seq}"
         role = (step.node_name if step is not None else "") or "agent"
 
         def work() -> None:
-            stopped = leftovers.reap(run, step.id if step is not None else None, self.env.project.root)
+            stopped = leftovers.reap(run, step.id if step is not None else None, self.env.project.root, leftovers.STEP_GRACE_S)
             if stopped:
                 self._event(
                     "warning", leftovers.describe(stopped, role), step=step.id if step is not None else None,
                     pids=[p.pid for p in stopped], commands=[leftovers.short(p.command) for p in stopped],
                 )
+                # #1482: the mifal-* temp folders their command lines name go too (a folder no program names waits for
+                # the 3-day sweep)
+                keep = temp_folders.keep_list(self.env.project.root, self.env.project.home)
+                if keep is not None:
+                    temp_folders.remove_named([p.command for p in stopped], keep=keep)
 
         try:
             await asyncio.shield(asyncio.to_thread(work))
@@ -2860,7 +2867,7 @@ class RunExecutor(StepTimeMixin):
             **self._step_ports_env(),  # #1348
         }
         if step is not None:  # #487: every process the agent starts carries these, so what it leaves can be found
-            env.update(leftovers.marker_env(self.record.ticket, self.record.seq, step.id, self.env.project.root))
+            env.update(leftovers.marker_env(self.record.ticket, self.record.seq, step.id, self.env.project.root, self.env.project.home))
         if role in ("coder", "repairer") and self._reuses_agent_tests():
             env.update(agent_tests.plugin_env(env, self.run_dir / agent_tests.DIR_NAME, self.worktree))
         return env
@@ -3133,6 +3140,8 @@ class RunExecutor(StepTimeMixin):
                     env["MIFAL_TEST_CMD"] = cmd
             else:
                 self._rerun_ids.pop(step.node_id, None)
+        if step is not None:  # #1482: what a check script starts and leaves running is found by this mark
+            env.update(leftovers.marker_env(r.ticket, r.seq, step.id, self.env.project.root, self.env.project.home))
         return env
 
     async def _plan_listed(self, step: StepRecord, listed: local_tests.ListMatch, env: dict[str, str],
@@ -3843,11 +3852,15 @@ class RunExecutor(StepTimeMixin):
             return
         s = self.env.settings
         unchanged = self._unchanged_coder(step) if step is not None else None
-        await phone_shots.ensure_shots(
-            shooter=shooter, lock=self._phone_lock, worktree=self.worktree, run_dir=self.run_dir, base_sha=self.record.base_sha,
-            diff=review_diff, max_routes=s.phone_audit_max_routes, timeout_s=s.phone_audit_timeout_s, event=self._event,
-            reshoot_for=unchanged.id if unchanged is not None else None,
-        )
+        async with proc_group.work(
+            self.record.ticket, self.record.seq, step.id if step is not None else "phone-shots", self.env.project.root,
+            self.env.project.home,
+        ):  # #1482: the programs of the audit carry the step's mark, and a cancel ends them
+            await phone_shots.ensure_shots(
+                shooter=shooter, lock=self._phone_lock, worktree=self.worktree, run_dir=self.run_dir, base_sha=self.record.base_sha,
+                diff=review_diff, max_routes=s.phone_audit_max_routes, timeout_s=s.phone_audit_timeout_s, event=self._event,
+                reshoot_for=unchanged.id if unchanged is not None else None,
+            )
 
     async def _review_diff(self) -> str:
         """`git diff <base>..HEAD` of the worktree for a reviewer's brief; "" when unavailable (no git, no base)."""
@@ -6530,6 +6543,7 @@ class RunExecutor(StepTimeMixin):
         self._save()
         res = await run_shell(
             command, cwd=self.worktree, env=self._check_env(self.run_dir), timeout_s=r.limits.check_timeout_s,
+            keep_running=True,  # #1482: a setup may start a database that later checks need
         )
         self.redactor.write_text(self.run_dir / SETUP_LOG, res.output)
         rec.exit_code, rec.duration_ms = res.exit_code, res.duration_ms
@@ -7001,7 +7015,8 @@ class RunExecutor(StepTimeMixin):
         )
         call = explorer.verify(
             self.env.project, out, worktree, self.env.ports,
-            {**self._allowed, **check_env(self._allowed, check_slots=self.env.settings.max_concurrent_checks)},
+            {**self._allowed, **check_env(self._allowed, check_slots=self.env.settings.max_concurrent_checks),
+             **leftovers.marker_env(r.ticket, r.seq, step.id, self.env.project.root, self.env.project.home)},  # #1482
             step_dir, r.limits.check_timeout_s, mode=r.explore_mode or "full", test_sample=sample,
             quarantined=quarantined, slots=slots, done=self._interrupted_verify_progress(step),
             on_result=save_progress,

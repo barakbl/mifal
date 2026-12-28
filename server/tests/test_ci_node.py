@@ -1027,7 +1027,7 @@ def test_a_blocking_finding_the_check_does_not_confirm_still_waits_for_ci_before
         async def driver():
             pr = await pr_of(h)
             checks(h, pr.head_sha, server="pending")
-            early = await wait_for(lambda: next((s for s in ci_steps(h, n) if s.ci_early), None))
+            early = await wait_for(lambda: next((s for s in ci_steps(h, n) if s.ci_early and s.outcome), None))  # the outcome is set after the step's clean-up
             assert early.outcome == "pass"
             second = await wait_for(lambda: next((s for s in ci_steps(h, n) if not s.ci_early), None))  # queued again by the join
             assert second.status == "running"  # it waits: the PR is not marked done on an early pass
