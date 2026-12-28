@@ -150,6 +150,20 @@ def test_a_step_that_declares_its_wait_is_read_from_waiting_on(ctx, rt):
     assert "the baseline itself waits for a slot (2 ahead)" in facts.step_wait(rt, record, step, NOW).text()
 
 
+def test_a_ci_step_that_waits_for_main_is_progressing_until_its_limit_and_then_stalled(ctx, rt):
+    from mifal.schemas import WaitingOn
+
+    record, _ = running_tests(ctx, rt)
+    step = record.steps[0]
+    step.waiting_on = WaitingOn(kind="main", sha="7aec988", since=ago(90))
+    wait = facts.step_wait(rt, record, step, NOW)
+    assert wait is not None and wait.kind == "main" and wait.moving and not wait.over_limit
+    assert "waiting for the base branch to lose a failure it has too (7aec988)" in wait.text()
+    step.waiting_on = WaitingOn(kind="main", sha="7aec988", since=ago(130))  # 2 h and 5 min of grace
+    wait = facts.step_wait(rt, record, step, NOW)
+    assert not wait.moving and wait.over_limit
+
+
 def test_a_step_in_the_slot_queue_says_how_many_are_ahead(ctx, rt):
     record, _ = running_tests(ctx, rt)
     t = progress.begin(rt.project.root, record.ticket, record.seq, record.steps[0].id, None, waiting=True)

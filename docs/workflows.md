@@ -272,6 +272,7 @@ tests step runs only the tests near the change, so CI can find a failure the run
    known flaky, or no test failed (setup, timeout, runner), the failed jobs run **once** per commit, and green after that is
    `pass` (the flakes are recorded, source `pr`; see `flaky-tests.md`). Anything else is `fail`, with the failing tests and
    their messages in the step's result, so the Coder gets them like a failed Run tests ("CI failed on `abc1234`: ...").
+   A failure that main has too is not sent to the Coder: the step waits for main or re-runs once (`ci.md`, "A failure main has too").
 4. A commit that arrives on the PR while it waits, or CI that does not start (or finish) within `wait_max_min`, is `fail`
    with that reason. When the wait runs out, the reason lists the checks that failed before, those still running and why a re-run was started (#1481).
 5. **Browser failures and early start (#1481).** A failed phone audit or Playwright test is read from the job log and counts as a failed test (no "no test failed" re-run);

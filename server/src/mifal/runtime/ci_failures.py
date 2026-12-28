@@ -198,8 +198,11 @@ async def refresh(ex: "RunExecutor", *, final: bool = False) -> None:
         checks = mm.counted(await asyncio.to_thread(gh.list_checks, head))
         if any(c.state == "failure" for c in checks):
             read = await merge_ci.read_report(gh, head)
-            record(r, entries(head, read), replace=False)
             sig = signature(read)
+            from . import ci_main  # late: ci_main imports this module
+
+            read = await ci_main.without_main_now(ex, read)  # #1507: failures main has now are not the Coder's
+            record(r, entries(head, read), replace=False)
             if sig:
                 r.ci_signatures.setdefault(head, sig)
         if final:
