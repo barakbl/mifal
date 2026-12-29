@@ -170,3 +170,57 @@ def test_the_skip_leaves_a_red_test_out_in_every_form_of_the_test_command(tmp_pa
     unskipped = subprocess.run("go test ./...", shell=True, cwd=root / "go", capture_output=True, text=True,
                                env={**os.environ, "GOCACHE": env["GOCACHE"], "GOFLAGS": ""})
     assert unskipped.returncode != 0
+
+
+@needs_go
+def test_a_subtest_nobody_wrote_is_not_checked(tmp_path):
+    root = make_module(tmp_path)
+    (root / "go" / "store" / "sub_test.go").write_text(
+        'package store\nimport "testing"\nfunc TestTable(t *testing.T) { t.Run("a case", func(t *testing.T) {}) }\n')
+    ran = ("go", "go test -v -count=1 -run '^TestTable$/^a_case$' ./store")
+    res = subprocess.run(ran[1], shell=True, cwd=root / "go", capture_output=True, text=True,
+                         env={**os.environ, "GOFLAGS": "", "GOCACHE": str(root / ".gocache")})
+    assert uc.classify(ran[1], res.returncode, res.stdout + res.stderr, expect="TestTable/a case").state == "met"
+    gone = "go test -v -count=1 -run '^TestTable$/^nope$' ./store"
+    res = subprocess.run(gone, shell=True, cwd=root / "go", capture_output=True, text=True,
+                         env={**os.environ, "GOFLAGS": "", "GOCACHE": str(root / ".gocache")})
+    assert uc.classify(gone, res.returncode, res.stdout + res.stderr, expect="TestTable/nope").state == "not_checked"
+
+
+def test_a_subtest_needs_its_own_pass_line():
+    out = "=== RUN   TestT\n--- PASS: TestT (0.00s)\nok  \tm\t0.1s\n"
+    assert cr.classify_go(0, out, out, "TestT/nope")[0] == "not_checked"
+    out2 = "--- PASS: TestT (0.00s)\n    --- PASS: TestT/a_case (0.00s)\nok  \tm\t0.1s\n"
+    assert cr.classify_go(0, out2, out2, "TestT/a case")[0] == "met"
+
+
+def test_a_playwright_command_stops_at_a_pipe_and_keeps_its_export_chain():
+    assert cr.playwright_command("npx playwright test | tee out.log", "e2e/a.spec.ts", None) == "npx playwright test e2e/a.spec.ts"
+    got = cr.playwright_command("export X=1 && npx playwright test > out.log 2>&1", "e2e/a.spec.ts", "moves")
+    assert got == "export X=1 && npx playwright test e2e/a.spec.ts -g moves"
+
+
+def test_a_failing_assertion_that_says_already_used_is_not_met_for_vitest_and_jest():
+    out = "AssertionError: email is already used\n"
+    assert uc.classify("npx vitest run a.test.ts", 1, out).state == "not_met"
+    assert uc.classify("npx jest a.test.js", 1, out).state == "not_met"
+    assert uc.classify("npm run e2e -- a.spec.ts", 1, out).state == "not_met"
+    assert uc.classify("npm run e2e -- a.spec.ts", 1, "Error: http://localhost:3000 is already used, make sure that nothing is running on the port",
+                       playwright=True).state == "not_checked"
+
+
+def test_a_go_command_keeps_an_export_prefix_as_text(tmp_path):
+    (tmp_path / "go" / "store").mkdir(parents=True)
+    (tmp_path / "go" / "go.mod").write_text(MOD)
+    (tmp_path / "go" / "store" / "note_test.go").write_text(GOOD)
+    contract = uc.UmbrellaContract(promises=[], tests=[])
+    _, cmds = uc._command_for(contract, "go/store/note_test.go::TestMove", "export X=1 && cd go && go test ./...", tmp_path)  # noqa: SLF001
+    assert [c.command for c in cmds] == ["export X=1 && go test -v -count=1 -run '^TestMove$' ./store"]
+
+
+def test_a_jest_file_in_an_e2e_folder_without_an_import_still_gets_jest(tmp_path):
+    (tmp_path / "test" / "e2e").mkdir(parents=True)
+    (tmp_path / "test" / "e2e" / "api.test.js").write_text("test('a', () => { expect(1).toBe(1) })\n")
+    contract = uc.UmbrellaContract(promises=[], tests=[])
+    _, cmds = uc._command_for(contract, "test/e2e/api.test.js", "npx jest", tmp_path)  # noqa: SLF001
+    assert cmds and "jest" in cmds[0].command and "api.test.js" in cmds[0].command

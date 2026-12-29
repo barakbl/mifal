@@ -161,10 +161,29 @@ def _escape(name: str) -> str:
     return _REGEX_CHARS.sub(lambda m: "\\" + m.group(1), name)
 
 
+def _cut_at_operator(cmd: str) -> str:
+    """`cmd` up to the first shell operator after its last `&&` (`| tee log` would hide the exit code); the `export ... &&`
+    chain in front stays."""
+    tokens = _tokens(cmd)
+    if tokens is None:
+        return cmd
+    out: list[str] = []
+    for t in tokens:
+        if _is_operator(t):
+            if t == "&&":
+                out.append(t)
+                continue
+            break
+        out.append(f"{t.partition('=')[0]}={shlex.quote(t.partition('=')[2])}" if _ASSIGN.match(t) else shlex.quote(t))
+    while out and out[-1] == "&&":
+        out.pop()
+    return " ".join(out)
+
+
 def playwright_command(segment: str, file: str, name: str | None) -> str:
     """The Playwright command of `segment` for one file and, with a name, one test (`-g`, a regex: only its own characters are
     escaped). `npm run e2e` gets `--` first."""
-    cmd = segment.strip()
+    cmd = _cut_at_operator(segment.strip())
     if re.search(r"\b(npm|pnpm|yarn|bun)\s+(run\s+)?\S+", cmd) and not re.search(r"\bplaywright\s+test\b", cmd):
         cmd += " --"
     cmd += f" {shlex.quote(file)}"
@@ -189,7 +208,7 @@ _GO_NOT_CHECKED = (
 )
 
 
-def classify_go(code: int, output: str, tail: str) -> tuple[str, str]:
+def classify_go(code: int, output: str, tail: str, expect: str | None = None) -> tuple[str, str]:
     """(`met` | `not_met` | `not_checked`, reason) of a finished `go test -v`. Exit 0 is `met` only when a test passed: no
     matching test, no test file and only skipped tests say nothing."""
     seen: dict[str, str] = {}
@@ -197,6 +216,11 @@ def classify_go(code: int, output: str, tail: str) -> tuple[str, str]:
         seen[name] = state
     leaves = {n: s for n, s in seen.items() if not any(o.startswith(n + "/") for o in seen)}
     if code == 0:
+        if expect and "/" in expect:
+            # `-run` matches each level alone: a subtest nobody wrote still runs (and passes) its parent
+            if seen.get(expect.replace(" ", "_")) == "PASS":
+                return "met", ""
+            return "not_checked", f"the subtest {expect} did not run (go: the parent test passed alone)"
         if any(s == "PASS" for s in leaves.values()):
             return "met", ""
         if "[no test files]" in output:
@@ -214,7 +238,7 @@ def classify_go(code: int, output: str, tail: str) -> tuple[str, str]:
 
 _PW_NOT_CHECKED = re.compile(
     r"Executable doesn't exist|npx playwright install|Looks like Playwright Test or Playwright was just installed|"
-    r"webServer was not able to start|is already used|Timed out waiting .* from config\.webServer", re.I)
+    r"webServer was not able to start|is already used, make sure|Timed out waiting .* from config\.webServer", re.I)
 
 
 def playwright_not_checked(output: str) -> bool:

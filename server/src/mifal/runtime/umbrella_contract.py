@@ -335,8 +335,9 @@ def _leaf_list(base: str) -> list[tuple[str, str, tuple[str, ...]]]:
     return out
 
 
-def _is_playwright_file(root: Path | None, path: str) -> bool:
-    """A script file Playwright runs: it imports `@playwright/test`, or sits in an `e2e` folder and names no other runner."""
+def _playwright_kind(root: Path | None, path: str) -> str:
+    """`import` when the file imports `@playwright/test` (only Playwright can run it); `guess` when it only sits in an `e2e`
+    folder and names no other runner (Playwright first, then vitest or jest, whose globals need no import); else `no`."""
     text = ""
     if root is not None:
         try:
@@ -344,8 +345,10 @@ def _is_playwright_file(root: Path | None, path: str) -> bool:
         except OSError:
             text = ""
     if "@playwright/test" in text:
-        return True
-    return "e2e" in PurePosixPath(path).parts and not re.search(r"vitest|@jest|from ['\"]jest['\"]", text)
+        return "import"
+    if "e2e" in PurePosixPath(path).parts and not re.search(r"vitest|@jest|from ['\"]jest['\"]", text):
+        return "guess"
+    return "no"
 
 
 def _go_commands(row_bases: list[tuple[str, bool]], check: str, root: Path) -> tuple[list[targeted_tests.ShellCommand], list[targeted_tests.ShellCommand]]:
@@ -362,14 +365,14 @@ def _go_commands(row_bases: list[tuple[str, bool]], check: str, root: Path) -> t
         return [], []
     for base, is_row in row_bases:
         leaves = _leaf_list(base)
-        for i, (cwd, seg, prefix) in enumerate(leaves):
+        for i, ((_cwd, _joined, prefix), (_p, seg)) in enumerate(zip(leaves, _leaves(base), strict=True)):
             if not contract_runners.is_go_test(seg):
                 continue
             keep = [p for p in prefix if not re.match(r"^cd\s", p)]
-            text = " && ".join([*keep, seg]) if not all(re.match(r"^cd\s+\S+$", p) for p in prefix) else seg
-            cmd = contract_runners.go_command(text, names, package)
+            cmd = contract_runners.go_command(seg, names, package)
             if cmd is None:
                 continue
+            cmd = " && ".join([*keep, cmd])
             builds = [targeted_tests.ShellCommand(c, s) for c, s, _ in leaves[:i] if is_row and _is_build(root, c, s)]
             return builds, [targeted_tests.ShellCommand(mod, cmd)]
     return [], []
@@ -403,9 +406,12 @@ def _command_for(
     if path.endswith("_test.go"):
         return _go_commands(row_bases, check, root) if root is not None else ([], [])
     if path.endswith(_JS_SUFFIXES):
-        pw_first = _is_playwright_file(root, path)
+        kind = _playwright_kind(root, path)
+        pw_first = kind != "no"
         if pw_first and root is not None:
-            return _playwright_commands(row_bases, check, root)  # a vitest or jest script can't run a Playwright file
+            found = _playwright_commands(row_bases, check, root)
+            if kind == "import" or found[1]:
+                return found  # a vitest or jest script can't run a Playwright file
         for base, _ in row_bases:
             cmds = targeted_tests.build_commands(base, [path])
             cmds = [c for c in cmds if root is None or not _is_playwright(root, c.cwd, c.base or c.command)]
@@ -428,7 +434,10 @@ _PASSED = re.compile(r"\b\d+ passed\b")
 _NO_FILES = re.compile(r"no test files found|no tests found", re.I)
 
 
-def classify(command: str, code: int | None, output: str, *, timed_out: bool = False, error: str | None = None) -> PromiseResult:
+def classify(
+    command: str, code: int | None, output: str, *, timed_out: bool = False, error: str | None = None,
+    expect: str | None = None, playwright: bool = False,
+) -> PromiseResult:
     """What a finished check says about its promise. Only a clean run is `met`; a check that could not run is never `met`."""
     tail = output[-_TAIL:]
     if timed_out:
@@ -437,7 +446,7 @@ def classify(command: str, code: int | None, output: str, *, timed_out: bool = F
         return PromiseResult(state="not_checked", reason=f"the check could not start: {error or 'unknown error'}")
     pytest = bool(re.search(r"\bpytest\b", command))
     if not pytest and contract_runners.is_go_test(command):
-        state, reason = contract_runners.classify_go(code, output, tail)
+        state, reason = contract_runners.classify_go(code, output, tail, expect)
         return PromiseResult(state=state, reason=reason)  # type: ignore[arg-type]
     if code == 0:
         if _NO_FILES.search(output):
@@ -456,7 +465,7 @@ def classify(command: str, code: int | None, output: str, *, timed_out: bool = F
             return PromiseResult(state="not_met", reason=tail)
         return PromiseResult(state="not_checked", reason=f"pytest ended with exit {code}, which is not a test result: {tail[-300:]}")
     if code == 1:
-        if contract_runners.playwright_not_checked(output):
+        if (playwright or re.search(r"\bplaywright\b", command)) and contract_runners.playwright_not_checked(output):
             return PromiseResult(state="not_checked", reason=f"Playwright could not run (a missing browser or a web server that did not start): {tail[-300:]}")
         return PromiseResult(state="not_met", reason=tail)
     return PromiseResult(state="not_checked", reason=f"the runner ended with exit {code}: {tail[-300:]}")
@@ -489,7 +498,9 @@ async def run_check(
     last = PromiseResult(state="met")
     for c in cmds:
         res = await run_shell(c.command, cwd=root / c.cwd if c.cwd else root, env=env, timeout_s=timeout_s)
-        last = classify(c.command, res.exit_code, res.output, timed_out=res.timed_out, error=res.error)
+        last = classify(
+            c.command, res.exit_code, res.output, timed_out=res.timed_out, error=res.error,
+            expect=split_check(promise.check)[1], playwright=_is_playwright(root, c.cwd, c.command))
         if last.state != "met":
             return last
     return last
