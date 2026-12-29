@@ -15,6 +15,7 @@ import hashlib
 import inspect
 import json
 import logging
+import os
 import re
 import shlex
 import sys
@@ -215,7 +216,7 @@ from .ports import (
     WorktreeState,
 )
 from . import (
-    autonomous_steps, in_flight, inspector, integration, never_ask, review_panel, stopped_step, umbrella_contract,
+    autonomous_steps, contract_runners, in_flight, inspector, integration, never_ask, review_panel, stopped_step, umbrella_contract,
 )
 from ..risk_diff import effective as risk_effective
 from .in_flight import overlap_line  # noqa: F401 - re-exported: the plan and the PR body use it
@@ -694,6 +695,7 @@ class RunExecutor(StepTimeMixin):
         #: check node id -> the known flaky test ids its rerun is narrowed to
         self._rerun_ids: dict[str, list[str]] = {}
         self._force_setup = False
+        self._go_skip = ""  # #1563: the `-skip` pattern of this tests step
         self._autonomous_cache: bool | None = None  # `_autonomous`: an autonomous umbrella's run never asks
         #: stacked umbrellas: set when the blocker failed; the run then ends `waiting` instead of cancelled
         self._stack_pause: StackHold | None = None
@@ -4915,10 +4917,11 @@ class RunExecutor(StepTimeMixin):
 
     @property
     def _autonomous(self) -> bool:
-        """The run belongs to an autonomous umbrella (read once: the flag is set at the start and never changes)."""
-        if self._autonomous_cache is None:
-            self._autonomous_cache = never_ask.applies(self.env.engine, self.record)
-        return self._autonomous_cache
+        """The run belongs to an autonomous umbrella. Only a yes is kept (#1563): the ticket's `parent` can be empty for a
+        while at the start of a run, and a no read then must not stay for the whole run."""
+        if self._autonomous_cache is not True:
+            self._autonomous_cache = True if never_ask.applies(self.env.engine, self.record) else None
+        return self._autonomous_cache is True
 
     def _answer_at_once(self, step: StepRecord, review: StepReview) -> None:
         """Never ask (`runtime/never_ask.py`): the table answers like a person, the answer and its reason go to the log, the
@@ -5170,6 +5173,7 @@ class RunExecutor(StepTimeMixin):
                 from .check_slots import check_env as _check_env
 
                 cenv = _check_env(dict(load_allowed_env(env.project)), check_slots=1)
+                builds: dict[tuple[str, str], Any] = {}  # a build before a Go or Playwright test runs once, not once per promise
                 async with port_blocks.held(env.project.home, f"contract promises of #{number}") as ports:
                     cenv = {**cenv, **ports.env}
                     for p in own:
@@ -5180,7 +5184,7 @@ class RunExecutor(StepTimeMixin):
                         if others:
                             notes.append(f"{p.id} also needs " + ", ".join(f"#{t}" for t in others))
                             continue
-                        res = await umbrella_contract.run_check(p, contract, self.worktree, cenv, base, self.record.limits.check_timeout_s)
+                        res = await umbrella_contract.run_check(p, contract, self.worktree, cenv, base, self.record.limits.check_timeout_s, builds)
                         if res.state == "not_met":
                             failed.append(f"{p.id} is not met ({p.text}). Check: {p.check}\n{res.reason[-1500:]}")
                         elif res.state == "met":
@@ -5216,15 +5220,19 @@ class RunExecutor(StepTimeMixin):
             contract = umbrella_contract.parse(text)
         except umbrella_contract.ContractError as exc:
             return exc.errors
+        prof = self._profile()
+        cmd = prof.commands.get("test") if prof is not None else None
+        base = cmd.command if cmd is not None and cmd.command.strip() else None
+        found = await asyncio.to_thread(umbrella_contract.check_checks, contract, self.worktree, base)  # #1563: also without GitHub
         gh = self.env.ports.github
         if gh is None:
-            return []
+            return found
         try:
             subs = await asyncio.to_thread(gh.list_sub_issues, umbrella)
         except Exception as exc:  # noqa: BLE001
             self._event("warning", f"The tickets of the contract were not checked: GitHub could not be read ({exc})")
-            return []
-        return umbrella_contract.check_rules(contract, [x.number for x in subs])
+            return found
+        return [*umbrella_contract.check_rules(contract, [x.number for x in subs]), *found]
 
     async def _contract_start_errors(self, umbrella: int, notes: list[str]) -> list[str]:
         """#1529: the comparison at the start, run before the contract ticket is done: a `new` promise that is already green, a
@@ -5387,6 +5395,7 @@ class RunExecutor(StepTimeMixin):
         if guard is not None:  # only the guard tests: no mapped or narrowed plan, the command is theirs
             check_env["MIFAL_TEST_CMD"] = guard[0]
             self._local_plans.pop(step.id, None)
+        await self._skip_other_go_tests(kind, check_env)
         plan = self._local_plans.get(step.id)
         # #1488: the parts of this ticket's own tree (not for the guard run: its tests are CI's, only the text is added)
         pctx = await part_step.context(self, kind, step_dir, check_env) if guard is None else None
@@ -5511,6 +5520,27 @@ class RunExecutor(StepTimeMixin):
                 return "pass"
         return result.status
 
+    async def _skip_other_go_tests(self, kind: str | None, check_env: dict[str, str]) -> None:
+        """#1563: other tickets' Go contract tests are red until those tickets are done: `GOFLAGS=-skip=...` leaves them out, as
+        `PYTEST_ADDOPTS` does for pytest. The flags already there stay; a test command that sets `GOFLAGS=` itself overrides the
+        environment, so the skip is added to its text too (in `MIFAL_TEST_CMD`)."""
+        self._go_skip = ""
+        issue = self.record.issue
+        if kind != "test" or issue is None or not self._left_out_promises():
+            return
+        pattern = await asyncio.to_thread(umbrella_contract.go_skip, self.env.engine, issue.number, self.worktree)
+        if not pattern:
+            return
+        self._go_skip = pattern
+        check_env["GOFLAGS"] = contract_runners.add_go_skip(check_env.get("GOFLAGS", os.environ.get("GOFLAGS", "")), pattern)
+        cmd = check_env.get("MIFAL_TEST_CMD")
+        if cmd is None:
+            prof = self._profile()
+            test = prof.commands.get("test") if prof is not None else None
+            cmd = test.command if test is not None and "GOFLAGS=" in test.command else None
+        if cmd is not None:
+            check_env["MIFAL_TEST_CMD"] = contract_runners.skip_in_command(cmd, pattern)
+
     async def _tests_ran_nothing(self, step: StepRecord, request: CheckRequest, result: CheckRunResult,
                                  plan: local_tests.LocalPlan | None, pctx: Any, guard_run: bool,
                                  ) -> tuple[CheckRunResult, str, local_tests.LocalPlan | None, str]:
@@ -5551,6 +5581,10 @@ class RunExecutor(StepTimeMixin):
                 whole = custom
             marks = request.step_dir / "no-test-ran.txt"
             marks.unlink(missing_ok=True)
+            if whole and getattr(self, "_go_skip", ""):
+                whole = contract_runners.skip_in_command(whole, self._go_skip)
+                if "MIFAL_TEST_CMD" in env:
+                    env["MIFAL_TEST_CMD"] = whole
             if whole and len(targeted_tests._segments(whole)) > 1:
                 env["MIFAL_TEST_CMD"] = targeted_tests.tolerate_no_tests(whole)
                 env[targeted_tests.NO_TEST_FILE_ENV] = str(marks)

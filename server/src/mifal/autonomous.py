@@ -295,7 +295,13 @@ def _contract_body(goal: str, tickets: list[int], umbrella: int) -> str:
         "`blocked_by` (keys or issue numbers), `promises` and `estimate_usd` with `why`. mifal opens them when this ticket is "
         "in the shared branch; the tickets above are never changed.\n"
         "4. Estimates: give `estimate_usd` and `why` only when you expect a ticket to cost clearly more or less than the typical "
-        "cost of a ticket in this repo (for a given ticket, an `estimates:` row with `ticket`, `usd`, `why`).\n\n"
+        "cost of a ticket in this repo (for a given ticket, an `estimates:` row with `ticket`, `usd`, `why`).\n"
+        "5. Every `check:` needs a command that can run it. mifal runs pytest, vitest, jest, `go test` and Playwright; a row of "
+        "`tests:` says how (for Go: `- {paths: [\"go/**\"], run: \"cd go && go test ./...\"}`). A check with no command is an "
+        "error in this ticket. A Go test must compile today (a test of code that does not exist yet fails to build the whole "
+        "package), and its name must be unique in the repo.\n"
+        "6. No two promises share a check: when two promises use the same test file, write `file::test name` for each (a Go or "
+        "Playwright check with a name runs only that test). Two promises with the same check are an error in this ticket.\n\n"
         "```yaml\nnew_tickets:\n  - key: T1\n    title: Move a note to another folder\n    text: What it must do, in a few lines\n"
         "    blocked_by: []\n    promises: [C1]\n    estimate_usd: 8\n    why: touches the store and the UI\n```\n"
     )
@@ -415,6 +421,7 @@ async def _step_links(st: _Start, umbrella: int, contract: int) -> None:
                 for b in [contract, *wanted.get(n, [])]:
                     if b not in blocked:
                         await asyncio.to_thread(gh.add_blocked_by, n, b)
+            await asyncio.to_thread(integration.add_tickets, rt.engine, umbrella, [n])  # #1563: before Ready sees it
             await asyncio.to_thread(_write_cache, rt, gh, n, parent=umbrella, blockers=n != contract)
 
 

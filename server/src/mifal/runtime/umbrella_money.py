@@ -304,7 +304,9 @@ class Gate:
         row = self.rows.get(ticket)
         if row is not None and row.parent is not None:
             return row.parent
-        return ticket if row is not None and row.umbrella else None
+        if row is not None and row.umbrella:
+            return ticket
+        return integration.parent_of(self.rt.engine, ticket) if row is not None else None  # #1563: the saved ticket numbers
 
     def _level(self, umbrella: int) -> tuple[Level, set[int], int | None] | None:
         if umbrella not in self._levels:

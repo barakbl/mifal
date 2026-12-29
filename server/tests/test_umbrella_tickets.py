@@ -140,6 +140,7 @@ def test_a_goal_without_tickets_opens_the_listed_tickets_linked_with_estimates_a
         got = uc.contract_of(uc.read(h.engine, out.umbrella))
         assert got is not None and [p.tickets for p in got.promises] == [[t1], [t2]]  # the promises name their tickets now
         assert integration.parent_of(h.engine, t1) == out.umbrella
+        assert {t1, t2} <= set(integration.state(h.engine, out.umbrella)["tickets"])  # #1563: kept for a row without a parent
         # the money pass: an estimate each, the contract's number with its reason for T1, and the start message once
         money.pass_(h.rt, out.umbrella)
         money.pass_(h.rt, out.umbrella)
@@ -426,6 +427,27 @@ def test_a_merged_contract_ticket_with_no_contract_file_says_so_once(tmp_path, m
         await uc.on_pass(h.rt, out.umbrella, out.branch)
         assert "has no" in uc.read(h.engine, out.umbrella)["blocked"]
         assert len([e for e in autonomous.read_log(h.rt, out.umbrella) if "could not be opened" in e.text]) == 1
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_contract_ticket_text_names_the_two_rules_about_checks():
+    body = autonomous._contract_body("a goal", [5], 9)  # noqa: SLF001
+    assert "tests:" in body and "go test ./..." in body and "no command" in body
+    assert "`file::test name`" in body and "same check" in body
+
+
+def test_a_locked_contract_with_a_check_nobody_can_run_still_opens_its_tickets(tmp_path, monkeypatch):
+    """#1563: the two new errors are for the contract ticket only (`check_checks`); `open_missing` must not stop on them."""
+    async def main():
+        h, _ = await ready(tmp_path)
+        out = await autonomous.start(ctx_of(h), req())
+        new = "new_tickets:\n" + row("T1", promises="[C1, C2]")
+        text = contract(promise("C1", []) + promise("C2", [], "tests/test_move.py"), new)  # the same check twice
+        await put_contract(h, out, text, {"test_move.py": RED}, monkeypatch)
+        await uc.on_pass(h.rt, out.umbrella, out.branch)
+        assert uc.read(h.engine, out.umbrella).get("opened_done") is True
         await h.rt.stop()
 
     asyncio.run(main())

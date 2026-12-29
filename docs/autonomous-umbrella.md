@@ -32,6 +32,24 @@ tests:                   # which tests a change needs, for the work tickets
 - Work tickets can't change it: mifal puts the files back. A Coder can ask for a change, and the flight inspector decides.
 - A promise with `person` is for the owner to look at. It never counts as met by itself.
 
+## Go and Playwright checks, and a run that keeps its mark (#1563)
+
+How one promise is run (the base command is a matching `tests:` row, else the repo's test command):
+
+| Check | Command |
+|---|---|
+| `go/store/note_test.go::TestMove` | `go test -v -count=1 -run '^TestMove$' ./store`, in the folder of the nearest `go.mod` |
+| `go/store/note_test.go` | the same, with the names of the `func Test…` in that file |
+| `web/e2e/note.spec.ts::moves a note` | `playwright test e2e/note.spec.ts -g 'moves a note'` (the title escaped, `-g` is a regex) |
+| a vitest or jest file `::name` | the file command with `-t '<title>'` |
+
+- Kept flags of the base command (`-race`, `-tags x`) stay; `-run`, `-v`, `-count`, the old packages and a pipe (`| tee`) go.
+- A build before the test command in a `tests:` row (`cd web && npm run build && npx playwright test`) runs too, once per commit and not once per promise. A failed build makes the promise `not_checked`.
+- `go test` is `met` only when a test passed. `[no tests to run]`, `[no test files]` and only skipped tests are `not_checked`; a build error or a failed test is `not_met`; a setup error, no `go.mod`, a network error or a timeout is `not_checked`. A Playwright run that fails for a missing browser or a web server that did not start is `not_checked`.
+- **Other tickets' Go tests are left out** with `GOFLAGS=-skip=^(TestA|TestB)$`, the twin of `PYTEST_ADDOPTS`, in the tests step and the merge stage. Flags `GOFLAGS` already has stay; a test command that sets `GOFLAGS=` itself gets the skip in its text. Go's `-skip` has no package filter, so it goes by name: a test name must be unique in the repo, and a Go test must compile today (a package that does not build can't be helped by `-skip`). Not left out here: Playwright tests of other tickets.
+- **Two errors in the contract ticket** (they go back to its Coder, with the line and what to write): *no command can run a promise's `check:`* (add a row to `tests:`; mifal runs pytest, vitest, jest, `go test` and Playwright, anything else needs a test in one of these or `person:`), and *two promises have the same `check:`* (write `file::test name`). They are not in `check_rules`: that also runs on a locked contract, where a new error would block an umbrella nobody can mend.
+- **The umbrella is never lost.** The ticket numbers of an autonomous umbrella are saved in its stored state (`tickets` in `umbrella_mode:<n>`, add-only, kept until the umbrella is closed) at the start and when mifal opens more tickets. `integration.parent_of` uses them when a ticket's row has no parent (a sync that got an old list of sub-issues), so the run still answers its waits itself and `target_base` still gives the shared branch. `RunExecutor._autonomous` keeps only a yes. `umbrella._detect` keeps a ticket's parent when the umbrella's sub-issues could not be read in that pass.
+
 ## The gate
 
 It ends when everything is green, after 2 rounds without progress, after 6 rounds, or when the limit is reached. It always ends with a page for the owner, never with a question in the middle.

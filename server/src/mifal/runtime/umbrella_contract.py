@@ -26,7 +26,7 @@ from ..schemas.common import MAX_NEW_ISSUE_TITLE
 from ..schemas.umbrella_contract import (
     ContractRequest, NewTicket, Promise, PromiseResult, TestRule, TicketEstimate, UmbrellaContract,
 )
-from . import integration, targeted_tests
+from . import contract_runners, integration, targeted_tests
 from .checks_runner import run_shell
 from .where_to_look import covers
 
@@ -287,16 +287,140 @@ def check_rules(contract: UmbrellaContract, ticket_numbers: list[int]) -> list[s
 # ------------------------------------------------------------------ running one check
 
 
-def _command_for(contract: UmbrellaContract, check: str, base_test_command: str | None) -> list[targeted_tests.ShellCommand]:
+_JS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
+_PM = re.compile(r"^(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(\S+)")
+
+
+def _go_module(root: Path, path: str) -> tuple[str, str] | None:
+    """(the folder of the nearest `go.mod` above the file, relative to `root`; the package of the file, `./dir` or `.`)."""
+    parent = PurePosixPath(path).parent
+    for d in [parent, *parent.parents]:
+        if (root / d / "go.mod").is_file():
+            rel = PurePosixPath(path).parent.relative_to(d)
+            mod = "" if str(d) == "." else str(d)
+            return mod, "." if str(rel) == "." else f"./{rel}"
+    return None
+
+
+def _script_of(root: Path, cwd: str, seg: str) -> str:
+    """The `package.json` script an `npm run x` / `npm test` segment runs ("" when it is none)."""
+    m = _PM.match(seg)
+    if m is None:
+        return ""
+    try:
+        data = json.loads((root / cwd / "package.json").read_text(encoding="utf-8"))
+        script = data["scripts"][m.group(1)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    return script if isinstance(script, str) else ""
+
+
+def _is_playwright(root: Path, cwd: str, seg: str) -> bool:
+    return bool(re.search(r"\bplaywright\s+test\b", seg) or re.search(r"\bplaywright\s+test\b", _script_of(root, cwd, seg)))
+
+
+def _is_build(root: Path, cwd: str, seg: str) -> bool:
+    return not (contract_runners.is_go_test(seg) or _is_playwright(root, cwd, seg) or targeted_tests._runner(seg))  # noqa: SLF001
+
+
+def _leaf_list(base: str) -> list[tuple[str, str, tuple[str, ...]]]:
+    """[(cwd, command, prefix)] of the commands a test command runs in a row."""
+    leaves = _leaves(base)
+    if not leaves:
+        return []
+    out = []
+    for prefix, seg in leaves:
+        cwd, cmd = contract_runners.cwd_and_command(prefix, seg)
+        out.append((cwd, cmd, prefix))
+    return out
+
+
+def _is_playwright_file(root: Path | None, path: str) -> bool:
+    """A script file Playwright runs: it imports `@playwright/test`, or sits in an `e2e` folder and names no other runner."""
+    text = ""
+    if root is not None:
+        try:
+            text = (root / path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+    if "@playwright/test" in text:
+        return True
+    return "e2e" in PurePosixPath(path).parts and not re.search(r"vitest|@jest|from ['\"]jest['\"]", text)
+
+
+def _go_commands(row_bases: list[tuple[str, bool]], check: str, root: Path) -> tuple[list[targeted_tests.ShellCommand], list[targeted_tests.ShellCommand]]:
     path, name = split_check(check)
-    bases = [r.run for r in contract.tests if covers(r.paths, path)]
+    found = _go_module(root, path)
+    if found is None:
+        return [], []
+    mod, package = found
+    try:
+        names = [name] if name else contract_runners.go_tests((root / path).read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return [], []
+    if not names:
+        return [], []
+    for base, is_row in row_bases:
+        leaves = _leaf_list(base)
+        for i, (cwd, seg, prefix) in enumerate(leaves):
+            if not contract_runners.is_go_test(seg):
+                continue
+            keep = [p for p in prefix if not re.match(r"^cd\s", p)]
+            text = " && ".join([*keep, seg]) if not all(re.match(r"^cd\s+\S+$", p) for p in prefix) else seg
+            cmd = contract_runners.go_command(text, names, package)
+            if cmd is None:
+                continue
+            builds = [targeted_tests.ShellCommand(c, s) for c, s, _ in leaves[:i] if is_row and _is_build(root, c, s)]
+            return builds, [targeted_tests.ShellCommand(mod, cmd)]
+    return [], []
+
+
+def _playwright_commands(row_bases: list[tuple[str, bool]], check: str, root: Path) -> tuple[list[targeted_tests.ShellCommand], list[targeted_tests.ShellCommand]]:
+    path, name = split_check(check)
+    for base, is_row in row_bases:
+        leaves = _leaf_list(base)
+        for i, (cwd, seg, _prefix) in enumerate(leaves):
+            if not _is_playwright(root, cwd, seg):
+                continue
+            if cwd and not path.startswith(cwd + "/"):
+                continue
+            local = path[len(cwd) + 1:] if cwd else path
+            builds = [targeted_tests.ShellCommand(c, s) for c, s, _ in leaves[:i] if is_row and _is_build(root, c, s)]
+            return builds, [targeted_tests.ShellCommand(cwd, contract_runners.playwright_command(seg, local, name))]
+    return [], []
+
+
+def _command_for(
+    contract: UmbrellaContract, check: str, base_test_command: str | None, root: Path | None = None,
+) -> tuple[list[targeted_tests.ShellCommand], list[targeted_tests.ShellCommand]]:
+    """(the builds, the commands) that run one check. The bases are the matching `tests:` rows, then the repo's test command;
+    the runner is chosen by the file: `.py` pytest, `_test.go` go test, a script file vitest, jest or Playwright. A build
+    (the parts before the test command in a `tests:` row of Go or Playwright) runs once per commit, not once per promise."""
+    path, name = split_check(check)
+    row_bases = [(r.run, True) for r in contract.tests if covers(r.paths, path)]
     if base_test_command:
-        bases.append(base_test_command)
-    for base in bases:
+        row_bases.append((base_test_command, False))
+    if path.endswith("_test.go"):
+        return _go_commands(row_bases, check, root) if root is not None else ([], [])
+    if path.endswith(_JS_SUFFIXES):
+        pw_first = _is_playwright_file(root, path)
+        if pw_first and root is not None:
+            return _playwright_commands(row_bases, check, root)  # a vitest or jest script can't run a Playwright file
+        for base, _ in row_bases:
+            cmds = targeted_tests.build_commands(base, [path])
+            cmds = [c for c in cmds if root is None or not _is_playwright(root, c.cwd, c.base or c.command)]
+            if cmds:
+                if name:
+                    cmds = [targeted_tests.ShellCommand(c.cwd, f"{c.command} {contract_runners.js_name_option(name)}") for c in cmds]
+                return [], cmds
+        if not pw_first and root is not None:
+            return _playwright_commands(row_bases, check, root)
+        return [], []
+    for base, _ in row_bases:
         cmds = targeted_tests.build_node_commands(base, [check]) if name else targeted_tests.build_commands(base, [path])
         if cmds:
-            return cmds
-    return []
+            return [], cmds
+    return [], []
 
 
 _SKIPPED = re.compile(r"\b\d+ (skipped|deselected|xfailed)\b")
@@ -312,6 +436,9 @@ def classify(command: str, code: int | None, output: str, *, timed_out: bool = F
     if code is None:
         return PromiseResult(state="not_checked", reason=f"the check could not start: {error or 'unknown error'}")
     pytest = bool(re.search(r"\bpytest\b", command))
+    if not pytest and contract_runners.is_go_test(command):
+        state, reason = contract_runners.classify_go(code, output, tail)
+        return PromiseResult(state=state, reason=reason)  # type: ignore[arg-type]
     if code == 0:
         if _NO_FILES.search(output):
             return PromiseResult(state="not_checked", reason="the runner found no test file")
@@ -329,23 +456,36 @@ def classify(command: str, code: int | None, output: str, *, timed_out: bool = F
             return PromiseResult(state="not_met", reason=tail)
         return PromiseResult(state="not_checked", reason=f"pytest ended with exit {code}, which is not a test result: {tail[-300:]}")
     if code == 1:
+        if contract_runners.playwright_not_checked(output):
+            return PromiseResult(state="not_checked", reason=f"Playwright could not run (a missing browser or a web server that did not start): {tail[-300:]}")
         return PromiseResult(state="not_met", reason=tail)
     return PromiseResult(state="not_checked", reason=f"the runner ended with exit {code}: {tail[-300:]}")
 
 
 async def run_check(
     promise: Promise, contract: UmbrellaContract, root: Path, env: dict[str, str], base_test_command: str | None,
-    timeout_s: int = CHECK_TIMEOUT_S,
+    timeout_s: int = CHECK_TIMEOUT_S, builds: dict[tuple[str, str], PromiseResult] | None = None,
 ) -> PromiseResult:
-    """The result of one promise, in the tree `root`. Nothing is run for a `person` promise."""
+    """The result of one promise, in the tree `root`. Nothing is run for a `person` promise. `builds` remembers the builds
+    that ran before a Go or Playwright test (one dict per commit): each runs once, not once per promise."""
     if promise.check.startswith("person:"):
         return PromiseResult(state="person", reason=promise.check.removeprefix("person:").strip())
     path = split_check(promise.check)[0]
     if not (root / path).is_file():
         return PromiseResult(state="not_checked", reason=f"the test file {path} is not in the branch")
-    cmds = _command_for(contract, promise.check, base_test_command)
+    pre, cmds = _command_for(contract, promise.check, base_test_command, root)
     if not cmds:
         return PromiseResult(state="not_checked", reason="no test command is known that can run this file")
+    memo = builds if builds is not None else {}
+    for b in pre:
+        key = (b.cwd, b.command)
+        if key not in memo:
+            res = await run_shell(b.command, cwd=root / b.cwd if b.cwd else root, env=env, timeout_s=timeout_s)
+            ok = res.exit_code == 0 and not res.timed_out and not res.error
+            memo[key] = PromiseResult(state="met") if ok else PromiseResult(
+                state="not_checked", reason=f"the build before the test failed: {(res.error or res.output)[-300:]}")
+        if memo[key].state != "met":
+            return memo[key]
     last = PromiseResult(state="met")
     for c in cmds:
         res = await run_shell(c.command, cwd=root / c.cwd if c.cwd else root, env=env, timeout_s=timeout_s)
@@ -353,6 +493,48 @@ async def run_check(
         if last.state != "met":
             return last
     return last
+
+
+_EXAMPLES = (
+    (".go", '- {paths: ["go/**"], run: "cd go && go test ./..."}'),
+    (".py", '- {paths: ["tests/**"], run: "pytest"}'),
+    ("", '- {paths: ["web/e2e/**"], run: "cd web && npx playwright test"}'),
+)
+
+
+def check_checks(contract: UmbrellaContract, root: Path, base: str | None) -> list[str]:
+    """The contract ticket's two rules about checks: every check has a command that can run it, and no two promises have the
+    same check. One line each, with the line and what to write. Only the contract ticket's tests step calls this (not
+    `check_rules`, which also runs on a locked contract: a new error there would block an umbrella that nobody can mend)."""
+    errors: list[str] = []
+    seen: dict[str, str] = {}
+    for p in contract.promises:
+        if p.dropped or p.check.startswith("person:"):
+            continue
+        path, name = split_check(p.check)
+        if not (root / path).is_file():
+            continue  # `_contract_start_errors` names a missing file
+        if p.check in seen:
+            errors.append(f"contract.yaml line {p.line}: {p.id} has the same check as {seen[p.check]}. Write `{path}::<test name>` so each promise has its own test")
+            continue
+        seen[p.check] = p.id
+        if path.endswith("_test.go"):
+            try:
+                names = contract_runners.go_tests((root / path).read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+            if not names or (name and name.split("/")[0] not in names):
+                errors.append(f"contract.yaml line {p.line}: {p.id}: {path} has no `func {name.split('/')[0] if name else 'Test…'}(`. "
+                              "Name a test function of the file")
+                continue
+        if _command_for(contract, p.check, base, root)[1]:
+            continue
+        example = next(e for ext, e in _EXAMPLES if path.endswith(ext))
+        errors.append(
+            f"contract.yaml line {p.line}: {p.id}: no command can run `{p.check}`. Add a row to `tests:` that runs it, for example "
+            f"`{example}`. mifal can run pytest, vitest, jest, `go test` and Playwright; a test in any other language needs a test in one "
+            "of these, or `check: \"person: ...\"`")
+    return errors
 
 
 # ------------------------------------------------------------------ the stored state
@@ -870,6 +1052,7 @@ async def run_contract(
     base = cmd.command if cmd is not None and cmd.command.strip() else None
     env = check_env(dict(load_allowed_env(rt.project)), check_slots=1)
     results: dict[str, PromiseResult] = {}
+    builds: dict[tuple[str, str], PromiseResult] = {}
     install_failed = ""
     if prof is not None and prof.install is not None and prof.install.command.strip() and any(not p.check.startswith("person:") for p in contract.promises):
         code, output, error = await run_install(prof.install.command.strip(), root, env, CHECK_TIMEOUT_S)
@@ -881,7 +1064,7 @@ async def run_contract(
             if install_failed and not p.check.startswith("person:"):
                 results[p.id] = PromiseResult(state="not_checked", reason=install_failed)
             else:
-                results[p.id] = await run_check(p, contract, root, env, base)
+                results[p.id] = await run_check(p, contract, root, env, base, builds=builds)
     if store:
         store_results(rt.engine, umbrella, commit, results)
     return results
@@ -1045,6 +1228,33 @@ def skip_options(ignore: list[str], deselect: list[str]) -> str:
 
     return " ".join([f"--ignore {shlex.quote(v)}" for c in ignore for v in forms(c)]
                     + [f"--deselect {shlex.quote(v)}" for c in deselect for v in forms(c)])
+
+
+def go_skip(engine: Any, ticket: int, worktree: Path | None = None) -> str:
+    """The `-skip` pattern (for `GOFLAGS`) that leaves out the Go tests of the left-out promises ("" when none). A promise of a
+    whole file gives the test names in that file, minus those a kept promise names; a file a kept promise runs whole is not
+    left out at all. Go has no package filter, so the skip goes by name."""
+    contract, _ = _contract_and_red(engine, ticket, worktree)
+    left = left_out_of(engine, ticket, worktree)
+    if contract is None or not left:
+        return ""
+    left_ids = {p.id for p in left}
+    kept = [split_check(p.check) for p in contract.promises if p.id not in left_ids and not p.check.startswith("person:")]
+    names: list[str] = []
+    for c in left_out(left):
+        f, n = split_check(c)
+        if not f.endswith("_test.go") or any(kf == f and kn is None for kf, kn in kept):
+            continue
+        if n:
+            found = [n]
+        else:
+            try:
+                found = contract_runners.go_tests((worktree / f).read_text(encoding="utf-8", errors="replace")) if worktree is not None else []
+            except OSError:
+                found = []
+        mine = {kn.split("/")[0] for kf, kn in kept if kf == f and kn}
+        names += [x for x in found if "/" in x or x not in mine]
+    return contract_runners.go_pattern(names) if names else ""
 
 
 def left_out(left: list[Promise]) -> list[str]:

@@ -169,6 +169,7 @@ async def _link(rt: Any, gh: Any, umbrella: int, nt: NewTicket, number: int, ope
         for other in blockers:
             if other not in have:
                 await asyncio.to_thread(gh.add_blocked_by, number, other)
+        await asyncio.to_thread(integration.add_tickets, rt.engine, umbrella, [number])  # #1563: before Ready sees it
         await asyncio.to_thread(autonomous._write_cache, rt, gh, number, parent=umbrella, blockers=True)  # noqa: SLF001
 
 

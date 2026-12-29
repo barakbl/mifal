@@ -1876,3 +1876,37 @@ def test_a_listed_command_whose_failure_cannot_be_read_still_blocks_the_work_pr(
     _left_out_setup(live, stage_env, monkeypatch, 372, {"web-check": (1, "something broke")})
 
     assert merge(live, 372) == {372: "merge_failed"}
+
+
+def test_the_merge_stage_leaves_other_tickets_go_tests_out_of_the_env_and_of_a_command_with_its_own_goflags(live, stage_env, monkeypatch):
+    """#1563: `GOFLAGS=-skip=...` for the Go tests of other tickets, with the flags that were there kept."""
+    from types import SimpleNamespace
+
+    from mifal import merge_ci
+    from mifal.runtime import integration, umbrella_contract
+
+    ran, _, _ = stage_env
+    seen: list[tuple[str, dict]] = []
+
+    async def shell(command, *, cwd, env, timeout_s, cap=0):
+        ran.append((command, cwd))
+        seen.append((command, env))
+        return ShellResult(0, "1 passed")
+
+    monkeypatch.setattr(merge_stage, "run_shell", shell)
+    monkeypatch.setattr(merge_stage.MergeStage, "_no_wait", lambda self: True)
+    monkeypatch.setattr(integration, "autonomous_umbrella", lambda engine, ticket: 1)
+    monkeypatch.setattr(integration, "test_list", lambda engine, umbrella: [
+        (["feature.py"], "GOFLAGS=-race go test ./..."), (["feature.py"], "cd go && go test ./...")])
+    monkeypatch.setattr(merge_ci, "_left_out_promises", lambda *a: [SimpleNamespace(check="go/a_test.go::TestB", id="C2")])
+    monkeypatch.setattr(umbrella_contract, "go_skip", lambda *a: "^TestB$")
+    monkeypatch.setenv("GOFLAGS", "-mod=vendor")
+    conflicting_pr(live, 373)
+    set_resolver(live, Resolver("# demo\nfrom main\nfrom the branch\n"))
+
+    assert merge(live, 373) == {373: "merged"}
+
+    by_command = {c: e for c, e in seen}
+    own = next(c for c in by_command if "GOFLAGS=" in c)
+    assert "-race -skip=^TestB$" in own  # the command that sets GOFLAGS itself carries the skip in its text
+    assert all(e["GOFLAGS"] == "-mod=vendor -skip=^TestB$" for e in by_command.values())  # the rest gets it from the env

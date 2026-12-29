@@ -308,8 +308,11 @@ def test_an_answer_for_a_host_nobody_asked_about_is_refused(tmp_path: Path, monk
     asyncio.run(main())
 
 
-def test_the_executor_notes_plan_hosts_as_open_requests(tmp_path: Path) -> None:
+def test_the_executor_notes_plan_hosts_as_open_requests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mifal.runtime import never_ask
     from mifal.runtime.executor import RunExecutor
+
+    monkeypatch.setattr(never_ask, "applies", lambda *a, **k: False)  # not an autonomous umbrella
 
     rec = _record()
     ex = RunExecutor.__new__(RunExecutor)
@@ -318,7 +321,8 @@ def test_the_executor_notes_plan_hosts_as_open_requests(tmp_path: Path) -> None:
     ex._event = lambda *a, **k: events.append(a)  # type: ignore[method-assign]
     ex._save = lambda *a, **k: None  # type: ignore[method-assign]
     ex._web_access = lambda role: wa.WebAccess()  # type: ignore[method-assign]
-    ex._autonomous_cache = False  # type: ignore[attr-defined]  # not an autonomous umbrella
+    ex._autonomous_cache = None  # type: ignore[attr-defined]
+    ex.env = type("E", (), {"engine": None})()  # type: ignore[attr-defined]
 
     class Step:
         id, node_id, node_name = "01-planner", "p", "Planner"
