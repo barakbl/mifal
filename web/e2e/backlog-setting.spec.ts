@@ -2,13 +2,13 @@ import { test, expect } from '@playwright/test'
 import { addFakeIssue, api, card, createWorkflow, deleteWorkflow, noHorizontalScroll, openEditor, ownIssue, setActive, wp } from './helpers'
 
 // A fresh workflow claims nothing, so under `backlog: labeled` its Backlog is empty; the Details dialog's Backlog
-// select turns on `all` and the board lists the open unclaimed issues (#75 is added by the spec and never claimed).
+// select turns on `all` and the board lists the open unclaimed issues (#65 is added by the spec and never claimed).
 test.describe('Backlog setting in the Details dialog', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop')
 
   test('changing Backlog to "Also open unclaimed issues" fills the board Backlog, and back empties it', async ({ page, request }, testInfo) => {
     test.setTimeout(90_000)
-    const ISSUE = ownIssue(75, testInfo)
+    const ISSUE = ownIssue(65, testInfo)
     addFakeIssue(ISSUE, 'Backlog setting issue')
     const id = await createWorkflow(request, 'template', 'backlog')
     try {

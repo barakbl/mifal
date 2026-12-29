@@ -65,7 +65,7 @@ export const E2E_FAKE_GITHUB = ALPHA.fakeGithub
  *   design-studio.spec.ts    60    (added to the fake GitHub by the spec itself, not seeded here)
  *   design-publish.spec.ts   62    (added by the spec itself: a design built on the fake agent, then published)
  *   review-card.spec.ts      70    (added by the spec itself: a ticket whose Coder says a criterion does not apply: the "not done" gate parks it)
- *   backlog-setting.spec.ts  75    (added by the spec itself and never claimed: it must show on a board that claims nothing)
+ *   backlog-setting.spec.ts  65    (added by the spec itself and never claimed: it must show on a board that claims nothing; phone-seed.ts owns 70-89)
  * Issue 5's "Code review" step requests changes on attempt 1 (see the agent script below).
  */
 const TITLES: [string, string, string[]][] = [
