@@ -9,8 +9,7 @@ import { ThemeProvider } from '@/app/theme'
 import { MobileTabBar, TAB_BAR_PAD, hasOwnMobileChrome, isFocusView } from '@/components/mobile-tab-bar'
 import { AuthorConfirm } from '@/features/owner/AuthorConfirm'
 import { ConnectDialog } from '@/features/owner/ConnectDialog'
-import { OwnerOffBanner } from '@/features/owner/OwnerOffBanner'
-import { UpdateBanner } from '@/components/update-banner'
+import { AppBanners } from '@/components/app-banners'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AttentionSignals } from '@/features/attention/AttentionSignals'
@@ -93,8 +92,7 @@ function AppShell() {
     <>
       <AttentionSignals />
       <TriageSignals />
-      {!isFocusView(pathname) && <UpdateBanner />}
-      {!isFocusView(pathname) && <OwnerOffBanner />}
+      {!isFocusView(pathname) && <AppBanners />}
       {/* reserve room for the mobile tab bar (the editor has its own chrome) */}
       <div className={cn(!hasOwnMobileChrome(pathname) && TAB_BAR_PAD)}>
         <Outlet />

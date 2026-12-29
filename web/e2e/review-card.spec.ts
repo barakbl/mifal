@@ -6,6 +6,11 @@
 import { expect, test } from '@playwright/test'
 import { addFakeIssue, api, noHorizontalScroll, ownIssue } from './helpers'
 
+// a route handler that calls route.fetch() must not outlive the test ("route.fetch: Test ended")
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 const BASE_ISSUE = 70 // belongs to this spec (see the ownership list in global-setup.ts); a retry uses 1070
 
 interface Summary { seq: number; status: string }

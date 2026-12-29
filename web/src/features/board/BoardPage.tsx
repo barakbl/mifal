@@ -426,7 +426,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   }, [known, repo, workflow])
 
   return (
-    // exactly the window minus the update banner (and the mobile tab bar), so the board's own scrollbar stays in view
+    // exactly the window minus the app banners (and the mobile tab bar), so the board's own scrollbar stays in view
     <div className="flex h-[calc(100dvh-var(--banner-h,0px)-3.5rem-var(--safe-bottom))] flex-col bg-background md:h-[calc(100dvh-var(--banner-h,0px))]">
       <SiteHeader />
       <main

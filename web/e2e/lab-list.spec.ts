@@ -7,6 +7,11 @@ import { EMPTY, MANY } from '../src/features/lab/fixtures'
 import { headerReady, navEntry, rp } from './helpers'
 import { shoot } from './spec-shots'
 
+// a route handler that calls route.fetch() must not outlive the test ("route.fetch: Test ended")
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 test.describe.configure({ mode: 'serial' }) // the tests merge into one shots index.json
 
 const TOGGLE = 'mifal-1384-lab'
