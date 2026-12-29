@@ -80,7 +80,7 @@ export function MobileBoard({
   }, [active])
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="mobile-board">
+    <div className="flex min-h-0 flex-1 flex-col max-md:min-h-[12rem]" data-testid="mobile-board">
       <div
         role="tablist"
         aria-label="Board columns"
