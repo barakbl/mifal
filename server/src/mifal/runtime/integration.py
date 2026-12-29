@@ -77,9 +77,67 @@ def state(engine: Any, number: int) -> dict[str, Any]:
 
 
 def save_state(engine: Any, number: int, data: dict[str, Any]) -> None:
+    """Save the whole state. The stored `tickets` always stay (#1563): the state is saved from copies read before an `await`,
+    and a number added meanwhile must not be lost."""
     with Session(engine) as s:
+        row = s.get(SettingRow, _key(number))
+        kept = _tickets_in(row.value_json) if row is not None else []
+        if kept:
+            data = {**data, "tickets": sorted({*kept, *_tickets_in(json.dumps(data))})}
         s.merge(SettingRow(key=_key(number), value_json=json.dumps(data)))
         s.commit()
+
+
+def _tickets_in(raw: str) -> list[int]:
+    try:
+        got = json.loads(raw).get("tickets", [])
+    except (ValueError, AttributeError):
+        return []
+    return [n for n in got if isinstance(n, int)] if isinstance(got, list) else []
+
+
+def add_tickets(engine: Any, umbrella: int, numbers: list[int]) -> None:
+    """Remember the tickets of an autonomous umbrella in its stored state (add-only, #1563). `parent_of` falls back to this
+    list when a ticket's row has no parent (a sync that got an old list of sub-issues). No stored mode: nothing is written."""
+    with Session(engine) as s:
+        row = s.get(SettingRow, _key(umbrella))
+        if row is None:
+            return
+        try:
+            data = json.loads(row.value_json)
+        except ValueError:
+            return
+        if not isinstance(data, dict) or not data.get("mode"):
+            return
+        have = _tickets_in(row.value_json)
+        merged = sorted({*have, *(n for n in numbers if isinstance(n, int))})
+        if merged == have:
+            return
+        data["tickets"] = merged
+        row.value_json = json.dumps(data)
+        s.add(row)
+        s.commit()
+
+
+def _listed_umbrella(engine: Any, ticket: int) -> int | None:
+    """The newest open autonomous umbrella that lists `ticket` in its stored state, else None."""
+    with Session(engine) as s:
+        rows = s.exec(select(SettingRow).where(col(SettingRow.key).startswith(PREFIX))).all()
+        found: list[int] = []
+        for row in rows:
+            try:
+                data = json.loads(row.value_json)
+            except ValueError:
+                continue
+            if not (isinstance(data, dict) and data.get("mode") == INTEGRATED and data.get("autonomous") is True
+                    and ticket in _tickets_in(row.value_json)):
+                continue
+            n = int(row.key[len(PREFIX):])
+            issue = s.get(IssueRow, n)
+            if issue is not None and issue.state == "closed":
+                continue
+            found.append(n)
+    return max(found) if found else None
 
 
 def mode_of(engine: Any, number: int) -> str:
@@ -145,9 +203,12 @@ def test_list(engine: Any, umbrella: int) -> list[tuple[list[str], str]]:
 
 
 def parent_of(engine: Any, ticket: int) -> int | None:
+    """The umbrella of a ticket: the row's parent; without one, the open autonomous umbrella that lists the ticket (#1563)."""
     with Session(engine) as s:
         row = s.get(IssueRow, ticket)
-    return row.parent if row is not None else None
+    if row is not None and row.parent is not None:
+        return row.parent
+    return _listed_umbrella(engine, ticket)
 
 
 def umbrella_of_sub(engine: Any, ticket: int) -> int | None:
@@ -337,7 +398,12 @@ def switch_back(rt: Runtime, number: int) -> str:
 def sub_numbers(engine: Any, number: int) -> list[int]:
     with Session(engine) as s:
         rows = s.exec(select(IssueRow).where(IssueRow.parent == number)).all()
-    return sorted(r.number for r in rows)
+        found = {r.number for r in rows}
+        for n in _tickets_in(json.dumps(state(engine, number))):  # #1563: a listed ticket whose row has no parent
+            row = s.get(IssueRow, n)
+            if row is not None and row.parent is None and n != number:
+                found.add(n)
+    return sorted(found)
 
 
 # ------------------------------------------------------------------ the flow

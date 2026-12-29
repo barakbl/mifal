@@ -221,13 +221,17 @@ async def _detect(rt: Runtime, gh: GitHub, issues: list, may_touch: Callable[[in
             continue
         children[issue.number] = subs
     parent_of = {sub.number: u for u, subs in children.items() for sub in subs}
+    # an umbrella whose sub-issues were not read in this pass (a failed read, or one that is not ours to touch) says nothing about
+    # its tickets: they keep their parent (#1563); a good read without the ticket still clears it
+    unread = {i.number for i in issues if i.number not in children and (i.sub_issues_total > 0 or is_checklist_umbrella(i.body))}
     with Session(rt.engine) as s:
         for issue in issues:
             row = s.get(IssueRow, issue.number)
             if row is None or not may_touch(issue.number):
                 continue
             row.umbrella = issue.sub_issues_total > 0 or is_checklist_umbrella(issue.body)
-            row.parent = parent_of.get(issue.number)
+            found = parent_of.get(issue.number)
+            row.parent = found if found is not None or row.parent not in unread else row.parent
             row.no_stack = NO_STACK in issue.labels
             subs = children.get(issue.number)
             if subs is not None:

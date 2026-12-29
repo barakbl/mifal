@@ -1265,6 +1265,7 @@ class MergeStage:
         sel = await self._with_test_map(sel, base, own_changed, base_changed)
         tests = sel.tests
         skip_opts = ""
+        go_skip = ""
         left_note = ""
         left = await asyncio.to_thread(merge_ci._left_out_promises, self.engine, self.req.number, wt)
         self._left_out = list(left)
@@ -1273,6 +1274,7 @@ class MergeStage:
 
             ignore, deselect = await asyncio.to_thread(umbrella_contract.runner_flags, self.engine, self.req.number, wt)
             skip_opts = umbrella_contract.skip_options(ignore, deselect)
+            go_skip = await asyncio.to_thread(umbrella_contract.go_skip, self.engine, self.req.number, wt)  # #1563
 
             def _ignored(t: str) -> bool:
                 return any(t == f or t.endswith("/" + f) or f.endswith("/" + t) for f in ignore)
@@ -1339,6 +1341,11 @@ class MergeStage:
                "MIFAL_PROJECT": str(self.project.root), "MIFAL_WORKTREE": str(wt)}
         if skip_opts:
             env["PYTEST_ADDOPTS"] = f"{env.get('PYTEST_ADDOPTS', '')} {skip_opts}".strip()
+        if go_skip:  # #1563: the Go tests of other tickets, as `GOFLAGS=-skip=...`; a command with its own `GOFLAGS=` gets it in its text
+            from .runtime import contract_runners
+
+            env["GOFLAGS"] = contract_runners.add_go_skip(env.get("GOFLAGS", os.environ.get("GOFLAGS", "")), go_skip)
+            commands = [replace(c, command=contract_runners.skip_in_command(c.command, go_skip)) for c in commands]
         timeout_s = settings.limits.check_timeout_s
         running = f"{counts}: {{}}.{limit_note}"
         # #303: live counts of this Tests step, shown like a test check's (in memory, `progress` events)
@@ -1378,6 +1385,10 @@ class MergeStage:
                 fallback = targeted_tests.fallback_commands(
                     base_cmd, changed, run.ran, quarantined, root=wt,
                     parts=list(profile.parts) if profile is not None else None, progress=True)
+                if fallback and go_skip:
+                    from .runtime import contract_runners
+
+                    fallback = [replace(c, command=contract_runners.skip_in_command(c.command, go_skip)) for c in fallback]
                 if fallback:
                     self._step(f"Tests{suffix}", "running", f"{test_outcome.no_test_ran('; '.join(reasons))} Running "
                                "the repo's own test command instead.")
