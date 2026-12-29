@@ -365,7 +365,8 @@ def _go_commands(row_bases: list[tuple[str, bool]], check: str, root: Path) -> t
         return [], []
     for base, is_row in row_bases:
         leaves = _leaf_list(base)
-        for i, ((_cwd, _joined, prefix), (_p, seg)) in enumerate(zip(leaves, _leaves(base), strict=True)):
+        for i, (_p, seg) in enumerate(_leaves(base) or []):
+            prefix = leaves[i][2]
             if not contract_runners.is_go_test(seg):
                 continue
             keep = [p for p in prefix if not re.match(r"^cd\s", p)]

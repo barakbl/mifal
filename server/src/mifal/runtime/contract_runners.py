@@ -147,7 +147,8 @@ def go_command(segment: str, names: list[str], package: str) -> str | None:
             elif takes:
                 i += 1
         i += 1
-    prefix = _prefix_text(tokens[:at])
+    found = re.search(r"(?:^|[\s;&|(])(go\s+test\b)", segment)
+    prefix = segment[: found.start(1)].strip() if found else _prefix_text(tokens[:at])
     cmd = f"{prefix} " if prefix else ""
     cmd += f"go test -v -count=1 -run {shlex.quote(go_pattern(names))}"
     cmd += "".join(f" {shlex.quote(k)}" for k in kept)
@@ -161,23 +162,48 @@ def _escape(name: str) -> str:
     return _REGEX_CHARS.sub(lambda m: "\\" + m.group(1), name)
 
 
+def _operators(text: str) -> list[tuple[int, str]]:
+    """[(position, operator)] of the unquoted `;|<>&` runs in `text` (quote-aware, nothing is rebuilt)."""
+    out: list[tuple[int, str]] = []
+    quote = ""
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 1
+            elif c == quote:
+                quote = ""
+        elif c == "\\":
+            i += 1
+        elif c in "'\"":
+            quote = c
+        elif c in ";|<>&":
+            j = i
+            while j < len(text) and text[j] in ";|<>&":
+                j += 1
+            out.append((i, text[i:j]))
+            i = j - 1
+        i += 1
+    return out
+
+
 def _cut_at_operator(cmd: str) -> str:
-    """`cmd` up to the first shell operator after its last `&&` (`| tee log` would hide the exit code); the `export ... &&`
-    chain in front stays."""
-    tokens = _tokens(cmd)
-    if tokens is None:
-        return cmd
-    out: list[str] = []
-    for t in tokens:
-        if _is_operator(t):
-            if t == "&&":
-                out.append(t)
-                continue
-            break
-        out.append(f"{t.partition('=')[0]}={shlex.quote(t.partition('=')[2])}" if _ASSIGN.match(t) else shlex.quote(t))
-    while out and out[-1] == "&&":
-        out.pop()
-    return " ".join(out)
+    """`cmd` up to the first shell operator after its test runner (`| tee log` would hide the exit code). The text is sliced,
+    never rebuilt, so `$PWD` still expands; the `export ... &&` chain in front stays, whatever it holds."""
+    runner = re.search(r"\b(playwright|npx|npm|pnpm|yarn|bun)\b", cmd)
+    start = 0
+    if runner:
+        before = cmd[: runner.start()].rfind("&&")
+        start = before + 2 if before >= 0 else 0
+    for pos, op in _operators(cmd):
+        if pos < start or op == "&&":
+            continue
+        cut = cmd[:pos]
+        if op[0] in "<>":
+            cut = re.sub(r"(?<=\s)\d+$", "", cut)
+        return cut.rstrip()
+    return cmd.rstrip()
 
 
 def playwright_command(segment: str, file: str, name: str | None) -> str:

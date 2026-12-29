@@ -224,3 +224,29 @@ def test_a_jest_file_in_an_e2e_folder_without_an_import_still_gets_jest(tmp_path
     contract = uc.UmbrellaContract(promises=[], tests=[])
     _, cmds = uc._command_for(contract, "test/e2e/api.test.js", "npx jest", tmp_path)  # noqa: SLF001
     assert cmds and "jest" in cmds[0].command and "api.test.js" in cmds[0].command
+
+
+def test_a_playwright_command_keeps_variables_and_drops_a_file_descriptor_before_a_pipe():
+    got = cr.playwright_command("npx playwright test 2>&1 | tee out.log", "e2e/a.spec.ts", None)
+    assert got == "npx playwright test e2e/a.spec.ts"
+    got = cr.playwright_command('export PATH="$PWD/node_modules/.bin:$PATH" && BASE=$URL npx playwright test', "e2e/a.spec.ts", None)
+    assert got == 'export PATH="$PWD/node_modules/.bin:$PATH" && BASE=$URL npx playwright test e2e/a.spec.ts'
+    got = cr.playwright_command(". ./env.sh >/dev/null && npx playwright test", "e2e/a.spec.ts", None)
+    assert got == ". ./env.sh >/dev/null && npx playwright test e2e/a.spec.ts"
+
+
+def test_a_go_command_keeps_an_assignment_with_a_variable_verbatim():
+    got = cr.go_command("GOCACHE=$PWD/.cache go test ./...", ["TestA"], "./store")
+    assert got == "GOCACHE=$PWD/.cache go test -v -count=1 -run '^TestA$' ./store"
+
+
+@pytest.mark.parametrize("base", ["go vet ./...; go test ./...", "go vet ./... || go test ./...", "go vet ./...\ngo test ./..."])
+def test_a_go_check_with_a_base_that_cannot_be_split_gives_no_command_and_the_error(tmp_path, base):
+    (tmp_path / "go" / "store").mkdir(parents=True)
+    (tmp_path / "go" / "go.mod").write_text(MOD)
+    (tmp_path / "go" / "store" / "note_test.go").write_text(GOOD)
+    contract = uc.UmbrellaContract(promises=[], tests=[])
+    assert uc._command_for(contract, "go/store/note_test.go::TestMove", base, tmp_path) == ([], [])  # noqa: SLF001
+    text = ("version: 1\npromises:\n  - id: C1\n    text: a\n    kind: new\n    check: go/store/note_test.go::TestMove\n")
+    errors = uc.check_checks(uc.parse(text), tmp_path, base)
+    assert len(errors) == 1 and "no command can run" in errors[0]
