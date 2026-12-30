@@ -136,6 +136,51 @@ def test_a_second_proof_is_refused_while_one_runs(repo, tmp_path):
     wait_for_sync(lambda: sandbox_setup._running == {})
 
 
+class _FinishesOnEnter:
+    """A lock that, the moment it is taken, lets the proof finish: the final state is saved and the id leaves `_running`."""
+
+    def __init__(self, finish):
+        self.finish = finish
+
+    def __enter__(self):
+        self.finish()
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_a_proof_that_finishes_while_it_is_polled_is_never_interrupted(repo, monkeypatch):
+    project = ctx_of(repo).project
+    job_id = "20260101T000000Z"
+    key = str(project.root)
+    (sandbox_setup.jobs_dir(project) / job_id).mkdir(parents=True)
+    sandbox_setup._save(project, sandbox_setup.SandboxProofJob(id=job_id, state="running", phase="up"))
+    sandbox_setup._running[key] = job_id
+
+    def finish():
+        done = sandbox_setup.SandboxProofJob(id=job_id, state="failed", phase="done", summary="gate opened")
+        sandbox_setup._save(project, done)
+        sandbox_setup._running.pop(key, None)
+
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(sandbox_setup, "_lock", _FinishesOnEnter(finish))
+            job = sandbox_setup.get_proof(project, job_id)
+    finally:
+        sandbox_setup._running.pop(key, None)
+    assert job is not None and job.summary == "gate opened"
+
+
+def test_a_proof_that_was_running_at_restart_reads_as_interrupted(repo):
+    project = ctx_of(repo).project
+    job_id = "20260101T000000Z"
+    (sandbox_setup.jobs_dir(project) / job_id).mkdir(parents=True)
+    sandbox_setup._save(project, sandbox_setup.SandboxProofJob(id=job_id, state="running", phase="up"))
+    job = sandbox_setup.get_proof(project, job_id)
+    assert job is not None and job.state == "failed" and job.summary == "the proof was interrupted"
+
+
 def test_an_ssh_draft_without_host_details_is_refused(repo):
     res = repo.post(f"{S}/proof", json={"draft": draft(kind="ssh")})
     assert res.status_code == 422 and "no host details" in res.json()["detail"]

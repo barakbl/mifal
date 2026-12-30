@@ -299,12 +299,14 @@ def get_proof(project: Project, job_id: str) -> SandboxProofJob | None:
     """The job, or None. A job that says `running` while no thread of this server runs it was cut off."""
     if not _JOB_ID_RE.match(job_id):
         return None
+    # Ask whether the thread lives BEFORE reading the file: the thread saves its final state and only then leaves
+    # `_running`, so "not alive" means the final state is already on disk (the other order read a stale `running`).
+    with _lock:
+        alive = _running.get(str(project.root)) == job_id
     try:
         job = SandboxProofJob.model_validate_json((jobs_dir(project) / job_id / "state.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    with _lock:
-        alive = _running.get(str(project.root)) == job.id
     if job.state == "running" and not alive:
         job = job.model_copy(update={"state": "failed", "phase": "done", "summary": "the proof was interrupted"})
     return job

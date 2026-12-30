@@ -323,6 +323,31 @@ def test_a_job_that_was_running_at_restart_reads_as_interrupted(repo):
     assert dm.get_job(project, job.id).state == "interrupted"
 
 
+def test_a_job_that_finishes_while_it_is_polled_is_never_interrupted(repo, monkeypatch):
+    project = ctx_of(repo).project
+    key = str(project.root)
+    job = dm.DeployJob(id="20260101T000000Z", kind="deploy", state="running", sha="a" * 40, started_at="x")
+    dm._job_dir(project, job.id).mkdir(parents=True)
+    dm._save(project, job)
+    dm._running[key] = job.id
+
+    class FinishesOnEnter:
+        def __enter__(self):
+            dm._save(project, job.model_copy(update={"state": "passed"}))
+            dm._running.pop(key, None)
+
+        def __exit__(self, *exc):
+            return False
+
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(dm, "_state_lock", FinishesOnEnter())
+            got = dm.get_job(project, job.id)
+    finally:
+        dm._running.pop(key, None)
+    assert got is not None and got.state == "passed"
+
+
 def test_verify_needs_a_sandbox(repo, tmp_path):
     sha = commit(root_of(repo), "one (#1)")
     setup_prod(ctx_of(repo).project, tmp_path / "st")
