@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { resultOf } from './fixtures'
-import { barMode, chooseableIds, duration, fixLabel, newestFirst, summaryLine, ticketLook, usd } from './lib'
+import { barMode, chooseableIds, duration, fixCost, fixLabel, headline, newestFirst, openRemarks, summaryLine, ticketLook, usd } from './lib'
 
 describe('usd', () => {
   it('keeps cents under ten dollars and rounds above', () => {
@@ -58,5 +58,43 @@ describe('the choice', () => {
   it('the main button is Approve with nothing chosen and Fix otherwise', () => {
     expect([barMode(0, ''), barMode(0, '  '), barMode(1, ''), barMode(0, 'words')]).toEqual(['approve', 'approve', 'fix', 'fix'])
     expect([fixLabel(0), fixLabel(3)]).toEqual(['Fix', 'Fix 3 chosen'])
+  })
+})
+
+describe('headline', () => {
+  const ready = resultOf('ready_with_remarks')
+  const notRun = (id: string) => ({ id, kind: 'not_checked', title: id, detail: '', state: 'not_checked' as const })
+  it('all green, ready with a check that could not run, and a real stop', () => {
+    expect(headline(resultOf('everything_met'))).toBe('Everything the gate checked is green.')
+    expect(headline(ready)).toBe('Ready to merge. 1 check could not run.')
+    expect(headline({ ...ready, problems: [notRun('a'), notRun('b')] })).toBe('Ready to merge. 2 checks could not run.')
+    expect(headline(resultOf('some_not_met'))).toBe('It stopped: the last rounds fixed nothing more.')
+    expect(headline(resultOf('limit'))).toBe('It stopped at the limit.')
+  })
+  it('is not ready when Approve is not possible, a promise is open or unchecked, there is no contract or an approval was given back', () => {
+    const stop = 'It stopped: the last rounds fixed nothing more.'
+    expect(headline({ ...ready, can_approve: false })).toBe(stop)
+    expect(headline({ ...ready, promises: { ...ready.promises!, unchecked: 1 } })).toBe(stop)
+    expect(headline({ ...ready, promises: { ...ready.promises!, met: 24 } })).toBe(stop)
+    expect(headline({ ...ready, promises: null })).toBe(stop)
+    expect(headline({ ...ready, promises: { ...ready.promises!, total: 0, met: 0, person: 0 } })).toBe(stop)
+    expect(headline({ ...ready, problems: [{ ...notRun('approve:review') }] })).toBe(stop)
+    expect(headline({ ...ready, problems: [{ ...notRun('t'), state: 'not_met' }] })).toBe(stop)
+  })
+})
+
+describe('the cost of Fix and the open remarks', () => {
+  it('says what the last check cost, without the parts that are not known', () => {
+    expect(fixCost({ usd: 3.02, minutes: 6 })).toBe('Fix runs the final check again (last time: $3.02, 6 minutes).')
+    expect(fixCost({ usd: null, minutes: 1 })).toBe('Fix runs the final check again (last time: 1 minute).')
+    expect(fixCost(null)).toBe('Fix runs the final check again.')
+  })
+  it('counts the remarks', () => {
+    expect([openRemarks(1), openRemarks(8)]).toEqual(['1 remark stays open.', '8 remarks stay open.'])
+  })
+  it('only a decision that is yours can be chosen, and every remark can', () => {
+    const ids = chooseableIds(resultOf('ready_with_remarks'))
+    expect(ids.has('decision:2') && ids.has('remark:00000001') && ids.has('remark:00000008')).toBe(true)
+    expect(ids.has('decision:10')).toBe(false)
   })
 })

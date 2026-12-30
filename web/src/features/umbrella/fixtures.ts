@@ -17,9 +17,10 @@ const base: UmbrellaResult = {
   promises: { total: 43, met: 12, built: 19, person: 2, unchecked: 0, checked_at: 'the start' },
   started_at: '2026-12-27T08:00:00+00:00', ended_at: null, pr: null, pr_url: null,
   not_met: [], person: [], problems: [], contract_changes: [], decided: [], set_aside: [], base_red: [], tickets,
+  remarks: [], remarks_nice: 0, review_seq: null, last_check: null,
 }
 
-export type Scenario = 'running' | 'everything_met' | 'some_not_met' | 'limit'
+export type Scenario = 'running' | 'everything_met' | 'some_not_met' | 'limit' | 'ready_with_remarks'
 
 export function resultOf(s: Scenario): UmbrellaResult {
   if (s === 'running') {
@@ -34,6 +35,25 @@ export function resultOf(s: Scenario): UmbrellaResult {
         { id: 'C41', text: 'The Move button is easy to find', check: 'open any note and look for the button' }],
       decided: [{ id: 'decision:1', ticket: 1525, text: 'Asked where the button goes. The pick is the note toolbar.', yours: false }],
       tickets: tickets.map((t) => (t.state === 'set_aside' ? { ...t, state: 'merged' as const } : { ...t, state: t.state === 'open' ? 'merged' as const : t.state, doing: '' as const })) }
+  }
+  if (s === 'ready_with_remarks') {
+    const places = ['web/src/features/notes/components/NoteFolderPicker/NoteFolderPickerSheetContent.tsx:41']
+    return { ...base, ...ended, reason: 'no_progress', round: 3, can_approve: true, approve_blocked: '', spent_usd: 49, expected_usd: 49,
+      promises: { total: 27, met: 25, built: 0, person: 2, unchecked: 0, checked_at: 'round 3' },
+      problems: [{ id: 'step:net', kind: 'not_checked', title: 'The safety net cannot run at the gate', detail: '', state: 'not_checked' }],
+      person: [{ id: 'C26', text: 'Moving a note feels instant on a phone', check: 'open a note on your phone, press Move' },
+        { id: 'C27', text: 'The Move button is easy to find', check: 'open any note and look for the button' }],
+      remarks: [
+        { id: 'remark:00000001', text: 'A picture without a file shows as broken.', places, reviewers: ['Code review', 'UI review', 'Spec review'],
+          detail: '', fix: 'Leave the picture out when the note has none.' },
+        ...[2, 3, 4, 5, 6, 7, 8].map((i) => ({ id: `remark:0000000${i}`, text: `Small problem number ${i} in the folder list.`, places: [`web/src/folders/F${i}.tsx:${i * 10}`],
+          reviewers: ['Code review'], detail: i === 2 ? 'The full text of the second problem, with more words.' : '', fix: i % 2 ? 'Change the label.' : '' })),
+      ],
+      remarks_nice: 3, review_seq: 7, last_check: { usd: 3.02, minutes: 6 },
+      decided: [
+        { id: 'decision:2', ticket: 1527, text: 'Asked about the folder name rules. Yours to decide: may a name have a slash?', yours: true },
+        ...[1, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => ({ id: `decision:${i * 10}`, ticket: 1520 + i, text: i % 2 ? 'Started the second try with a stronger model.' : 'Went on with the plan as it is.', yours: false })),
+      ] }
   }
   const common = { ...base, ...ended, spent_usd: 97.1, expected_usd: 97.1,
     not_met: [

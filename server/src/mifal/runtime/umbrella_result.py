@@ -25,7 +25,7 @@ from sqlmodel import Session
 from .. import merge_manager, merge_store
 from ..db import IssueRow
 from ..schemas.umbrella_contract import ContractRequest
-from . import integration, never_ask, umbrella_contract, umbrella_gate, umbrella_money, umbrella_progress
+from . import integration, never_ask, umbrella_contract, umbrella_gate, umbrella_money, umbrella_progress, umbrella_remarks
 from .states import is_active
 
 log = logging.getLogger("mifal.runtime")
@@ -193,6 +193,7 @@ def result(rt: Any, number: int) -> dict[str, Any]:
     ]
     why = blocked_text(rt, number, st, end)
     tickets = _tickets(rt, number, branch)
+    remarks, nice, review_seq = umbrella_remarks.read(rt, number, st.get("pr")) if st.get("phase") == "your_turn" else ([], 0, None)
     return {
         "phase": str(st.get("phase") or ""), "now": umbrella_progress.now_text(rt, number, st, gate, branch),
         "on_hold": umbrella_progress.on_hold_text(rt.engine, number, str(st.get("phase") or "")) is not None,
@@ -208,6 +209,8 @@ def result(rt: Any, number: int) -> dict[str, Any]:
         "contract_changes": changes, "decided": _decided(rt, number),
         "set_aside": [{"ticket": t, "reason": str(v.get("reason") or "")} for t, v in sorted(never_ask.set_aside_of(rt.engine, number).items())],
         "base_red": list(end.get("base_red") or []), "tickets": tickets,
+        "remarks": remarks, "remarks_nice": nice, "review_seq": review_seq,
+        "last_check": umbrella_remarks.last_check(rt, number, gate, st.get("pr")) if remarks else None,
     }
 
 
@@ -231,17 +234,26 @@ async def fix(rt: Any, number: int, rows: list[str], words: str) -> None:
             requests = {f"change:{r.id}": r for r in umbrella_contract.requests_of(rt.engine, number, "accepted")}
             aside = never_ask.set_aside_of(rt.engine, number)
             texts = {p.id: p for p in (umbrella_contract.contract_of(umbrella_contract.read(rt.engine, number)) or _NoContract).promises}
+            remarks = {r["id"]: r for r in umbrella_remarks.read(rt, number, st.get("pr"))[0]}
             for row in rows:
                 if row.startswith("person:") and row.removeprefix("person:") in texts and texts[row.removeprefix("person:")].check.startswith("person:"):
                     continue
                 if row.startswith("aside:") and row.removeprefix("aside:").isdigit() and int(row.removeprefix("aside:")) in aside:
                     continue
+                if row.startswith("decision:") and row in decisions and not decisions[row]["yours"]:
+                    raise _refuse(409, "nothing_to_decide", "mifal already did this on its own, so there is nothing to decide",
+                                  "write what should be different in your own words")
+                if row.startswith("remark:") and row in remarks:
+                    continue
                 if row not in by_key and row not in decisions and row not in requests:
                     raise _refuse(409, "unknown_row", f"there is no row {row}", "choose rows from the result")
             items: list[dict[str, Any]] = []
             retry: dict[int, int] = {}
+            chosen = [remarks[r] for r in dict.fromkeys(rows) if r in remarks]
             restores: list[ContractRequest] = []
             for row in rows:
+                if row in remarks:
+                    continue
                 if row.startswith("aside:"):
                     retry[int(row.removeprefix("aside:"))] = int(aside[int(row.removeprefix("aside:"))].get("seq", 0))
                 elif row.startswith("person:"):
@@ -261,7 +273,10 @@ async def fix(rt: Any, number: int, rows: list[str], words: str) -> None:
                 else:
                     items.append(by_key[row])
             await _restore(rt, number, st, restores)  # all in one commit: a refused push leaves none of them half done (#1571)
-            groups = await umbrella_gate.make_groups(rt, number, items, [], limit=umbrella_gate.MAX_TICKETS - (1 if words else 0))
+            groups = await umbrella_gate.make_groups(
+                rt, number, items, [], limit=umbrella_gate.MAX_TICKETS - (1 if words else 0) - (1 if chosen else 0))
+            if chosen:
+                groups.append(umbrella_remarks.group_of(chosen, len(groups)))
             if words:
                 groups.append({"i": len(groups), "title": f"Gate: {words[:100]}", "body": words, "keys": [], "promises": []})
             umbrella_gate.save_plan(rt, number, groups, retry, 0, fresh, seen)  # a fresh budget of rounds, in the same write
