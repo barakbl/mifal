@@ -500,12 +500,14 @@ def get_job(project: Project, job_id: str) -> DeployJob | None:
     if not JOB_ID_RE.match(job_id):
         return None
     d = _job_dir(project, job_id)
+    # Ask whether the thread lives BEFORE reading the file: it saves its final state and only then leaves `_running`,
+    # so "not live" means the final state is already on disk.
+    with _state_lock:
+        live = _running.get(str(project.root)) == job_id
     try:
         job = DeployJob.model_validate(json.loads((d / "state.json").read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return None
-    with _state_lock:
-        live = _running.get(str(project.root)) == job_id
     if job.state == "running" and not live:
         job.state = "interrupted"  # a restart killed it
     job.log = _read(d / "log.txt")[-LOG_CAP:]
