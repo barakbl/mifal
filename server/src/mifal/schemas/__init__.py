@@ -740,6 +740,7 @@ from .contract import ContractFragment as ContractFragment
 from .stubs import Stub as Stub
 from .umbrella_contract import ContractChange as ContractChange
 from .umbrella_contract import ContractRequest as ContractRequest
+from .umbrella_contract import Lane as Lane
 from .umbrella_contract import NewTicket as NewTicket
 from .umbrella_contract import Promise as Promise
 from .umbrella_contract import PromiseResult as PromiseResult

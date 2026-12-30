@@ -24,11 +24,11 @@ from .. import yamlio
 from ..db import SettingRow
 from ..schemas.common import MAX_NEW_ISSUE_TITLE
 from ..schemas.umbrella_contract import (
-    ContractRequest, NewTicket, Promise, PromiseResult, TestRule, TicketEstimate, UmbrellaContract,
+    ContractRequest, Lane, NewTicket, Promise, PromiseResult, TestRule, TicketEstimate, UmbrellaContract,
 )
 from . import contract_runners, integration, targeted_tests
 from .checks_runner import run_shell
-from .where_to_look import covers
+from .where_to_look import _clean, covers
 
 log = logging.getLogger("mifal.runtime")
 
@@ -141,9 +141,12 @@ def parse(text: str, name: str = "contract.yaml") -> UmbrellaContract:
         rules.append(TestRule(paths=paths, run=run.strip()))
     new_tickets = _parse_new_tickets(data.get("new_tickets", []), seen, errors, at, lines)
     estimates = _parse_estimates(data.get("estimates", []), errors, at, lines)
+    raw_new = data.get("new_tickets")
+    lanes = _parse_lanes(data.get("lanes", []), [r.get("key") for r in raw_new if isinstance(r, dict)] if isinstance(raw_new, list) else [], errors, at, lines)
+    built = _parse_built(data.get("built", []), errors, at)
     if errors:
         raise ContractError(errors)
-    return UmbrellaContract(promises=promises, tests=rules, new_tickets=new_tickets, estimates=estimates)
+    return UmbrellaContract(promises=promises, tests=rules, new_tickets=new_tickets, estimates=estimates, lanes=lanes, built=built)
 
 
 def _is_number(v: Any) -> bool:
@@ -250,6 +253,141 @@ def _parse_estimates(raw: Any, errors: list[str], at: Callable[..., str], lines:
     return out
 
 
+def _parse_built(raw: Any, errors: list[str], at: Callable[..., str]) -> list[str]:
+    """`built:` (#1581): files a build makes, relative paths or globs. Only read and checked."""
+    if raw in (None, []):
+        return []
+    if not isinstance(raw, list) or any(not isinstance(p, str) or _bad_path(p.strip()) for p in raw):
+        errors.append(f'{at(raw)}: built must be a list of relative paths or globs like ["web/dist/**"]')
+        return []
+    return [p.strip() for p in raw]
+
+
+def _fixed_start(pattern: str) -> str:
+    """The literal start of a pattern (#1581): the text before the first `*` or `?`; a plain path counts as itself or a folder
+    (`path/`); a glob without a slash matches by file name anywhere, so its start is empty."""
+    p = _clean(pattern)
+    cut = [i for i in (p.find("*"), p.find("?")) if i >= 0]
+    if cut:
+        return "" if "/" not in p else p[:min(cut)]
+    return p.rstrip("/") + "/"
+
+
+def _clash(a: str, b: str) -> bool:
+    x, y = _fixed_start(a), _fixed_start(b)
+    return x.startswith(y) or y.startswith(x)
+
+
+def _reach(edges: dict[str, set[str]], start: str) -> set[str]:
+    seen: set[str] = set()
+    todo = list(edges.get(start, ()))
+    while todo:
+        k = todo.pop()
+        if k not in seen:
+            seen.add(k)
+            todo += edges.get(k, ())
+    return seen
+
+
+def _is_id(v: Any) -> bool:
+    return (isinstance(v, str) and bool(v.strip())) or (isinstance(v, int) and not isinstance(v, bool) and v > 0)
+
+
+def _parse_lanes(raw: Any, ticket_keys: list[Any], errors: list[str], at: Callable[..., str], lines: dict[int, int]) -> list[Lane]:
+    """The `lanes:` rows (#1581): groups of tickets that change the same files. Checks that need only the file; the numbers of
+    the umbrella's tickets are checked by `check_rules`."""
+    if raw in (None, []):
+        return []
+    if not isinstance(raw, list):
+        errors.append(f"{at(raw)}: lanes must be a list of rows with key, title, owns and steps")
+        return []
+    new_keys = {k for k in ticket_keys if isinstance(k, str)}
+    out: list[Lane] = []
+    seen: set[str] = set()
+    for item in raw:
+        where = at(item)
+        if not isinstance(item, dict):
+            errors.append(f"{where}: a lane must be a mapping with key, title, owns and steps")
+            continue
+        key, title = item.get("key"), item.get("title")
+        if not isinstance(key, str) or not key.strip():
+            errors.append(f"{where}: the lane has no key. Write `key: L1`")
+            continue
+        key = key.strip()
+        if key in seen:
+            errors.append(f"{where}: the lane key {key} is used twice. Give each lane its own key")
+            continue
+        seen.add(key)
+        if key in new_keys:
+            errors.append(f"{where}: the lane key {key} is also a key of new_tickets. Give the lane another key")
+            continue
+        if not isinstance(title, str) or not title.strip():
+            errors.append(f"{where}: lane {key} has no title. Write `title:`")
+            continue
+        if len(" ".join(title.split())) > MAX_NEW_ISSUE_TITLE:
+            errors.append(f"{where}: the title of lane {key} is over {MAX_NEW_ISSUE_TITLE} characters. Shorten it")
+            continue
+        owns, steps, blocked = item.get("owns"), item.get("steps"), item.get("blocked_by", [])
+        if not isinstance(owns, list) or not owns:
+            errors.append(f'{where}: lane {key} has no owns. Write `owns: ["web/src/post/**"]`, the files the lane may change')
+            continue
+        if any(not isinstance(p, str) or _bad_path(_clean(p)) for p in owns):
+            errors.append(f"{where}: lane {key} owns must be relative paths or globs, without `..`")
+            continue
+        if not isinstance(steps, list) or not steps:
+            errors.append(f"{where}: lane {key} has no steps. Write `steps: [T1, 72]`, keys of new_tickets or issue numbers")
+            continue
+        if any(not _is_id(s) for s in steps):
+            errors.append(f"{where}: lane {key} steps must be keys of new_tickets or issue numbers like [T1, 72]")
+            continue
+        if blocked is None:
+            blocked = []
+        if not isinstance(blocked, list) or any(not _is_id(b) for b in blocked):
+            errors.append(f"{where}: lane {key} blocked_by must be a list of lane keys, keys of new_tickets or issue numbers")
+            continue
+        out.append(Lane(key=key, title=" ".join(title.split()), owns=[p.strip() for p in owns], steps=list(steps),
+                        blocked_by=list(blocked), line=lines.get(id(item), 0)))
+    _lane_links(out, new_keys, errors)
+    return out
+
+
+def _lane_links(lanes: list[Lane], new_keys: set[str], errors: list[str]) -> None:
+    """Steps, blockers, cycles and clashing files of parsed lanes."""
+    owner: dict[str | int, str] = {}
+    keys = {ln.key for ln in lanes}
+    for ln in lanes:
+        for s in ln.steps:
+            if isinstance(s, str) and s not in new_keys:
+                errors.append(f"contract.yaml line {ln.line}: lane {ln.key} has the step {s}, which is not a key of new_tickets. Use a key from new_tickets or an issue number")
+            elif s in owner:
+                errors.append(f"contract.yaml line {ln.line}: the step {s} is in lane {owner[s]} and in lane {ln.key}. A ticket is in one lane only")
+            else:
+                owner[s] = ln.key
+    edges: dict[str, set[str]] = {ln.key: set() for ln in lanes}
+    for ln in lanes:
+        for b in ln.blocked_by:
+            if b == ln.key:
+                errors.append(f"contract.yaml line {ln.line}: lane {ln.key} cannot block itself")
+            elif isinstance(b, str) and b in keys:
+                edges[ln.key].add(b)
+            elif isinstance(b, str) and b not in new_keys:
+                errors.append(f"contract.yaml line {ln.line}: lane {ln.key} is blocked by {b}, which is not a lane or a key of new_tickets. Use a lane key, a key from new_tickets or an issue number")
+            elif b in owner:
+                errors.append(f"contract.yaml line {ln.line}: lane {ln.key} is blocked by {b}, which is a step of lane {owner[b]}. Block it by the lane {owner[b]}")
+    waits = {k: _reach(edges, k) for k in edges}
+    for ln in lanes:
+        if ln.key in waits[ln.key]:
+            errors.append(f"contract.yaml line {ln.line}: lane {ln.key} waits for itself through blocked_by. Remove one link of the cycle")
+    for i, a in enumerate(lanes):
+        for b in lanes[i + 1:]:
+            if b.key in waits[a.key] or a.key in waits[b.key]:
+                continue
+            pair = next(((x, y) for x in a.owns for y in b.owns if _clash(x, y)), None)
+            if pair:
+                errors.append(f"contract.yaml line {b.line}: lanes {a.key} and {b.key} own the same files (`{pair[0]}` and `{pair[1]}`) and neither waits for the other. "
+                              f"Add one to the other's blocked_by, or change owns")
+
+
 def test_files(contract: UmbrellaContract) -> list[str]:
     """The test files the promises name, once each, in order."""
     out: list[str] = []
@@ -278,6 +416,13 @@ def check_rules(contract: UmbrellaContract, ticket_numbers: list[int]) -> list[s
         for b in t.blocked_by:
             if isinstance(b, int) and b not in ticket_numbers:
                 errors.append(f"contract.yaml line {t.line}: {t.key} is blocked by #{b}, which is not a ticket of this umbrella")
+    for ln in contract.lanes:
+        for s in ln.steps:
+            if isinstance(s, int) and s not in ticket_numbers:
+                errors.append(f"contract.yaml line {ln.line}: lane {ln.key} has the step #{s}, which is not a ticket of this umbrella")
+        for b in ln.blocked_by:
+            if isinstance(b, int) and b not in ticket_numbers:
+                errors.append(f"contract.yaml line {ln.line}: lane {ln.key} is blocked by #{b}, which is not a ticket of this umbrella")
     for e in contract.estimates:
         if e.ticket not in ticket_numbers:
             errors.append(f"contract.yaml line {e.line}: the estimate names #{e.ticket}, which is not a ticket of this umbrella")

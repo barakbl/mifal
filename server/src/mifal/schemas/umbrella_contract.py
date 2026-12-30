@@ -52,11 +52,27 @@ class TicketEstimate(BaseModel):
     line: int = 0
 
 
+class Lane(BaseModel):
+    """A group of tickets that change the same files: one ticket, one run, one review and one merge at a time."""
+
+    key: str
+    title: str
+    owns: list[str]
+    #: keys of `new_tickets` rows or numbers of tickets the umbrella has, in the order to build them
+    steps: list[str | int]
+    #: other lanes (keys), or tickets in no lane (keys or numbers)
+    blocked_by: list[str | int] = Field(default_factory=list)
+    line: int = 0
+
+
 class UmbrellaContract(BaseModel):
     promises: list[Promise]
     tests: list[TestRule] = Field(default_factory=list)
     new_tickets: list[NewTicket] = Field(default_factory=list)
     estimates: list[TicketEstimate] = Field(default_factory=list)
+    lanes: list[Lane] = Field(default_factory=list)
+    #: files a build makes (read and checked only)
+    built: list[str] = Field(default_factory=list)
 
 
 class PromiseResult(BaseModel):
