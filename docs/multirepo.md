@@ -152,7 +152,7 @@ Global:
 | POST | `/api/github/parse` | `{text}` → `ParsedRef` (a URL, ssh URL or `owner/name`; 422 `bad_source`) |
 | POST | `/api/add/review` | `{folder, visibility}` → `ReviewResult` (files to commit, `secret` / `big` (>100 MB) flags, `warning` none/normal/strong; never a secret's value) |
 | POST | `/api/add/review/ignore` | `{folder, paths}` → `IgnoreResult` (appends `/path` to `.gitignore`; idempotent; files stay) |
-| POST | `/api/add/jobs` | `AddJobRequest` → `AddJob` (202; create or clone; 409 `already_added` + `repo_id`, `job_running`, `has_remote`, `not_empty`, `inside_repo`) |
+| POST | `/api/add/jobs` | `AddJobRequest` → `AddJob` (the commit step fails before the first commit when a file over 100 MB would be in it (GitHub refuses the push): it names up to five files, and Retry works once they are in `.gitignore`; Git LFS files are allowed; 202; create or clone; 409 `already_added` + `repo_id`, `job_running`, `has_remote`, `not_empty`, `inside_repo`) |
 | GET | `/api/add/jobs?folder=` | `AddJobList` (the job of a folder, so a reopened dialog finds it) |
 | GET | `/api/add/jobs/{id}` | `AddJob` |
 | POST | `/api/add/jobs/{id}/retry` | `AddJob` (202; resumes at the first step that is not done) |

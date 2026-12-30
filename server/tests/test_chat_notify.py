@@ -900,6 +900,8 @@ def _blind_question(ctx, *, recommended="a1", count=1):
             blind_pick.put_first(r, body["round"], pairs, "2026-12-26T10:01:00+00:00", source=source)
         elif op == "reveal":
             blind_pick.reveal(r, body["round"], body["question"], body.get("reason"), "2026-12-26T10:01:00+00:00")
+        elif op == "final" and r.picks.state == "sent":
+            sent.append(blind_pick.resend(r, body["round"], pairs, "2026-12-26T10:02:00+00:00", first=False))
         elif op == "final":
             sent.append(blind_pick.put_final(r, body["round"], pairs, "2026-12-26T10:02:00+00:00"))
         save_record(RuntimePaths(ctx.project), rec)
@@ -1078,3 +1080,49 @@ def test_the_notes_follow_the_switch_of_the_stuck_umbrella(env, ctx):  # noqa: F
     money._add_note(ctx.engine, 8, "start", "1 ticket, about $5, limit $150, 1 promise")  # noqa: SLF001
     env.push()
     assert env.fake.sent() == []
+
+
+def _fail_next_pick(ctx, exc: Exception) -> None:
+    """The next `answer_picks` does its write and then fails with `exc` (as when the run cannot take the answer)."""
+    real, left = ctx.runtime.answer_picks, [1]
+
+    async def failing(number, op, body, *, source="ui"):
+        out = await real(number, op, body, source=source)
+        if left[0]:
+            left[0] = 0
+            raise exc
+        return out
+
+    ctx.runtime.answer_picks = failing
+
+
+def test_answer_first_a_tap_the_run_cannot_take_still_gets_a_reply_and_the_answer_can_be_sent_again(env, ctx):
+    _, sent = _blind_question(ctx)
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    _fail_next_pick(ctx, OSError("disk full"))
+    reply = env.tap(env.data_of(msg, "Postgres"))  # mifal picked the same: the round is sent, the run does not get it
+    assert "Not sent: disk full" in reply.text and "did not get it" in reply.text
+    assert [b.label for r in reply.buttons for b in r] == ["Send again"] and not sent
+    again = env.tap(reply.buttons[0][0].data)
+    assert "Sent your final answers." in again.text and sent == [["Postgres"]]
+
+
+def test_answer_first_a_refused_or_late_tap_gets_a_reply_too(env, ctx):
+    _blind_question(ctx)
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    _fail_next_pick(ctx, ValueError("another mifal process runs this repo; use it"))
+    reply = env.tap(env.data_of(msg, "SQLite"))
+    assert "Not done: another mifal process runs this repo" in reply.text
+    labels = [b.label for r in reply.buttons for b in r]
+    assert labels and "Send again" not in labels  # the item keeps its own buttons
+
+
+def test_answer_first_a_tap_on_a_question_that_is_no_longer_waiting_says_it_was_handled(env, ctx):
+    from mifal.runtime.engine import NotWaiting
+
+    _blind_question(ctx)
+    env.push()
+    _fail_next_pick(ctx, NotWaiting(5))
+    assert "already handled" in env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "SQLite")).text

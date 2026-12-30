@@ -186,6 +186,7 @@ BRAIN_SWEEP_S = 24 * 3600.0
 BRAIN_LINT_S = 7 * 24 * 3600.0
 REVERIFY_MARKER = "reverify.json"  # .mifal/runtime/reverify.json: {"target": <fingerprint>, "at": <epoch s>}
 OBSERVER_POLL_S = 2.0
+OBSERVER_APPLY_S = 5.0  # #1570: how long an answer round written through the owner process is waited for
 _FAR = float("inf")
 
 
@@ -381,6 +382,7 @@ class Runtime:
 
         self._lock_info: LockInfo | None = None
         self._external: LockInfo | None = None
+        self.observer_apply_s = OBSERVER_APPLY_S  # tests set it
         self._started = False
         #: set by `stop()`: blocking work in a thread (the follow-up pass) looks at it and ends. A new one per start,
         #: never cleared: an old thread may still hold the old one.
@@ -2606,6 +2608,15 @@ class Runtime:
             await self.answer_review(
                 req.number, AnswerReviewRequest.model_validate(req.payload), source=req.source or "ui", author=req.author
             )
+        elif req.action == "answer_picks" and req.number is not None and req.payload is not None:
+            payload = req.payload
+            try:
+                await self.answer_picks(
+                    req.number, str(payload.get("op", "")), dict(payload.get("body") or {}),
+                    source=payload.get("source") or "ui", at=payload.get("at"),
+                )
+            except blind_pick.PickError as exc:
+                log.info("answer round request %s refused: %s", req.id, exc)
         elif req.action == "close_review" and req.number is not None:
             await self.close_review(req.number, CloseReviewRequest.model_validate(req.payload or {}))
         elif req.action == "finish_design" and req.number is not None:
@@ -2713,6 +2724,11 @@ class Runtime:
         else:
             never_started = not record.started_at
             self._end_unstarted(record, error_reason, reason, status="cancelled")
+            if record.kind == "verify":  # #1570: the tickets that wait for this deploy are free again, not hidden until a restart
+                try:
+                    self.deploy_group.on_run_ended(record.ticket, record.seq)
+                except Exception:  # noqa: BLE001 - never breaks the cancel
+                    log.exception("could not settle the deploy group after %s/%s", record.ticket, record.seq)
             # a run that never started leaves a closed ticket, and a queued feedback run's ticket, as they were
             leave = never_started and (record.kind == "feedback" or self._issue_closed(number))
             if relabel and not leave:
@@ -3721,6 +3737,8 @@ class Runtime:
                 self._apply_owner_model(number, req.model, req.effort)  # #1066: only the `coder` choice reads them
             if review.picks is not None and review.picks.state != "sent":  # #1473: a one-step answer is "not measured"
                 blind_pick.mark_unmeasured(review, answers, source, now_iso())
+            elif review.picks is not None and answers != blind_pick.answers(review):
+                review.picks.measured = False  # #1570: a round left "sent" by a failed send, answered by hand with other words
             review.answers, review.note = answers, note
             if req.web_choices:  # #713: validated here so a stale screen is a 422, applied when the run goes on
                 web_req.validate_choices(record, req.web_choices)
@@ -3753,37 +3771,49 @@ class Runtime:
             raise LookupError("this question has no answer round")
         return record, step
 
+    @staticmethod
+    def _apply_pick_op(review: Any, op: str, body: dict[str, Any], source: str, now: str) -> list[str] | None:
+        """One write of an answer round on a loaded review. Returns the answers the run gets when the picks are settled."""
+        send: list[str] | None = None
+        rno = int(body.get("round", 0))
+        pairs = [(str(p.get("question", "")), p.get("option"), p.get("text")) for p in body.get("picks") or []]
+        if op in ("first", "final") and review.picks is not None and review.picks.state == "sent":
+            # #1570: sent, but the run still waits (the answer never reached it): send the stored answers again
+            send = blind_pick.resend(review, rno, pairs, now, first=op == "first")
+        elif op == "first":
+            if blind_pick.put_first(review, rno, pairs, now, source=source) == "send":
+                send = blind_pick.answers(review)
+        elif op == "reveal":
+            blind_pick.reveal(review, rno, str(body.get("question", "")), body.get("reason"), now)
+        elif op == "assistant":
+            blind_pick.lock_assistant(review, rno, body.get("picks"), bool(body.get("no_pick")), now)
+        elif op == "final":
+            send = blind_pick.put_final(review, rno, pairs, now)
+        elif op == "not-in-question":
+            blind_pick.not_in_question(review, rno, str(body.get("question", "")))
+        elif op == "ask-again":
+            blind_pick.ask_again(review, rno, str(body.get("question", "")), str(body.get("fact", "")), now)
+        else:
+            raise ValueError(f"unknown picks step {op!r}")
+        if review.note == "" and body.get("note"):
+            review.note = str(body["note"]).strip()
+        return send
+
     async def answer_picks(
         self, number: int, op: str, body: dict[str, Any], *, source: Literal["ui", "github", "manager", "telegram", "cli"] = "ui",
+        at: str | None = None,
     ) -> StepReview:
         """One write of an answer round (#1473), under the issue's guard: `first`, `reveal`, `assistant`, `final`,
         `not-in-question`, `ask-again`. `blind_pick.PickError` for a stale or refused write (the first writer wins), NotWaiting.
-        When the picks are settled the run gets exactly the final picks, through the one answer path. Returns the review."""
+        When the picks are settled the run gets exactly the final picks, through the one answer path. A round that is
+        `sent` while the run still waits is sent again (#1570). Another process that runs the repo applies the write: it
+        goes through a control request (`at` is the time that process stores). Returns the review."""
         if self._external is not None:
-            raise ValueError("another mifal process runs this repo; use it")
-        send: list[str] | None = None
+            return await self._answer_picks_external(number, op, body, source)
         async with self.issue_guard(number):
             record, step = self.picks_review(number)
-            review, now = step.review, now_iso()
-            rno = int(body.get("round", 0))
-            pairs = [(str(p.get("question", "")), p.get("option"), p.get("text")) for p in body.get("picks") or []]
-            if op == "first":
-                if blind_pick.put_first(review, rno, pairs, now, source=source) == "send":
-                    send = blind_pick.answers(review)
-            elif op == "reveal":
-                blind_pick.reveal(review, rno, str(body.get("question", "")), body.get("reason"), now)
-            elif op == "assistant":
-                blind_pick.lock_assistant(review, rno, body.get("picks"), bool(body.get("no_pick")), now)
-            elif op == "final":
-                send = blind_pick.put_final(review, rno, pairs, now)
-            elif op == "not-in-question":
-                blind_pick.not_in_question(review, rno, str(body.get("question", "")))
-            elif op == "ask-again":
-                blind_pick.ask_again(review, rno, str(body.get("question", "")), str(body.get("fact", "")), now)
-            else:
-                raise ValueError(f"unknown picks step {op!r}")
-            if review.note == "" and body.get("note"):
-                review.note = str(body["note"]).strip()
+            review = step.review
+            send = self._apply_pick_op(review, op, body, source, at or now_iso())
             self._write_review(record, step)
             save_record(self.paths, record)
             self.index.upsert(record)
@@ -3792,6 +3822,45 @@ class Runtime:
         if send is not None:
             await self.answer_review(number, AnswerReviewRequest(answers=send, note=review.note), source=source if source in ("ui", "github", "manager") else "ui")
         return review
+
+    async def _answer_picks_external(self, number: int, op: str, body: dict[str, Any], source: str) -> StepReview:
+        """`answer_picks` in a process that does not run the repo (#1570): the write is checked on a copy of the round (a
+        stale or bad pick is refused at once), sent to the owner as a control request, and waited for up to
+        `observer_apply_s`. The owner stays the only writer. At the limit with the request still queued, the expected round
+        is returned (as the other answers do); a request taken but not applied is `not_applied`."""
+        _, step = self.picks_review(number)
+        review = step.review.model_copy(deep=True)
+        at = now_iso()
+        send = self._apply_pick_op(review, op, body, source, at)
+        request = write_request(self.paths, "answer_picks", number=number, payload={"op": op, "body": body, "source": source, "at": at})
+        queued = self.paths.requests_dir / f"{request.id}.json"
+        expected = json.loads(project_redactor(self.project).text(review.picks.model_dump_json())) if review.picks is not None else None
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.observer_apply_s
+        while True:
+            if self._picks_applied(number, step.id, expected, send is not None):
+                return review
+            if loop.time() >= deadline:
+                break
+            await asyncio.sleep(0.05)
+        if queued.exists() or self._picks_applied(number, step.id, expected, send is not None):
+            return review  # the owner has not read the request yet: it is sent, and the screen shows what it will be
+        raise blind_pick.PickError(
+            "not_applied", "error: the other mifal process did not apply the answer. next: reload the question and answer again",
+        )
+
+    def _picks_applied(self, number: int, step_id: str, expected: Any, sent: bool) -> bool:
+        """Whether the owner process wrote the round: the step no longer waits, or (nothing was sent) its round is the expected one."""
+        latest = self.index.latest_for_issue(number)
+        step = next((s for s in (latest.steps if latest else []) if s.id == step_id), None)
+        if latest is None or step is None or step.status != "waiting" or step.review is None:
+            return True
+        if sent:  # answer_review sets answered_at in the save that queues the run; the step leaves "waiting" only when it starts
+            return bool(step.review.answered_at)
+        if step.review.picks is None or expected is None:
+            return False
+        stored = json.loads(project_redactor(self.project).text(step.review.picks.model_dump_json()))
+        return stored == expected
 
     def waiting_review_kind(self, number: int) -> str | None:
         """The kind of the User review the issue's run waits at (None: it waits at none)."""

@@ -286,6 +286,63 @@ def test_a_carried_commit_after_the_runs_own_commit_is_dropped_before_the_pr_ope
     asyncio.run(main())
 
 
+def fail_squash_commit(monkeypatch, *, and_reset_hard: bool = False) -> dict:
+    """The commit of the squash fails (as when another git command holds index.lock). With `and_reset_hard`, `reset --hard`
+    fails too, so the branch cannot be put back. `seen["old"]` is the head before the base was merged in."""
+    from mifal.vcs.git import GitCli, GitError
+
+    real, seen = GitCli._run, {"fails": 0}
+
+    def run(self, args, cwd=None, *a, **kw):
+        if args[:3] == ["reset", "--soft", "origin/main"]:  # the squash starts: HEAD is the base merged in, its first parent is the old head
+            seen["old"] = real(self, ["rev-parse", "HEAD^1"], cwd=cwd).stdout.strip()
+        if args[:1] == ["commit"] and "One commit on" in args[-1]:
+            seen["fails"] += 1
+            raise GitError("`git commit` failed: Unable to create index.lock: File exists")
+        if and_reset_hard and args[:2] == ["reset", "--hard"]:
+            raise GitError("`git reset --hard` failed: Unable to create index.lock: File exists")
+        return real(self, args, cwd=cwd, *a, **kw)
+
+    monkeypatch.setattr(GitCli, "_run", run)
+    return seen
+
+
+def test_a_squash_that_fails_puts_the_branch_back_on_its_old_head_and_pushes_the_real_work(tmp_path, monkeypatch):
+    async def main():
+        h = single(tmp_path, responses=[coder(1, "own.txt", "mine\n")])
+        h.ports.agents = CarryAfterOwnCommit(h, 1, 9, "blocker.txt")  # type: ignore[assignment]
+        seen = fail_squash_commit(monkeypatch)
+        await h.rt.start()
+        assert h.issue() == 1
+        await run_with_green_ci(h)
+        assert seen["fails"] == 1
+        warnings = [e["message"] for e in h.events(1) if e["type"] == "warning"]
+        assert any("Could not check the branch for commits carried" in m for m in warnings), warnings
+        # the branch kept its own commits (it was not left on main with the work staged) and the base merge was undone
+        assert remote(h, "rev-list", "--count", "main..mifal/issue-1") == "2"
+        assert remote(h, "rev-parse", "mifal/issue-1") == seen["old"]
+        assert "own.txt" in remote(h, "ls-tree", "-r", "--name-only", "mifal/issue-1").split()
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_squash_that_fails_and_cannot_be_put_back_fails_the_step_with_the_old_commit(tmp_path, monkeypatch):
+    async def main():
+        h = single(tmp_path, responses=[coder(1, "own.txt", "mine\n")])
+        h.ports.agents = CarryAfterOwnCommit(h, 1, 9, "blocker.txt")  # type: ignore[assignment]
+        seen = fail_squash_commit(monkeypatch, and_reset_hard=True)
+        await h.rt.start()
+        assert h.issue() == 1
+        await run_with_green_ci(h)
+        rec = h.record(1)
+        assert rec.status == "failed" and rec.error is not None and rec.error.reason == "git_error", (rec.status, rec.error)
+        assert seen["old"] in rec.error.message and "putting the branch back" in rec.error.message
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 class CoderMergesMain:
     """The Coder's second round (after a conflict went to it) merges `origin/main` into the branch, keeping its own side."""
 

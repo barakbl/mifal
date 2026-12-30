@@ -799,3 +799,30 @@ def test_a_retry_that_passes_replaces_the_failed_deploy(live, prod):
     wait_for_sync(lambda: view(live) and rt.index.load("1311", again_seq).status in ("succeeded", "failed"))  # a read settles
     assert rt.index.load("1311", again_seq).status == "succeeded"
     assert view(live)["failed"] is None
+
+
+def _hold_the_leader_in_the_queue(live) -> None:
+    """The scheduler never starts the run it is asked to: the pressed leader stays `queued`, not started."""
+    rt = ctx_of(live).runtime
+    rt._launch = lambda record: False  # type: ignore[method-assign]
+
+
+def test_cancelling_a_queued_deploy_frees_the_other_tickets_without_a_restart(live, prod):
+    """#1570: the leader was pressed and still waits in the queue; cancelling it must free its members at once."""
+    set_mode(live, "ask")
+    for n in (1601, 1602, 1603):
+        merged(live, n)
+        parked(live, n)
+    _hold_the_leader_in_the_queue(live)
+    assert press(live).status_code == 202
+    members = wait_for_sync(lambda: [r for n in (1601, 1602, 1603) if (r := verify_run(live, n)).verify.wait_for == "group"] or None)
+    assert len(members) == 2 and view(live)["tickets"] == []  # hidden while their deploy is in the queue
+    (leader,) = [r for n in (1601, 1602, 1603) if (r := verify_run(live, n)).verify.wait_for != "group"]
+    assert leader.status == "queued"
+
+    assert live.post(f"{R}/runs/{leader.ticket}/{leader.seq}/cancel").status_code == 200
+
+    assert verify_run(live, int(leader.ticket)).status == "cancelled"
+    others = sorted(int(r.ticket) for r in members)
+    assert sorted(t["number"] for t in view(live)["tickets"]) == others  # on the page again, waiting for a person
+    assert all(verify_run(live, n).verify.wait_for == "" and verify_run(live, n).verify.awaiting_approval for n in others)

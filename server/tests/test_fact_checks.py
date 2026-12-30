@@ -361,3 +361,94 @@ def test_a_script_that_closes_its_output_and_outlasts_the_deadline_times_out(eng
 def test_a_short_script_that_closes_its_output_early_keeps_its_exit_code(engine, git, paths, home, script, kw, result):
     row = run(engine, git, paths, home, make(engine, script, **kw))
     assert row.last_result == result, f"{row.last_result}: {row.last_output}"
+
+
+# ---- the git lock a worker thread waits for (#1570) -----------------------------------------------------------------
+
+
+class LoopThread:
+    """An event loop that runs in a thread of its own, as the runtime's does."""
+
+    def __init__(self) -> None:
+        import asyncio
+        import threading
+
+        self.loop = asyncio.new_event_loop()
+        self.lock = asyncio.Lock()
+        self.thread = threading.Thread(target=self.loop.run_forever, name="mifal-test-loop")
+        self.thread.start()
+
+    def call(self, coro):
+        import asyncio
+
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(10)
+
+    def stop(self) -> None:
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join(10)
+        self.loop.close()
+
+
+@pytest.fixture
+def looped():
+    lt = LoopThread()
+    try:
+        yield lt
+    finally:
+        lt.stop()
+
+
+def test_the_git_lock_is_taken_and_released_when_it_is_free(looped):
+    hold = fc.hold_from_thread(looped.lock, looped.loop, limit_s=5.0, slice_s=0.05)
+    with hold():
+        assert looped.lock.locked()
+    looped.call(looped.lock.acquire())  # released: the loop can take it again
+    assert looped.lock.locked()
+
+
+def test_a_git_lock_that_stays_held_ends_the_wait_at_the_limit_and_is_not_taken_late(looped):
+    looped.call(looped.lock.acquire())  # another job holds it
+    hold = fc.hold_from_thread(looped.lock, looped.loop, limit_s=0.2, slice_s=0.05)
+    with pytest.raises(RuntimeError, match="git lock was not free after 0.2 seconds"):
+        with hold():
+            pytest.fail("the lock was not free")
+
+    async def release():
+        looped.lock.release()
+
+    looped.call(release())
+    # the request of the thread that gave up must not take the lock now
+    assert looped.call(_free(looped.lock))
+
+
+async def _free(lock) -> bool:
+    import asyncio
+
+    await asyncio.sleep(0)  # one turn of the loop, to let a late taker run
+    await asyncio.sleep(0)
+    return not lock.locked()
+
+
+def test_a_loop_that_no_longer_runs_ends_the_wait_with_mifal_is_stopping():
+    import asyncio
+
+    loop = asyncio.new_event_loop()  # never started: nothing will ever take the lock
+    try:
+        with pytest.raises(RuntimeError, match="mifal is stopping"):
+            with fc.hold_from_thread(asyncio.Lock(), loop, limit_s=30.0, slice_s=0.05)():
+                pytest.fail("the loop does not run")
+    finally:
+        loop.close()
+    with pytest.raises(RuntimeError, match="mifal is stopping"):  # a closed loop too
+        with fc.hold_from_thread(asyncio.Lock(), loop, limit_s=30.0, slice_s=0.05)():
+            pytest.fail("the loop is closed")
+
+
+def test_a_loop_that_stops_while_the_thread_waits_ends_the_wait(looped):
+    looped.call(looped.lock.acquire())
+    hold = fc.hold_from_thread(looped.lock, looped.loop, limit_s=30.0, slice_s=0.05)
+    looped.loop.call_soon_threadsafe(looped.loop.stop)
+    looped.thread.join(10)
+    with pytest.raises(RuntimeError, match="mifal is stopping"):
+        with hold():
+            pytest.fail("the loop stopped")

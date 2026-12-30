@@ -3,6 +3,7 @@ timeout ends the whole group (node, browsers, servers) and not only the child.""
 
 from __future__ import annotations
 
+import logging
 import os
 import signal
 import subprocess
@@ -10,6 +11,24 @@ import threading
 from pathlib import Path
 
 from .runtime.childenv import child_environ
+
+log = logging.getLogger("mifal.net")
+
+#: seconds to wait for the output after the group was killed: a child that left the group (`setsid`) can hold the pipe open (#1570)
+DRAIN_S = 5.0
+
+
+class OutputHeld(subprocess.TimeoutExpired):
+    """A command ran out of time and its group was killed, but a child that left the group still holds its output: mifal
+    stopped waiting for it. A `TimeoutExpired`, so the callers' handling of a timeout applies."""
+
+    def __init__(self, cmd: object, timeout: float, drain: float = DRAIN_S) -> None:
+        super().__init__(cmd, timeout)
+        self.drain = drain
+
+    def __str__(self) -> str:
+        return (f"Command {self.cmd!r} timed out after {self.timeout:g} seconds and was stopped, but a child process still "
+                f"holds its output: gave up waiting for it after {self.drain:g} seconds")
 
 
 class Canceller:
@@ -67,14 +86,34 @@ def run_command(command: str | list[str], cwd: Path, timeout: float, canceller: 
         canceller.add(proc)
     try:
         out, _ = proc.communicate(timeout=timeout)
-    except BaseException:
+    except BaseException as exc:
         kill_group(proc)
-        proc.communicate()
+        try:
+            proc.communicate(timeout=DRAIN_S)
+        except subprocess.TimeoutExpired:
+            _let_go(proc)
+            log.warning("a child of %r still holds its output %gs after the group was killed: not waiting for it", command, DRAIN_S)
+            if isinstance(exc, subprocess.TimeoutExpired):
+                raise OutputHeld(command, timeout) from exc
         raise
     finally:
         if canceller is not None:
             canceller.drop(proc)
     return proc.returncode, out or ""
+
+
+def _let_go(proc: subprocess.Popen) -> None:
+    """Stop reading a program's output: close the pipe and reap the program (its group was killed)."""
+    for stream in (proc.stdout, proc.stderr):
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass
+    try:
+        proc.wait(timeout=1.0)
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def tail(text: str, n: int = 5) -> str:

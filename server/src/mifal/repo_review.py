@@ -75,6 +75,72 @@ def list_files(folder: Path) -> list[str]:
     return sorted({p for p in out.split("\0") if p})
 
 
+def _has_head(folder: Path) -> bool:
+    try:
+        _git(["rev-parse", "--verify", "-q", "HEAD"], folder)
+    except ReviewError:
+        return False
+    return True
+
+
+def _lfs(folder: Path, paths: list[str]) -> set[str]:
+    """The paths whose git attribute `filter` is `lfs`: GitHub takes those, they are pointer files in the commit."""
+    if not paths or not (folder / ".git").exists():
+        return set()
+    out = _git(["check-attr", "-z", "filter", "--", *paths], folder).split("\0")
+    return {out[i] for i in range(0, len(out) - 2, 3) if out[i + 2] == "lfs"}
+
+
+def big_files(folder: Path) -> list[tuple[str, int]]:
+    """(path, bytes) of the files the next commit would add that are over `BIG_BYTES`, the biggest first. Without a HEAD
+    that is every file git would add; with one, the untracked files and the changed tracked ones. Git LFS files are left
+    out: GitHub takes them (#1570)."""
+    if not folder.is_dir():
+        raise ReviewError("That folder does not exist yet, so there is nothing to review")
+    if not (folder / ".git").exists() or not _has_head(folder):
+        names = list_files(folder)
+    else:
+        untracked = _git(["ls-files", "-z", "--others", "--exclude-standard"], folder).split("\0")
+        changed = _git(["diff", "--name-only", "-z", "HEAD"], folder).split("\0")
+        names = sorted({n for n in (*untracked, *changed) if n})
+    found: list[tuple[str, int]] = []
+    for rel in names:
+        p = folder / rel
+        try:
+            st = p.lstat()
+        except OSError:
+            continue  # tracked but gone
+        if p.is_file() and not p.is_symlink() and st.st_size > BIG_BYTES:
+            found.append((rel, st.st_size))
+    lfs = _lfs(folder, [rel for rel, _ in found])
+    return sorted(((rel, size) for rel, size in found if rel not in lfs), key=lambda f: (-f[1], f[0]))
+
+
+def unstage_ignored_big(folder: Path) -> None:
+    """A folder without a first commit: a big file that an earlier try staged and that `.gitignore` names now stays out of
+    the commit (`.gitignore` does not work on a staged file). The file stays on disk."""
+    if not (folder / ".git").exists() or _has_head(folder):
+        return
+    staged = [n for n in _git(["ls-files", "-z", "--cached"], folder).split("\0") if n]
+    big = []
+    for rel in staged:
+        try:
+            if (folder / rel).lstat().st_size > BIG_BYTES:
+                big.append(rel)
+        except OSError:
+            continue
+    for rel in big:
+        try:
+            ignored = subprocess.run(
+                ["git", "check-ignore", "-q", "--no-index", "--", rel], cwd=folder, capture_output=True, timeout=GIT_TIMEOUT_S,
+                check=False, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            ).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            raise ReviewError("git could not check the ignored files") from None
+        if ignored:
+            _git(["rm", "--cached", "-q", "--ignore-unmatch", "--", rel], folder)
+
+
 def _name_reason(rel: str) -> str | None:
     name = Path(rel).name.lower()
     if name.endswith(_TEMPLATE_SUFFIXES):
