@@ -250,19 +250,23 @@ class Prover:
             cases += read_report(report)
         return cases
 
-    async def _pytest_per_file(self, cwd: Path, ids: list[str], *, stop: float | None = None) -> list[Case] | None:
+    async def _pytest_per_file(self, cwd: Path, ids: list[str], *, stop: float | None = None) -> tuple[list[Case], list[str]] | None:
         """The changed tests, one pytest run per file: with node ids, one file that cannot be imported ends the whole session
-        even with `--continue-on-collection-errors`, and hides the proof in another file. None when the limit stopped a run."""
+        even with `--continue-on-collection-errors`, and hides the proof in another file. None when the limit stopped a run; else the cases and the files
+        whose run gave no case at all."""
         by_file: dict[str, list[str]] = {}
         for tid in ids:
             by_file.setdefault(tid.split("::", 1)[0], []).append(tid)
         cases: list[Case] = []
-        for file_ids in by_file.values():
+        silent: list[str] = []
+        for name, file_ids in by_file.items():
             got = await self._pytest(cwd, file_ids, COLLECT_ON, timeout_s=None if stop is None else stop - self.clock())
             if got is None:
                 return None
+            if not got:
+                silent.append(name)
             cases += got
-        return cases
+        return cases, silent
 
     async def _setup(self) -> None:
         self.work.parent.mkdir(parents=True, exist_ok=True)
@@ -317,25 +321,30 @@ class Prover:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(self.repo / f, target)
         try:
-            old = await self._pytest_per_file(self.work, ids, stop=stop)
+            ran_old = await self._pytest_per_file(self.work, ids, stop=stop)
         finally:
             await asyncio.to_thread(self._reset_base)
         label = f"{len(ids)} changed test{'s' if len(ids) != 1 else ''} on the old code"
-        if old is None:
+        if ran_old is None:
             self.tried.append(f"{label}: out of time")
             return None
+        old, silent_old = ran_old
         if not old:  # no report, or none of the tests in it: that is no pass
             self.tried.append(f"{label}: the tests could not run")
             return None
         failed = {base_id(c.nodeid) for c in old if c.bad}
         if not failed:
-            self.tried.append(f"{label}: " + ("all passed" if all(c.status == "pass" for c in old)
-                                               else "none failed for a reason that counts"))
+            if silent_old:
+                self.tried.append(f"{label}: the tests could not run: {', '.join(silent_old)}")
+            else:
+                self.tried.append(f"{label}: " + ("all passed" if all(c.status == "pass" for c in old)
+                                                   else "none failed for a reason that counts"))
             return None
-        now = await self._pytest_per_file(self.repo, ids)
-        if now is None:
+        ran_now = await self._pytest_per_file(self.repo, ids)
+        if ran_now is None:
             self.tried.append(f"{label}: out of time on the branch")
             return None
+        now = ran_now[0]
         if not now:
             self.tried.append(f"{label}: the tests could not run on the branch")
             return None

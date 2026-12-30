@@ -415,3 +415,14 @@ def test_a_file_that_cannot_be_imported_on_the_old_code_does_not_hide_the_proof_
     p.base_sha = base
     proof = run(p.prove())
     assert proof.state == "proven" and proof.how == "changed_test" and proof.proof_test == "tests/test_b_fix.py::test_fix", proof.tried
+
+
+def test_a_file_whose_run_gives_no_case_is_not_hidden_by_a_file_that_passes(repo, tmp_path):
+    (repo / "tests" / "test_a_ok.py").write_text("def test_ok():\n    assert True\n")
+    (repo / "tests" / "test_b_silent.py").write_text(
+        "class TestBox:\n    def __init__(self):\n        pass\n\n    def test_inside(self):\n        assert True\n")
+    p = prover(repo, tmp_path, changed=["tests/test_a_ok.py", "tests/test_b_silent.py"], clock=Still(step=100.0))
+    proof = run(p.prove())
+    assert proof.state == "not_proven"
+    assert any("the tests could not run: tests/test_b_silent.py" in t for t in proof.tried), proof.tried
+    assert not any("all passed" in t for t in proof.tried), proof.tried
