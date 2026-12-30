@@ -181,3 +181,91 @@ def test_rerun_reviews_runs_every_reviewer(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+# ---- #1580: an old approval does not cover a big fix or changed criteria -------------------------------------------
+
+
+def fix_rule(*edits: dict) -> dict:
+    """The Coder's round 2 (the fix after Code review asked for changes) writes `edits`."""
+    return {"match": {"node": "Coder", "attempt": 2}, "text": "Fixed it.\n\nDone.", "edits": list(edits)}
+
+
+async def run_with_fix(tmp_path, *edits: dict):
+    h = Harness(tmp_path, responses=[reviewer("Code review", attempt=1), fix_rule(*edits)])
+    await h.rt.start()
+    n = h.issue()
+    await h.run_to_idle()
+    rec = h.record(n)
+    assert rec.status == "succeeded", rec.error
+    return h, n, rec
+
+
+def test_a_big_fix_runs_the_approved_reviewers_again(tmp_path):
+    async def main():
+        h, n, rec = await run_with_fix(tmp_path, {"path": "src/big.py", "content": "x = 1\n" * 200})
+        # Code review asked for changes in round 1, so it ran again anyway; Security review approved and would be kept
+        second = steps_of(rec, "Security review")[1]
+        assert second.status == "succeeded" and second.approved_round is None
+        assert second.summary.startswith("Runs again: 200 lines changed since round 1 · "), second.summary
+        events = [e["message"] for e in h.events(n) if e["type"] == "info"]
+        assert any("Security review: Runs again: 200 lines changed since round 1" in m for m in events)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_small_fix_is_still_skipped(tmp_path):
+    async def main():
+        h, n, rec = await run_with_fix(tmp_path, {"path": "src/small.py", "content": "x = 1\n" * 100})
+        sec = steps_of(rec, "Security review")
+        assert [s.status for s in sec] == ["succeeded", "skipped"] and sec[1].summary == "Approved in round 1"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_tests_and_docs_do_not_make_a_fix_big(tmp_path):
+    async def main():
+        h, n, rec = await run_with_fix(
+            tmp_path, {"path": "server/tests/test_big.py", "content": "x = 1\n" * 400},
+            {"path": "docs/big.md", "content": "text\n" * 400}, {"path": "src/small.py", "content": "x = 1\n" * 10},
+        )
+        assert [s.status for s in steps_of(rec, "Security review")] == ["succeeded", "skipped"]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_reviewer_with_paths_keeps_its_rule_for_a_big_fix(tmp_path):
+    async def main():
+        first = {"match": {"node": "Coder", "attempt": 1}, "text": "Implemented it.\n\nDone.", "edits": [{"path": "docs/note.md", "append": "y\n"}]}
+        h = Harness(
+            tmp_path, keep_paths=True,
+            responses=[reviewer("Code review", attempt=1), first, fix_rule({"path": "src/big.py", "content": "x = 1\n" * 400})],
+        )
+        configure(h, paths={"Security review": ["docs/**"]})
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        sec = steps_of(rec, "Security review")
+        assert [s.status for s in sec] == ["succeeded", "skipped"]  # no change under its paths: kept, however big
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_big_fix_does_not_re_run_when_the_setting_is_off(tmp_path):
+    async def main():
+        h = Harness(tmp_path, responses=[reviewer("Code review", attempt=1), fix_rule({"path": "src/big.py", "content": "x = 1\n" * 400})])
+        configure(h, lean=False)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        sec = steps_of(h.record(n), "Security review")
+        assert [s.status for s in sec] == ["succeeded", "succeeded"] and not any(s.summary.startswith("Runs again") for s in sec)
+        await h.rt.stop()
+
+    run(main())

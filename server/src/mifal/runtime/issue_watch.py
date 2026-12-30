@@ -18,6 +18,10 @@ _COMMENT_CAP = 1536
 _MAX_NEW_COMMENTS = 10
 
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s*(.*?)\s*#*\s*$")
+#: the heading of the acceptance criteria, as a regex: "Acceptance criteria" or "Done when", any case, with or without a colon.
+#: One rule for `criteria_of` and for the sections `cap_ticket` keeps (#1580)
+CRITERIA_HEADING = r"(?:acceptance criteria|done when)\s*:?"
+_CRITERIA = re.compile(CRITERIA_HEADING, re.I)
 _CHECKBOX = re.compile(r"^([-*+]\s+)\[[ xX]\]\s*")
 
 
@@ -28,14 +32,14 @@ class IssueChange:
 
 
 def criteria_of(body: str) -> str | None:
-    """The `Acceptance criteria` section of an issue body, normalised: checkbox state, blank lines and runs of
+    """The `Acceptance criteria` (or `Done when`) section of an issue body, normalised: checkbox state, blank lines and runs of
     spaces are dropped, so ticking a box is no change. None = the body has no such heading."""
     lines: list[str] = []
     inside = found = False
     for raw in body.splitlines():
         m = _HEADING.match(raw)
         if m is not None:
-            inside = m.group(1).strip().lower().rstrip(":") == "acceptance criteria"
+            inside = _CRITERIA.fullmatch(m.group(1).strip()) is not None
             found = found or inside
             continue
         if not inside:

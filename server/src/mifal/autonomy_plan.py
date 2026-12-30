@@ -56,7 +56,7 @@ def question_for(d: Decision) -> PlannerQuestion:
     """The question asked about a decision (autonomy 1 and 2). The Planner writes it in `d.ask`, in the shape of a
     question; without a usable one it is a plain sentence built from the title. The bare title is never the question."""
     ask = d.ask
-    if ask is not None and ask.question.strip() and _plain(ask.question) != _plain(d.title):
+    if ask is not None and ask.question.strip() and (d.title_from_question or _plain(ask.question) != _plain(d.title)):
         opts = list(ask.options) if len(ask.options) >= 2 else options_of(d)
         rec = ask.recommended if any(ask.recommended in (o.id, o.label) for o in opts) else opts[0].id
         return ask.model_copy(update={

@@ -176,7 +176,7 @@ def step_limits(meta: AgentMeta | None, limits: RuntimeLimits) -> tuple[int, int
 
 
 def _simplify(node: Any, defs: dict[str, Any]) -> Any:
-    """Inline `$ref`s, drop titles/defaults, and expand enum-keyed dicts into explicit optional properties."""
+    """Inline `$ref`s, drop the `title`/`default` labels (not fields of that name), and expand enum-keyed dicts into explicit optional properties."""
     if isinstance(node, list):
         return [_simplify(n, defs) for n in node]
     if not isinstance(node, dict):
@@ -185,7 +185,11 @@ def _simplify(node: Any, defs: dict[str, Any]) -> Any:
         return _simplify(copy.deepcopy(defs[node["$ref"].rsplit("/", 1)[-1]]), defs)
     # `discriminator` (pydantic's tagged unions) and `nullable` are OpenAPI, not JSON Schema: Claude 5.6 answers 400 (#1349).
     # The `oneOf`/`anyOf` stay, and a `nullable` becomes an `anyOf` with null.
-    out = {k: _simplify(v, defs) for k, v in node.items() if k not in ("title", "default", "$defs", "discriminator", "nullable")}
+    # The names under `properties` are fields, not labels: a field called `title` or `default` stays (#1580).
+    out = {
+        k: ({name: _simplify(sub, defs) for name, sub in v.items()} if k == "properties" and isinstance(v, dict) else _simplify(v, defs))
+        for k, v in node.items() if k not in ("title", "default", "$defs", "discriminator", "nullable")
+    }
     if node.get("nullable") is True and "type" in out and isinstance(out["type"], str):
         out["type"] = [out["type"], "null"]
     names = out.get("propertyNames")
@@ -395,16 +399,31 @@ def planner_schema(options: list[str], max_research: int) -> dict[str, Any]:
     elif ditem:
         ditem.get("properties", {}).pop("ask", None)
         props["decisions"]["items"] = ditem
+    if ditem:  # a decision without a title or a choice is no decision (#1580)
+        ditem["required"] = list(dict.fromkeys([*ditem.get("required", []), "title", "choice"]))
     props["contracts"] = {**props["contracts"], "maxItems": MAX_CONTRACTS}
     return schema
 
 
 MAX_DECISIONS = 12
+#: the note of `next: ask` with no question left: the run goes on to code, and the owner is not asked (a warning, #1580)
+ASK_WITHOUT_QUESTIONS = "Planner asked the person without questions; continuing to code"
 MAX_ALTERNATIVES = 3
 
 
+def _decision_title(d: Decision, choice: str) -> tuple[str, bool]:
+    """A title for a decision that came without one, as one line: its question, else the ticket's question, else its
+    choice. The flag says it was made from the question the owner is asked."""
+    for text, from_ask in ((d.ask.question if d.ask is not None else "", True), (d.question, False), (choice, False)):
+        line = _line(text)
+        if not is_stub(line):
+            return _clip(line, 120), from_ask
+    return "", False
+
+
 def normalize_decisions(items: Any) -> list[Decision]:
-    """The usable decisions of a plan (issue #621): an entry without a title or a choice, or a stub, is dropped;
+    """The usable decisions of a plan (issue #621): an entry without a choice, or a stub, is dropped; a missing title is
+    taken from the question, else the choice (#1580);
     lines are trimmed, alternatives cut to 3, ids made unique (`d<n>`), the list capped at MAX_DECISIONS.
     An empty or malformed list gives []."""
     if not isinstance(items, list):
@@ -415,6 +434,9 @@ def normalize_decisions(items: Any) -> list[Decision]:
         if not isinstance(d, Decision):
             continue
         title, choice = " ".join(d.title.split()), " ".join(d.choice.split())
+        from_ask = False
+        if is_stub(title):  # the Planner leaves it out: take it from what the decision has (#1580)
+            title, from_ask = _decision_title(d, choice)
         if is_stub(title) or is_stub(choice):
             continue
         alts = [a for a in (" ".join(x.split()) for x in d.alternatives) if not is_stub(a)][:MAX_ALTERNATIVES]
@@ -425,10 +447,11 @@ def normalize_decisions(items: Any) -> list[Decision]:
             n += 1
         seen.add(did)
         ask = clean_question(d.ask, did) if d.ask is not None else None
-        out.append(d.model_copy(update={
+        fixed = d.model_copy(update={
             "id": did, "title": title, "choice": choice, "alternatives": alts,
             "reason": "" if is_stub(reason) else reason, "ask": ask,
-        }))
+        })
+        out.append(fixed.with_title_from_question(title) if from_ask else fixed)
         if len(out) >= MAX_DECISIONS:
             break
     return out
@@ -606,7 +629,7 @@ def normalize_planner(
         nxt = "code"
         note = "Planner asked the person, which is not available here; continuing to code"
         if "ask" in options:
-            note = "Planner asked the person without questions; continuing to code"
+            note = ASK_WITHOUT_QUESTIONS
     elif nxt == "ask" and autonomy == 3:
         nxt = "code"
         note = "Autonomy 3: the questions are recorded as decisions with the recommended choice; continuing to code"

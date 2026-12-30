@@ -107,3 +107,80 @@ def test_every_schema_mifal_sends_is_json_schema(where):
             jsonschema.Draft202012Validator.check_schema(schema)
         except jsonschema.SchemaError as e:
             raise AssertionError(f"{name} is not a valid JSON Schema: {e.message}") from e
+
+
+def missing_fields(raw: dict[str, Any], sent: Any, path: str = "$") -> list[str]:
+    """The field names of the model's own schema `raw` that are not in the schema that was `sent` (#1580: `_simplify` took
+    a field called `title` for a label). `raw` is walked through `$ref`, `properties`, `items`, `anyOf`, `oneOf` and
+    `additionalProperties`; `sent` has those refs inlined."""
+    defs = raw.get("$defs", {})
+
+    def walk(r: Any, s: Any, where: str) -> list[str]:
+        if not isinstance(r, dict):
+            return []
+        if "$ref" in r:
+            return walk(defs.get(r["$ref"].rsplit("/", 1)[-1], {}), s, where)
+        if not isinstance(s, dict):
+            return [f"{where} (the schema has no object here)"]
+        out: list[str] = []
+        for name, sub in (r.get("properties") or {}).items():
+            got = (s.get("properties") or {}).get(name)
+            out += [f"{where}.{name}"] if got is None else walk(sub, got, f"{where}.{name}")
+        for key in ("anyOf", "oneOf"):
+            for i, sub in enumerate(r.get(key) or []):
+                options = s.get(key) or []
+                out += walk(sub, options[i], f"{where}.{key}[{i}]") if i < len(options) else [f"{where}.{key}[{i}]"]
+        for key in ("items", "additionalProperties"):
+            if key == "additionalProperties" and "propertyNames" in r:
+                continue  # a dict keyed by an enum: `_simplify` turns it into one property per key, on purpose
+            if isinstance(r.get(key), dict):
+                out += walk(r[key], s.get(key), f"{where}.{key}")
+        return out
+
+    return walk({k: v for k, v in raw.items() if k != "$defs"}, sent, path)
+
+
+class Inner(BaseModel):
+    title: str = ""
+    default: str = ""
+
+
+class Labelled(BaseModel):
+    title: str = ""
+    default: int = 0
+    nullable: bool = False
+    inner: list[Inner] = []
+
+
+def test_a_field_called_like_a_label_stays_in_the_schema():
+    raw = Labelled.model_json_schema()
+    assert missing_fields(raw, roles._schema_of(Labelled)) == []
+    assert missing_fields(raw, {"type": "object", "properties": {"inner": {"type": "array", "items": {"type": "object"}}}}) != []
+    props = roles._schema_of(Labelled)["properties"]
+    assert set(props) == {"title", "default", "nullable", "inner"} and "title" not in props["title"]
+    assert set(props["inner"]["items"]["properties"]) == {"title", "default"}
+
+
+def test_every_model_given_to_schema_of_keeps_every_one_of_its_fields():
+    models = {
+        f"{mod.__name__}.{name}": value
+        for mod in _modules() for name, value in vars(mod).items()
+        if isinstance(value, type) and issubclass(value, BaseModel) and value.__module__ == mod.__name__
+    }
+    missing: dict[str, list[str]] = {}
+    checked = 0
+    for name, model in models.items():
+        try:
+            raw = model.model_json_schema()
+            sent = roles._schema_of(model)
+        except Exception:  # noqa: BLE001 - a model with no JSON schema is not sent
+            continue
+        checked += 1
+        if found := missing_fields(raw, sent):
+            missing[name] = found
+    assert checked >= 50 and not missing, f"fields that the schema lost: {missing}"
+
+
+def test_the_planner_schema_keeps_the_title_of_a_decision():
+    item = roles.planner_schema(["code", "ask"], 3)["properties"]["decisions"]["items"]
+    assert "title" in item["properties"] and "title" in item["required"]

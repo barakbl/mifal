@@ -223,6 +223,7 @@ class StepRecord(StepOriginFields):
     approved_round: int | None = None  # #213: reviewer skipped, its earlier approval kept (round it approved in)
     reviewed_sha: str | None = None  # #213: HEAD when a reviewer ran (kept approval: when approved)
     reviewed_base: str | None = None  # #1314: run's base_sha at reviewed_sha
+    reviewed_criteria: str | None = None  # #1580: id of the ticket's acceptance criteria when a reviewer ran; None = not recorded
     handoff: Handoff | None = None  # #249: a Coder step's handover; None = none (or a broken block)
     flaky_cause: str = ""  # #1518: a flaky-fix Coder's `Flaky cause:` line (redacted, at most 200 characters); "" = none
     #: #351: a check step's wait for a machine-wide check slot, the 1-minute load average when the slot was held and when

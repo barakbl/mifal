@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from engine_stubs import Harness, wait_for
+from engine_stubs import Harness, reviewer, wait_for
 
 from mifal.runtime.issue_watch import (
     criteria_of,
@@ -18,6 +18,8 @@ from mifal.runtime.ports import GhComment, GhIssueDetail
 from mifal.schemas import AnswerReviewRequest
 
 BODY = "Do the thing.\n\n## Acceptance criteria\n\n- [ ] it works\n- [ ] it is tested\n"
+DONE_WHEN = "Do the thing.\n\n## Done when\n\n- [ ] it works\n- [ ] it is tested\n"
+DONE_WHEN_CHANGED = "Do the thing.\n\n## Done when:\n\n- [ ] it works\n- [ ] it is tested\n- [ ] it is fast\n"
 CHANGED_CRITERIA = "Do the thing.\n\n## Acceptance criteria\n\n- [ ] it works\n- [ ] it is tested\n- [ ] it is fast\n"
 PAD = "\n\n" + "Detail of the plan. " * 20  # plans under 300 chars are stubs
 HEADING = "The issue changed during this run"
@@ -142,6 +144,50 @@ def test_criteria_change_after_the_coder_pauses_before_review(tmp_path):
         assert "re-plan, continue with the new text, or ignore" in (
             h.paths.step_dir(str(n), 1, waiting.id) / "output.md"
         ).read_text() or "re-plan" in (h.paths.step_dir(str(n), 1, waiting.id) / "output.md").read_text()
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_done_when_change_after_the_coder_pauses_like_acceptance_criteria(tmp_path):
+    async def main():
+        holder: dict[str, Any] = {}
+        hook = once("coder", lambda: holder["h"].gh.update_issue(holder["n"], "Fix the thing", DONE_WHEN_CHANGED))
+        h, spy, n = make(tmp_path, hook, body=DONE_WHEN)
+        holder.update(h=h, n=n)
+        await h.rt.start()
+        await h.run_to_idle()
+        rec = h.record(n)
+        waiting = next(s for s in rec.steps if s.status == "waiting")
+        assert waiting.review.kind == "ticket_changed" and "it is fast" in waiting.review.change_md
+        assert reviewer_steps(rec) == []
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_changed_criteria_run_an_approved_reviewer_again_whatever_the_answer(tmp_path):
+    """#1580: Security review approved in round 1 and would be kept; the criteria change in round 2: it runs again."""
+    async def main():
+        holder: dict[str, Any] = {}
+        coders: list[bool] = []
+
+        def hook(req: Any) -> None:
+            if req.role == "coder":
+                coders.append(True)
+                if len(coders) == 2:
+                    holder["h"].gh.update_issue(holder["n"], "Fix the thing", CHANGED_CRITERIA)
+
+        h, spy, n = make(tmp_path, hook, responses=[reviewer("Code review", attempt=1)])
+        holder.update(h=h, n=n)
+        await h.rt.start()
+        await h.run_to_idle()
+        assert h.record(n).status == "waiting"
+        await h.rt.answer_review(n, AnswerReviewRequest(answers=["ignore"]))
+        await wait_for(lambda: h.record(n).status == "succeeded")
+        sec = [s for s in h.record(n).steps if s.node_name == "Security review"]
+        assert [s.status for s in sec] == ["succeeded", "succeeded"]
+        assert sec[1].summary.startswith("Runs again: the acceptance criteria changed since round 1 · "), sec[1].summary
         await h.rt.stop()
 
     run(main())
@@ -279,6 +325,21 @@ def test_criteria_of_ignores_checkbox_state_and_spacing():
     assert criteria_of(a) == criteria_of(b) == "- one\n- two words"
     assert criteria_of("no heading here") is None
     assert criteria_of("## Acceptance criteria\n- [ ] a") != criteria_of("## Acceptance criteria\n- [ ] b")
+
+
+def test_criteria_of_reads_done_when_as_the_acceptance_criteria():
+    ticked = "Intro\n\n## Done when\n\n- [x] one\n- [ ] two\n\n## Next\nmore"
+    assert criteria_of(ticked) == criteria_of("# DONE WHEN:\n- [ ] one\n- [ ] two") == "- one\n- two"
+    assert criteria_of("## Acceptance criteria\n- [ ] a") == criteria_of("### done when:\n- [ ] a") == "- a"
+    assert criteria_of("## Done whenever\n- [ ] a") is None
+
+
+def test_cap_ticket_keeps_a_done_when_section():
+    from mifal.runtime.brief import cap_ticket
+
+    body = "## Goal\nthe goal\n\n## Notes\n" + "padding line\n" * 400 + "\n## Done when\n- [ ] it works\n"
+    capped = cap_ticket(body, 1500)
+    assert "## Done when" in capped and "it works" in capped and "padding line" not in capped
 
 
 def issue(body: str, *comments: GhComment) -> GhIssueDetail:

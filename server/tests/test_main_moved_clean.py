@@ -312,8 +312,9 @@ def reviewer_stub(repo: Path, reviewed_base: str, reviewed_sha: str, base_sha: s
     ex = object.__new__(Stub)
     step = SimpleNamespace(node_id="rev", index=2)
     last = SimpleNamespace(node_id="rev", index=1, status="succeeded", verdict="approve", approved_round=1, attempt=1,
-                           reviewed_sha=reviewed_sha, reviewed_base=reviewed_base)
-    ex.record = SimpleNamespace(kind="issue", steps=[last, step], base_sha=base_sha)  # type: ignore[assignment]
+                           reviewed_sha=reviewed_sha, reviewed_base=reviewed_base, reviewed_criteria=None)
+    ex.record = SimpleNamespace(kind="issue", steps=[last, step], base_sha=base_sha, base_branch="main")  # type: ignore[assignment]
+    ex._issue = None
     ex.env = SimpleNamespace(ports=SimpleNamespace(git=GitCli(repo)))  # type: ignore[assignment]
     ex._join_after = lambda node_id: SimpleNamespace(lean_review_rounds=True)  # type: ignore[method-assign]
     return ex, step, SimpleNamespace(paths=paths)
@@ -335,7 +336,7 @@ def test_an_approval_stands_after_a_clean_merge_unless_the_coder_changed_a_file_
     if coder_change:
         put(repo, "web/own.js", "own, fixed\n", "fix")
     ex, step, node = reviewer_stub(repo, base, reviewed, main_sha, paths)
-    kept = asyncio.run(ex._kept_approval(step, node))  # type: ignore[arg-type]
+    kept, _why = asyncio.run(ex._kept_approval(step, node))  # type: ignore[arg-type]
     assert (kept is None) == (coder_change and paths is not None)
 
 

@@ -454,3 +454,56 @@ def test_the_planner_schema_takes_ask_on_a_decision_only_when_it_can_ask():
     assert has_ask(["code", "ask"]) and not has_ask(["code"])
     ask = planner_schema(["code", "ask"], 3)["properties"]["decisions"]["items"]["properties"]["ask"]["properties"]
     assert "id" not in ask and "reversible" not in ask and "you_get" in ask["options"]["items"]["properties"]
+
+
+# ---- #1580: the shape of #1472: decisions without a title, `next: ask`, no free questions ------------------------
+
+
+def ask_decision(i: str, question: str, **kw: Any) -> dict[str, Any]:
+    return {
+        "id": i, "choice": "The first option", "alternatives": ["The second"], "reason": "Because.", "risk": "medium",
+        "reversible": True, "kind": "product",
+        "ask": {"question": question, "recommended": "a", "options": [
+            {"id": "a", "label": "The first option", "you_get": "It is simple", "catch": "It is slow"},
+            {"id": "b", "label": "The second", "you_get": "It is fast", "catch": "It is hard"}]},
+        **kw,
+    }
+
+
+def planner_ask(decisions: list[dict[str, Any]]) -> dict[str, Any]:
+    from test_phase5_runtime import planner_rule
+
+    return planner_rule(next="ask", questions=[], decisions=decisions)
+
+
+def test_decisions_without_titles_still_reach_the_owner_at_level_2(tmp_path):
+    async def main():
+        decisions = [ask_decision("d1", "Which transport should it use?"), ask_decision("d2", "Where does the cache live?")]
+        h = Harness(tmp_path, autonomy=2, responses=[planner_ask(decisions)])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        assert h.record(n).status == "waiting"
+        step = questions_step(h, n)
+        assert step is not None and [q.question for q in step.review.question_items] == [
+            "Which transport should it use?", "Where does the cache live?",
+        ]
+        assert not [e for e in h.events(n) if "were dropped" in e["message"] or "without questions" in e["message"]]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_dropped_decision_and_an_ask_without_questions_are_warnings(tmp_path):
+    async def main():
+        stub = {"id": "d1", "choice": "placeholder", "reason": "x"}
+        h = Harness(tmp_path, autonomy=2, responses=[planner_ask([stub])])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        warnings = [e["message"] for e in h.events(n) if e["type"] == "warning"]
+        assert any("1 decision(s) of the plan were dropped" in m for m in warnings), warnings
+        assert any("asked the person without questions" in m for m in warnings), warnings
+        await h.rt.stop()
+
+    run(main())

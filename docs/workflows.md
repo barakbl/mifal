@@ -390,6 +390,18 @@ as approved; it runs again when the fix touched a file under its own `paths`), a
 finding gets one fix round and then delivers with the open should-fix items listed on the PR. A blocking finding keeps
 the retry loop. Off, the loop is as before: every reviewer runs every round. See `docs/phase2.md` (§ join).
 
+A reviewer **without `paths`** (the Code review and the Security review) does not keep its approval for ever (#1580). It
+runs again when one of these is true, and its step says why ("Runs again: 412 lines changed since round 2"):
+
+- the work since the commit it reviewed (`reviewed_sha`) is more than 150 added and removed lines (one constant,
+  `REREVIEW_LINES` in `runtime/kept_approval.py`, no setting). Test files, documentation (`.md`, `.mdx`, `.rst`, `.txt`,
+  `docs/`) and what came in with a merge of the base branch do not count; in a file that merge conflicted in, only the
+  added lines count;
+- the acceptance criteria of the ticket ("Acceptance criteria" or "Done when") changed after its approval, whatever the
+  owner answered to the "ticket changed" question.
+
+A reviewer with `paths` keeps the rule above (the fix touched a file under its `paths`, or not). Old runs are not changed.
+
 ## Join setting: check blocking findings (`check_blocking_findings`, issue #252)
 
 A join node has a second setting, `check_blocking_findings` (default `true`, also for workflow files saved without it;
