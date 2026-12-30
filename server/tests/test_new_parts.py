@@ -607,3 +607,50 @@ def test_a_test_command_that_does_not_work_is_a_notice_with_the_reason(tmp_path,
     assert note == "go/ (Go) has no tests configured: tried `go test ./...`: exits with 1: go: cannot find main module"
     assert asyncio.run(h.rt._parts_sync.run()) is False  # not tried again until the next explore
     assert part_checks.untried_test_rows(prof.parts, h.root) == []
+
+
+def test_a_command_that_names_no_tool_does_not_vouch_for_a_part_that_is_new_in_the_ticket(tmp_path):
+    root = make_repo(tmp_path / "r")
+    old = parts_mod.plan_coverage(root, {})
+    add_go(root)
+    rows = part_checks.refresh_rows(old, root, {})
+    assert part_checks.new_parts(old, rows) == {("go", "Go")}
+    changed = ["go/main.go", "go/go.mod"]
+    new = ctx_of(tmp_path, rows, "lint", changed, "make lint")
+    new.new_parts = part_checks.new_parts(old, rows)
+    text, groups = part_step._not_checked(new, None)  # noqa: SLF001
+    assert text == "not checked: go/ (Go), 2 files" and groups == [{"part": "go/ (Go)", "files": 2}]
+    # the same repo when the profile knew the part before: as it is today
+    known = ctx_of(tmp_path, rows, "lint", changed, "make lint")
+    known.new_parts = part_checks.new_parts(rows, rows)
+    assert known.new_parts == set() and part_step._not_checked(known, None) == ("", [])  # noqa: SLF001
+    # a command that names its tool reaches the part (or not) by itself, as before
+    named = ctx_of(tmp_path, rows, "lint", changed, "go vet ./...")
+    named.new_parts = part_checks.new_parts(old, rows)
+    assert part_step._not_checked(named, None) == ("", [])  # noqa: SLF001
+    # a part this ticket brought, kept as pending by its branch, is still new in the feedback round
+    pending = [r.model_copy(update={"pending_branch": "mifal/issue-9"}) if r.part == "go" else r for r in rows]
+    assert part_checks.new_parts(pending, rows, "mifal/issue-9") == {("go", "Go")}
+    assert part_checks.new_parts(pending, rows, "mifal/issue-10") == set()
+
+
+def test_exploring_again_keeps_a_proven_test_row_when_the_only_new_row_is_the_parts_own_script(tmp_path):
+    from mifal.explorer import carry_extra
+
+    root = tmp_path / "r"
+    (root / "web").mkdir(parents=True)
+    (root / "web" / "package.json").write_text(json.dumps({"scripts": {"test": "vitest"}}))
+    own = parts_mod.plan_coverage(root, {})
+    web_test = next(r for r in own if r.part == "web" and r.kind == "test")
+    assert web_test.source == "repo" and web_test.command == "npm test"
+    proved = [web_test.model_copy(update={"extra": True})]
+    assert next(r for r in carry_extra(own, proved, root, {}) if r.kind == "test").extra
+    # without the folder, as the old call had it: lost
+    assert not next(r for r in carry_extra(own, proved) if r.kind == "test").extra
+    # a repo-wide command that names the part is the repo's word now
+    cmds = {"test": DetectedCommand(command="cd web && npm test -- --run", confidence="high")}
+    named = parts_mod.plan_coverage(root, cmds)
+    assert not next(r for r in carry_extra(named, proved, root, cmds) if r.kind == "test").extra
+    # the command of the part changed: not proved any more
+    other = [web_test.model_copy(update={"extra": True, "command": "pnpm test"})]
+    assert not next(r for r in carry_extra(own, other, root, {}) if r.kind == "test").extra

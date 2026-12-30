@@ -389,8 +389,14 @@ def _playwright_commands(row_bases: list[tuple[str, bool]], check: str, root: Pa
             if cwd and not path.startswith(cwd + "/"):
                 continue
             local = path[len(cwd) + 1:] if cwd else path
+            titles: list[str] = []
+            if name:
+                try:
+                    titles = contract_runners.playwright_titles((root / path).read_text(encoding="utf-8", errors="replace"))
+                except OSError:
+                    titles = []
             builds = [targeted_tests.ShellCommand(c, s) for c, s, _ in leaves[:i] if is_row and _is_build(root, c, s)]
-            return builds, [targeted_tests.ShellCommand(cwd, contract_runners.playwright_command(seg, local, name))]
+            return builds, [targeted_tests.ShellCommand(cwd, contract_runners.playwright_command(seg, local, name, titles))]
     return [], []
 
 
@@ -541,6 +547,16 @@ def check_checks(contract: UmbrellaContract, root: Path, base: str | None) -> li
                 continue
         if _command_for(contract, p.check, base, root)[1]:
             continue
+        if path.endswith("_test.go"):
+            bases = [r.run for r in contract.tests if covers(r.paths, path)] + ([base] if base else [])
+            broken = next((seg for b in bases for _c, seg in (_leaves(b) or [(None, b)]) if contract_runners.is_go_test(seg)
+                           and contract_runners.go_open_bracket(seg)), None)
+            if broken:
+                errors.append(
+                    f"contract.yaml line {p.line}: {p.id}: the `go test` command `{broken}` can't be taken apart to run `{p.check}` "
+                    "(a bracket opens before `go test` and closes after it). Write it without the bracket, for example "
+                    "`cd go && go test ./...`")
+                continue
         example = next(e for ext, e in _EXAMPLES if path.endswith(ext))
         errors.append(
             f"contract.yaml line {p.line}: {p.id}: no command can run `{p.check}`. Add a row to `tests:` that runs it, for example "

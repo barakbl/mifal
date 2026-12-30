@@ -15,7 +15,7 @@ import shlex
 import stat
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from importlib import resources
@@ -584,13 +584,28 @@ def parts_script(kind: str, repo: str, rows: "list[PartCommand]") -> str:
     )
 
 
-def carry_extra(rows: "list[PartCommand]", previous: "list[PartCommand]") -> "list[PartCommand]":
-    """`rows` (planned from the files) with the test rows mifal proved before, for a part and a command that did not change."""
+def carry_extra(rows: "list[PartCommand]", previous: "list[PartCommand]", root: Path | None = None,
+                commands: "Mapping[str, Any] | None" = None) -> "list[PartCommand]":
+    """`rows` (planned from the files) with the test rows mifal proved before, for a part and a command that did not change.
+    With `root` and the repo-wide `commands` a row that is only the part's own manifest script (`npm test`) also gives way to
+    the proved row, when no repo-wide command names the part and the proved row has that same command."""
     proved = {(r.part, r.language): r for r in previous if r.kind == "test" and r.extra and r.source == "repo"}
+    own: dict[tuple[str, str], str] = {}
+    if root is not None and proved:
+        parts = parts_mod.detect_parts(root)
+        named = parts_mod._assign(list(parts), commands or {})  # noqa: SLF001 - the same answer plan_coverage gets
+        for p in parts:
+            cmd = None if p.loose else parts_mod._manifest_command(p, root, "test")  # noqa: SLF001
+            if cmd and (p.dir, p.language, "test") not in named:
+                own[(p.dir, p.language)] = cmd
     out: list[PartCommand] = []
     for r in rows:
         old = proved.get((r.part, r.language))
-        out.append(old if old is not None and r.kind == "test" and r.source == "none" else r)
+        if old is not None and r.kind == "test" and (
+                r.source == "none" or (r.source == "repo" and own.get((r.part, r.language)) == r.command == old.command)):
+            out.append(old)
+        else:
+            out.append(r)
     return out
 
 
@@ -1070,7 +1085,7 @@ def materialize(
     previous = profile_mod.load_profile(project)
     coverage = parts_mod.plan_coverage(project.root, out.commands)
     if previous is not None:
-        coverage = carry_extra(coverage, previous.parts)  # a test command mifal proved stays until the part changes (#1488)
+        coverage = carry_extra(coverage, previous.parts, project.root, out.commands)  # a test command mifal proved stays until the part changes (#1488)
     out = with_part_commands(out, coverage)
 
     # 1. context/repo.md (full explore only; explicit explore: overwrite)

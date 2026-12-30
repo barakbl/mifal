@@ -64,7 +64,7 @@ def test_three_hours_without_a_merge_with_four_running_tickets_is_noticed(on, rt
     sweep_at(rt, "19:16:00")
     [card] = cards(on)
     detail = store.data_of(card)
-    assert detail["sigs"] == ["standstill:6"] and "17:15" in " ".join(detail["evidence"])
+    assert detail["sigs"] == ["standstill:line"] and "17:15" in " ".join(detail["evidence"])
     assert all(f"#{t}" in " ".join(detail["evidence"]) for t in RUNNING)
     assert card.ticket is None and detail["minutes"] >= 120
     sweep_at(rt, "19:30:00")  # the same cause: the same row, not a new one
@@ -145,8 +145,45 @@ def test_a_circle_and_a_standstill_together_are_two_cards_and_the_card_says_noth
     [circle] = [p for p in problems(on, "loop") if store.data_of(p).get("cause_card")]
     assert stand.key != circle.key and stand.ticket is None and circle.ticket == 1471
     assert stand.summary.startswith("Nothing has merged since 2026-12-25 17:15") and "#1474" in stand.summary
-    assert store.data_of(stand)["sigs"] == ["standstill:6"] and store.data_of(circle)["sigs"] == ["job:phone-audit-run"]
+    assert store.data_of(stand)["sigs"] == ["standstill:line"] and store.data_of(circle)["sigs"] == ["job:phone-audit-run"]
     merged(on, 7, "2026-12-25T19:20:00+00:00", "2026-12-25T13:00:00+00:00", "2026-12-25T13:01:00+00:00")
     sweep_at(rt, "19:21:00")  # the merge ends the standstill; the circle of 1471 goes on with its own card
     assert [(c.key, c.state) for c in cards(on)] == [(stand.key, "resolved")]
     assert [(c.key, c.state) for c in problems(on, "loop") if store.data_of(c).get("cause_card")] == [(circle.key, "open")]
+
+
+def _standstill_signal(last_merge_at: str):
+    from mifal.runtime.manager.signals import Signal
+
+    return Signal(sig=standstill.SIG, kind=standstill.STANDSTILL, rounds=1, first_at=last_merge_at, started_at=last_merge_at,
+                  extra={"last_pr": 6})
+
+
+def test_a_second_standstill_after_the_fix_merged_is_a_cause_that_came_back(on):
+    from datetime import datetime, timezone
+
+    from mifal.runtime.manager import causes
+
+    assert standstill.SIG == "standstill:line"  # no PR number in it: that changes with every merge
+    causes.update(on.engine, [_standstill_signal("2026-12-25T17:15:34+00:00")], datetime(2026, 12, 25, 19, 16, tzinfo=timezone.utc), set())
+    [first] = causes.load(on.engine)
+    first.update(ticket_no=1500, merged_at="2026-12-26T10:00:00+00:00", watch_until="2027-01-09T10:00:00+00:00")
+    causes.save(on.engine, [first])
+    # the fix is the last merge: the new standstill starts at that merge
+    again = causes.update(on.engine, [_standstill_signal("2026-12-26T10:00:00+00:00")], datetime(2026, 12, 26, 14, 0, tzinfo=timezone.utc), set())
+    [new] = [p for p in again if p.key != first["key"]]
+    assert new.detail["episode"] == 2 and new.detail["came_back_of"]["ticket"] == 1500
+    assert causes.get(on.engine, first["key"])["outcome"] == "came_back"
+
+
+def test_a_standstill_of_a_later_stretch_is_a_new_episode_while_the_same_stretch_is_one_cause(on):
+    from datetime import datetime, timezone
+
+    from mifal.runtime.manager import causes
+
+    now = datetime(2026, 12, 25, 19, 16, tzinfo=timezone.utc)
+    causes.update(on.engine, [_standstill_signal("2026-12-25T17:15:34+00:00")], now, set())
+    causes.update(on.engine, [_standstill_signal("2026-12-25T17:15:34+00:00")], now + timedelta(minutes=10), set())
+    assert len(causes.load(on.engine)) == 1
+    causes.update(on.engine, [_standstill_signal("2026-12-25T20:00:00+00:00")], now + timedelta(hours=5), set())
+    assert [c["episode"] for c in causes.load(on.engine)] == [1, 2]

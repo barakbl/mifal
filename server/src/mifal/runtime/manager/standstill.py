@@ -104,6 +104,11 @@ def usual_gap_s(ctx: Any) -> float | None:
     return statistics.median(gaps)
 
 
+#: the signature never changes: the number of the last merged PR does, with every merge, so a second standstill would never
+#: match the first one's fix ("did not come back"). The PR stays in `extra` for the text.
+SIG = "standstill:line"
+
+
 def detect(ctx: Any) -> list[Signal]:
     """One signal when tickets run and nothing merged for the limit; none while the usage limit is in effect."""
     if getattr(ctx, "usage_limited", False):
@@ -126,7 +131,7 @@ def detect(ctx: Any) -> list[Signal]:
         return []
     tickets = ", ".join(f"#{t}" for t in running)
     return [Signal(
-        sig=f"standstill:{last_pr}", kind=STANDSTILL, ticket=None, rounds=1, minutes=int(worked // 60),
+        sig=SIG, kind=STANDSTILL, ticket=None, rounds=1, minutes=int(worked // 60),
         first_at=last_at.isoformat(), started_at=last_at.isoformat(),
         evidence=[
             f"Nothing merged since PR #{last_pr} at {last_at.strftime('%d %b %H:%M')} UTC; {worked / 3600:.1f} h of work since "

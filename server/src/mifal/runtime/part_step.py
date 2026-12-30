@@ -65,6 +65,8 @@ class PartsCtx:
     #: the test command the step really runs, for "Tests passed (server/, go/)": a narrowed or mapped run names only what it ran
     #: (`MIFAL_TEST_CMD`); selected tests without a command name nothing; None = no label can be told
     labels_cmd: str | None = None
+    #: (part, language) that are new in this ticket: not in the profile, or brought by this ticket's branch (the root part never)
+    new_parts: set[tuple[str, str]] = field(default_factory=set)
 
 
 def _changed(check_env: dict[str, str]) -> list[str] | None:
@@ -97,8 +99,9 @@ async def context(
         narrowed = check_env.get("MIFAL_TEST_CMD") or ""
         labels_cmd = narrowed if narrowed else (None if check_env.get("MIFAL_SELECTED_TESTS") else command)
         got = _changed(check_env)
+        new_parts = part_checks.new_parts(prof.parts, rows, ex.record.branch or "")
         return PartsCtx(kind, rows, prof, got if got is not None else changed, step_dir, command, repo_name(ex.env.project),
-                        labels_cmd=labels_cmd)
+                        labels_cmd=labels_cmd, new_parts=new_parts)
     except Exception as exc:  # noqa: BLE001 - the step runs as before
         log.warning("parts of %s: %s", ex.record.ticket, exc)
         return None
@@ -289,7 +292,15 @@ def _not_checked(ctx: PartsCtx, extra: Extra | None) -> tuple[str, list[dict[str
     if extra is not None and extra.tested:  # a trial that passed counts as a test command of the part
         rows = [r.model_copy(update={"source": "repo", "command": r.command or "tried"}) if (
             r.kind == "test" and (r.part, r.language) in extra.tested) else r for r in rows]
-    groups = part_checks.unchecked(ctx.changed, rows, ctx.kind)
+    unreached: set[tuple[str, str]] = set()
+    if ctx.new_parts and ctx.command.strip() and not ctx.rendered and part_checks.reached(ctx.rows, ctx.kind, ctx.command) is None:
+        # `make lint` names no tool: it may or may not reach a part that is new, and the profile never knew it
+        script = ctx.script_parts
+        covered = script if isinstance(script, set) else {(r.part, r.language) for r in (script or []) if r.kind == ctx.kind
+                                                          and r.source != "none" and r.command.strip()}
+        tested = extra.tested if extra is not None else set()
+        unreached = ctx.new_parts - covered - tested
+    groups = part_checks.unchecked(ctx.changed, rows, ctx.kind, unreached)
     reasons = dict(extra.reasons) if extra is not None else {}
     unavailable = {g.label for g in groups} & set(reasons)
     text = part_checks.unchecked_text(groups, {k: v for k, v in reasons.items() if k in unavailable})

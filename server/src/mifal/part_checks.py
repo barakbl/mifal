@@ -106,6 +106,14 @@ def refresh_rows(
     return sorted(out, key=lambda r: (r.part != ".", r.part, r.language, KINDS.index(r.kind)))
 
 
+def new_parts(known: list[PartCommand], rows: list[PartCommand], branch: str = "") -> set[tuple[str, str]]:
+    """The (part, language) of `rows` that are new in this ticket: the profile (`known`) did not have them, or it has them as
+    brought by this ticket's `branch` and the base has not confirmed them. The root part never counts."""
+    have = {_key(r) for r in known}
+    mine = {_key(r) for r in known if branch and r.pending_branch == branch}
+    return {_key(r) for r in rows if r.part != "." and (_key(r) not in have or _key(r) in mine)}
+
+
 def same_rows(a: list[PartCommand], b: list[PartCommand]) -> bool:
     return [r.model_dump() for r in a] == [r.model_dump() for r in b]
 
@@ -192,13 +200,15 @@ def _kind_applies(row: PartCommand, kind: str) -> bool:
     return True
 
 
-def unchecked(changed: list[str] | None, rows: list[PartCommand], kind: str) -> list[Unchecked]:
+def unchecked(changed: list[str] | None, rows: list[PartCommand], kind: str,
+              unreached: set[tuple[str, str]] | None = None) -> list[Unchecked]:
     """Changed code that no `kind` check looked at, per part: files that are not documents and belong to a part with no command
-    of this kind, or are source files of no part at all."""
+    of this kind, or are source files of no part at all. `unreached`: parts a repo-wide command that names no tool does not
+    reach for sure (a new part under `make lint`): they count as having no command."""
     if not changed:
         return []
     counts: dict[str, int] = {}
-    has = {_key(r) for r in rows if r.kind == kind and r.source != "none" and r.command.strip()}
+    has = {_key(r) for r in rows if r.kind == kind and r.source != "none" and r.command.strip()} - (unreached or set())
     by_part = {_key(r): r for r in rows}
     for f in changed:
         if is_document(f):
