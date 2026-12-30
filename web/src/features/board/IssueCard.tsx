@@ -234,6 +234,9 @@ function AutonomousLine({ card }: { card: BoardCard }) {
       <span className="min-w-0 break-words text-muted-foreground" data-testid="autonomous-promises">
         {a.promises_total != null ? `${a.promises_met ?? 0} of ${a.promises_total} promises` : 'Contract is being written'}
       </span>
+      {a.on_hold && (
+        <span data-testid="autonomous-on-hold" className="rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground ring-1 ring-border ring-inset">On hold</span>
+      )}
       {a.your_turn && (
         <span data-testid="autonomous-your-turn" className="rounded-full bg-status-warn/15 px-2 py-0.5 font-medium text-status-warn-text ring-1 ring-status-warn/30 ring-inset">Your turn</span>
       )}

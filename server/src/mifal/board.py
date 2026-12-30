@@ -1069,7 +1069,8 @@ def _flag_autonomous(cards: list[BoardCard], integrated: dict[int, dict[str, Any
             seq = s.exec(select(RunRow.seq).where(RunRow.ticket == str(card.number), RunRow.kind == "umbrella").order_by(col(RunRow.seq).desc())).first()
         card.autonomous = CardAutonomous(
             promises_met=counts[0] if counts else None, promises_total=counts[1] if counts else None,
-            your_turn=st.get("phase") == "your_turn", run_seq=seq,
+            your_turn=umbrella_progress.waits_for_owner(engine, card.number, st) is not None, run_seq=seq,
+            on_hold=umbrella_progress.on_hold_text(engine, card.number, str(st.get("phase") or "subs")) is not None,
         )
 
 

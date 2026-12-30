@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api, HttpError } from '@/lib/api/client'
 import { AutonomousPage } from './AutonomousPage'
+import type { UmbrellaResult } from '@/lib/api/types'
 import { logOf, resultOf, UMBRELLA, type Scenario } from './fixtures'
 
 vi.mock('@/lib/api/client', async (orig) => {
@@ -14,8 +15,8 @@ vi.mock('@/lib/api/client', async (orig) => {
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
-function setup(scenario: Scenario) {
-  m.getUmbrellaResult.mockResolvedValue(resultOf(scenario))
+function setup(scenario: Scenario, result: UmbrellaResult = resultOf(scenario)) {
+  m.getUmbrellaResult.mockResolvedValue(result)
   m.getUmbrellaLog.mockResolvedValue(logOf())
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(
@@ -27,6 +28,7 @@ function setup(scenario: Scenario) {
       </TooltipProvider>
     </QueryClientProvider>,
   )
+  return qc
 }
 
 beforeEach(() => { vi.resetAllMocks() })
@@ -186,5 +188,53 @@ describe('when it is the owner’s turn', () => {
     expect(await screen.findByTestId('umbrella-stuck')).toHaveTextContent('Every ticket was set aside')
     await userEvent.setup().click(screen.getByTestId('stuck-check-again'))
     await waitFor(() => expect(m.retryIntegration).toHaveBeenCalledWith('test', UMBRELLA))
+  })
+})
+
+describe('#1571: a lost request, too many rows, an umbrella on hold', () => {
+  it('a refresh that fails keeps the page, the chosen rows and the words, and says when it was last read', async () => {
+    const user = userEvent.setup()
+    const qc = setup('some_not_met')
+    await screen.findByTestId('umbrella-result')
+    await user.click(screen.getAllByTestId('row-choice')[0])
+    await user.type(screen.getByTestId('bar-words'), 'Keep the tags')
+    m.getUmbrellaResult.mockRejectedValue(new HttpError(500, 'boom', {}))
+    await act(async () => { await qc.refetchQueries({ queryKey: ['repo', 'test', 'umbrella'] }) })
+    expect(await screen.findByTestId('umbrella-stale')).toHaveTextContent(/^Could not refresh\. Shown as of \d{2}:\d{2}\.$/)
+    expect(screen.queryByTestId('umbrella-error')).toBeNull()
+    expect(screen.getByTestId('umbrella-result')).toBeInTheDocument()
+    expect((screen.getAllByTestId('row-choice')[0] as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByTestId('bar-words')).toHaveValue('Keep the tags')
+  })
+
+  it('with no result yet the error still takes the place of the page', async () => {
+    m.getUmbrellaResult.mockRejectedValue(new HttpError(500, 'boom', {}))
+    m.getUmbrellaLog.mockResolvedValue(logOf())
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/r/test/x']}><Routes><Route path="/r/:repo/x" element={<AutonomousPage n={UMBRELLA} />} /></Routes></MemoryRouter></QueryClientProvider>)
+    expect(await screen.findByTestId('umbrella-error')).toBeInTheDocument()
+    expect(screen.queryByTestId('autonomous-page')).toBeNull()
+  })
+
+  it('above 30 chosen rows the button is off and says "Choose up to 30"; 30 are fine', async () => {
+    const base = resultOf('some_not_met')
+    const many = { ...base, not_met: Array.from({ length: 31 }, (_, i) => ({ id: `promise:P${i}`, text: `Promise ${i}`, state: 'not_met' as const, why: 'red', tried: [] as number[] })) }
+    setup('some_not_met', many)
+    await screen.findByTestId('umbrella-result')
+    const boxes = screen.getAllByTestId('row-choice')
+    expect(boxes.length).toBeGreaterThanOrEqual(31)
+    for (const b of boxes.slice(0, 30)) fireEvent.click(b)
+    expect(screen.getByTestId('bar-main')).toBeEnabled()
+    expect(screen.queryByTestId('bar-too-many')).toBeNull()
+    fireEvent.click(boxes[30])
+    expect(screen.getByTestId('bar-main')).toBeDisabled()
+    expect(screen.getByTestId('bar-too-many')).toHaveTextContent('Choose up to 30')
+    expect(screen.getByTestId('bar-main')).toHaveAttribute('aria-describedby', 'bar-too-many')
+  })
+
+  it('an umbrella on hold says so and shows no spinner', async () => {
+    setup('running', { ...resultOf('running'), on_hold: true, now: 'On hold: move it to Ready to go on' })
+    expect(await screen.findByTestId('umbrella-now')).toHaveTextContent('On hold: move it to Ready to go on')
+    expect(screen.getByTestId('umbrella-now').querySelector('.animate-spin')).toBeNull()
   })
 })

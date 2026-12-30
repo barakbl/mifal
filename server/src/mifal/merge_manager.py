@@ -1388,6 +1388,25 @@ def _ts(value: str | None) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def gave_up(engine: Engine, number: int, after: str | None) -> str | None:
+    """Why the merge line will not merge this PR any more by itself (#1571), else None. Needs a stored `merge_failed` or
+    `sha_mismatch` outcome that is not older than `after` (the end of the run), no stage that is running, and no automatic
+    retry still to come (a restart or a GitHub error is tried once more for each head)."""
+    detail = outcome_details(engine).get(number)
+    if detail is None or detail.get("outcome") not in ("merge_failed", "sha_mismatch"):
+        return None
+    since, at = _ts(after), _ts(detail.get("at"))
+    if since is not None and (at is None or at < since):
+        return None
+    rec = stage_records(engine).get(number) or {}
+    if rec.get("status") == "running":
+        return None
+    head = rec.get("head")
+    if rec.get("cause") in ("restart", "github") and rec.get("auto_retried_head") != head:
+        return None
+    return str(rec.get("summary") or rec.get("detail") or detail.get("detail") or "the merge failed")[:300]
+
+
 def _retry_reason(hub: GitHub, previous: dict[str, Any], head: str, source: str) -> tuple[str | None, str | None]:
     """A stage failed on this PR head. (the name of the stage's first step when it is started again, None) or (None,
     why it is not). A per-task retry always runs; a green rerun of the checks (the failure was `checks` or `timeout`)

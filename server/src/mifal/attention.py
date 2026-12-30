@@ -221,8 +221,11 @@ def _ticket_items(ctx: RepoContext, name: str, grouped: set[tuple[str, str, int]
                 out.append(question)
         elif is_failed_or_interrupted(status) and (ctx.id, run.ticket, run.seq) in grouped:
             continue  # one card says it for all the agents that were stopped together
-        elif (status == "failed" and never_asks and run.kind == "issue" and run.error_reason not in never_ask.KEPT
-              and integration.umbrella_of_sub(ctx.engine, number) is not None):
+        elif (is_failed_or_interrupted(status) and never_asks and run.kind in ("review", "feedback")
+              and integration.umbrella_of_sub(ctx.engine, number) is None):
+            continue  # #1571: the umbrella's own gate and fix runs: `waits_for_owner` says what it waits for, the gate goes on without them
+        elif (status == "failed" and never_asks and never_ask.is_merge_line_run(run.kind, run.feedback_kind)
+              and run.error_reason not in never_ask.KEPT and integration.umbrella_of_sub(ctx.engine, number) is not None):
             continue  # a ticket of an autonomous umbrella: a second try follows, then it is set aside (no card, not "Failed"); the rest keeps its card
         elif is_failed_or_interrupted(status):
             what = "failed" if status == "failed" else "was interrupted and not resumed"
@@ -234,10 +237,14 @@ def _ticket_items(ctx: RepoContext, name: str, grouped: set[tuple[str, str, int]
                 summary=f"Run {run.seq} {what}" + (f": {reason}" if reason else ""),
                 action="retry_run", link=run_link, **base,
             ))
+        elif status == "succeeded" and run.pr_number is not None and never_asks and integration.umbrella_of_sub(ctx.engine, number) is None:
+            continue  # #1571: an autonomous umbrella's own PR is the final PR: `waits_for_owner` (the umbrella item) says what it waits for
         elif status == "succeeded" and run.pr_number is not None:
             bucket = view.classify(number, run.seq, run.pr_number, run.risk_json, issue.author, issue.workflow_id,
                                    run.risk_diff_json)
             _, stage = view.stage(number, run.seq)
+            if bucket == "merge_failed" and never_asks:
+                continue  # #1571: a ticket of an autonomous umbrella that can't merge gets one second try, then it is set aside
             if bucket == "merge_failed":
                 state = view.states.get(number)
                 n = stage.get("n") if stage else None
@@ -265,28 +272,15 @@ def _ticket_items(ctx: RepoContext, name: str, grouped: set[tuple[str, str, int]
 def _umbrella_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     """An integrated umbrella whose final stage is stuck waits for the owner (reset the fix rounds, or take over). So does an
     autonomous umbrella that reached its limit (#1529: nothing new starts) or whose contract can't open its tickets."""
-    from .runtime import umbrella_contract, umbrella_gate
+    from .runtime import umbrella_progress
 
     why: dict[int, tuple[str, str]] = {}  # umbrella -> (what changes the id, the text)
-    turn: set[int] = set()  # autonomous umbrellas whose gate ended: the owner's turn (#1532)
+    kinds: dict[int, str] = {}
     for n in integration.integrated_umbrellas(ctx.engine):
-        st = integration.state(ctx.engine, n)
-        if st.get("phase") == "stuck":
-            failure = str(st.get("failure") or "").strip()
-            why[n] = (failure, f"Umbrella #{n} is stuck" + (f": {failure}" if failure else ""))
-        elif st.get("autonomous") is True and st.get("phase") == "your_turn":
-            end = umbrella_gate.read(ctx.engine, n).get("end") or {}
-            why[n] = (str(end.get("at") or ""), f"Umbrella #{n} is ready for you: {end.get('summary') or 'the gate ended'}"
-                      + (" (the limit was reached)" if end.get("reason") == "limit" else ""))
-            turn.add(n)
-        elif st.get("autonomous") is True and st.get("phase") != "done":
-            lvl = umbrella_money.level(ctx.engine, n)
-            blocked = str(umbrella_contract.read(ctx.engine, n).get("blocked") or "").strip()
-            if lvl.name == "all" and lvl.limit:
-                text = f"Umbrella #{n} reached its limit: ${lvl.spent:.2f} of ${lvl.limit:g}. Nothing new starts"
-                why[n] = (f"limit{lvl.limit:g}", text)
-            elif blocked:
-                why[n] = (blocked, f"Umbrella #{n}: {blocked}")
+        wait = umbrella_progress.waits_for_owner(ctx.engine, n, integration.state(ctx.engine, n))  # one source with the board card (#1571)
+        if wait is not None:
+            why[n] = (wait.cause, wait.text)
+            kinds[n] = wait.kind
     if not why:
         return []
     with Session(ctx.engine) as s:
@@ -299,11 +293,12 @@ def _umbrella_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
             run = inspector.run_of(ctx.runtime, number) or run  # its page is its own run, not the latest gate review (#1535)
         wf = issue.workflow_id if issue is not None else None
         link = repo_link(ctx.id, f"/runs/{run.ticket}/{run.seq}") if run is not None else repo_link(ctx.id, f"/w/{wf}" if wf else "")
+        kind = kinds[number]
+        action = {"merge_failed": "retry_merge", "run_failed": "retry_run"}.get(kind, "open_board")
         out.append(AttentionItem(
-            id=_id("umbrella_turn" if number in turn else "umbrella_stuck", ctx.id, number, hashlib.sha1(cause.encode()).hexdigest()[:8]),
-            kind="umbrella_turn" if number in turn else "umbrella_stuck",
+            id=_id(kind, ctx.id, number, hashlib.sha1(cause.encode()).hexdigest()[:8]), kind=kind,  # type: ignore[arg-type]
             repo=ctx.id, repo_name=name, workflow=wf, issue_number=number, title=issue.title if issue is not None else "",
-            run_seq=run.seq if run is not None else None, summary=text, action="open_board", link=link,
+            run_seq=run.seq if run is not None else None, summary=text, action=action, link=link,  # type: ignore[arg-type]
         ))
     return out
 

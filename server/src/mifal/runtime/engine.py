@@ -2746,7 +2746,7 @@ class Runtime:
     async def retry_issue(
         self, number: int, mode: Literal["scratch", "resume"], from_seq: int | None = None,
         confirm_replace: bool = False, ask_replace: bool = True, replan_of: ReplanOf | None = None,
-        ok_texts: dict[str, str] | None = None,
+        ok_texts: dict[str, str] | None = None, cannot_merge: bool = False,
     ) -> RunSummary:
         """`from_seq` (resume only) resumes an earlier run instead of the latest, e.g. when the latest one is a mess
         a clean earlier one would not reproduce. The latest run must still be failed or cancelled."""
@@ -2757,7 +2757,7 @@ class Runtime:
             raise MoveRefused(
                 "run_active", f"#{number} is {latest.status}. It goes back to Ready on its own if it fails.",
             )
-        if not is_failed_or_cancelled(latest.status):
+        if not is_failed_or_cancelled(latest.status) and not (cannot_merge and mode == "scratch" and latest.status == "succeeded"):
             raise MoveRefused(
                 "not_failed", f"The latest run of #{number} is {latest.status}; only failed or cancelled runs can be retried",
             )

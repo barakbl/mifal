@@ -96,7 +96,7 @@ class ScriptCheckRunner:
         self._write_logs(req.step_dir, stdout, stderr, req.env)
         if timed_out:
             msg = f"timeout after {req.timeout_s}s"
-            return self._result("fail", f"Timed out after {req.timeout_s}s", proc.returncode, started, error=msg)
+            return self._result("fail", f"Timed out after {req.timeout_s}s", proc.returncode, started, error=msg).model_copy(update={"timed_out": True})
         parsed = parse_check_output(stdout.decode("utf-8", errors="replace"))
         if parsed is None:
             if _ARG_TOO_LONG in stderr.decode("utf-8", errors="replace"):

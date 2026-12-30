@@ -277,6 +277,9 @@ def left(rt: Any, umbrella: int, branch: str) -> str:
         latest = rt.index.latest_for_issue(n)
         if latest is not None and latest.status != "queued" and is_active(latest.status):
             return "busy"
+        if lvl.name == "all" and latest is not None and latest.status == "queued" and not latest.started_at:
+            held = True  # #1571: a second try that the limit holds waits for the money, though the first try cost some
+            continue
         started = lvl.costs.get(n, 0.0) > 0 or (latest is not None and bool(latest.started_at))
         if started or lvl.name not in ("work", "all") or (lvl.name == "work" and (n == contract_ticket or n in fix)):
             return "busy"

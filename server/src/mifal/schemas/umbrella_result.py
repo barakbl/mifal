@@ -88,6 +88,8 @@ class UmbrellaResult(BaseModel):
     phase: str
     #: the one line: the phase and what is happening
     now: str = ""
+    #: #1571: the umbrella is in Backlog and nothing new starts
+    on_hold: bool = False
     promises: ResultPromises | None = None
     expected_usd: float | None = None
     started_at: str | None = None

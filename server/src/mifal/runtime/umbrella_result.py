@@ -195,6 +195,7 @@ def result(rt: Any, number: int) -> dict[str, Any]:
     tickets = _tickets(rt, number, branch)
     return {
         "phase": str(st.get("phase") or ""), "now": umbrella_progress.now_text(rt, number, st, gate, branch),
+        "on_hold": umbrella_progress.on_hold_text(rt.engine, number, str(st.get("phase") or "")) is not None,
         "promises": umbrella_progress.promises(rt, number, st, gate, branch),
         "expected_usd": umbrella_progress.expected(rt, number, tickets, lvl.costs.get(number, 0.0)),
         **umbrella_progress.stamps(rt, number), "ended_at": end.get("at"), "failure": str(st.get("failure") or "")[-600:],
@@ -239,6 +240,7 @@ async def fix(rt: Any, number: int, rows: list[str], words: str) -> None:
                     raise _refuse(409, "unknown_row", f"there is no row {row}", "choose rows from the result")
             items: list[dict[str, Any]] = []
             retry: dict[int, int] = {}
+            restores: list[ContractRequest] = []
             for row in rows:
                 if row.startswith("aside:"):
                     retry[int(row.removeprefix("aside:"))] = int(aside[int(row.removeprefix("aside:"))].get("seq", 0))
@@ -250,7 +252,7 @@ async def fix(rt: Any, number: int, rows: list[str], words: str) -> None:
                         promises=[pid]))
                 elif row in requests:
                     r = requests[row]
-                    await _restore(rt, number, st, r)
+                    restores.append(r)
                     items.append(by_key.get(f"promise:{r.promise}") or umbrella_gate._problem(  # noqa: SLF001
                         f"promise:{r.promise}", "promise", f"{r.promise} is back as it was: {r.old_text}",
                         f"The change of the promise was taken back: it must be true as: {r.old_text}", promises=[r.promise]))
@@ -258,6 +260,7 @@ async def fix(rt: Any, number: int, rows: list[str], words: str) -> None:
                     items.append(umbrella_gate._problem(row, "decision", f"Decide: {decisions[row]['text'][:100]}", decisions[row]["text"]))  # noqa: SLF001
                 else:
                     items.append(by_key[row])
+            await _restore(rt, number, st, restores)  # all in one commit: a refused push leaves none of them half done (#1571)
             groups = await umbrella_gate.make_groups(rt, number, items, [], limit=umbrella_gate.MAX_TICKETS - (1 if words else 0))
             if words:
                 groups.append({"i": len(groups), "title": f"Gate: {words[:100]}", "body": words, "keys": [], "promises": []})
@@ -269,9 +272,13 @@ async def fix(rt: Any, number: int, rows: list[str], words: str) -> None:
         integration._set_phase(rt, number, st, phase)  # noqa: SLF001
 
 
-async def _restore(rt: Any, number: int, st: dict[str, Any], r: ContractRequest) -> None:
-    """The old text of the promise and its old tests come back (one commit); the request stays as it was, marked `restored`."""
-    if r.restored:
+async def _restore(rt: Any, number: int, st: dict[str, Any], chosen: list[ContractRequest]) -> None:
+    """The old text of the promises and their old tests come back (one commit for all); each request stays as it was, marked
+    `restored`."""
+    from .. import autonomous  # late: it imports the runtime
+
+    todo = [r for r in chosen if not r.restored]
+    if not todo:
         return
     branch = str(st.get("branch") or integration.branch_name(number))
     await integration.refresh_worktree(rt, number, branch)
@@ -279,21 +286,25 @@ async def _restore(rt: Any, number: int, st: dict[str, Any], r: ContractRequest)
     text = umbrella_contract._disk(worktree, umbrella_contract.contract_path(number))  # noqa: SLF001
     if text is None:
         raise _refuse(409, "unknown_row", "the contract file is not in the worktree", "try again in a moment")
-    try:
-        text = umbrella_contract.replace_text(text, r.promise, r.old_text)
-    except umbrella_contract.ContractError as exc:
-        raise _refuse(409, "unknown_row", f"the old promise could not be put back ({exc.errors[0]})", "write the words of the old promise in your own words") from exc
+    files: dict[str, str | None] = {}
+    for r in todo:
+        try:
+            text = umbrella_contract.replace_text(text, r.promise, r.old_text)
+        except umbrella_contract.ContractError as exc:
+            raise _refuse(409, "unknown_row", f"the old promise could not be put back ({exc.errors[0]})", "write the words of the old promise in your own words") from exc
+        files.update(r.old_files)
+    ids = {r.id for r in todo}
 
     def mark(d: dict[str, Any]) -> None:
         for q in d.get("requests", []):
-            if q["id"] == r.id:
+            if q["id"] in ids:
                 q["restored"] = True
 
-    await umbrella_contract.commit_contract(
-        rt, number, branch, text, dict(r.old_files), f"Contract of #{number}: {r.promise} as it was before #{r.ticket}", mark)
-    from .. import autonomous  # late: it imports the runtime
-
-    autonomous.log_event(rt, number, "contract", f"Change of {r.promise} taken back by the owner: the old text is {r.old_text!r}", ticket=r.ticket)
+    message = f"Contract of #{number}: " + "; ".join(f"{r.promise} as it was before #{r.ticket}" for r in todo)
+    await umbrella_contract.commit_contract(rt, number, branch, text, files, message, mark)
+    for r in todo:  # the push is done: a log row that cannot be written must not fail the action
+        with contextlib.suppress(LookupError):
+            autonomous.log_event(rt, number, "contract", f"Change of {r.promise} taken back by the owner: the old text is {r.old_text!r}", ticket=r.ticket)
 
 
 # ------------------------------------------------------------------ drop
@@ -383,7 +394,8 @@ async def drop(rt: Any, number: int, promise_id: str) -> None:
                               "edit the test file by hand, or drop the others first")
             files[path] = cut
         sha = await umbrella_contract.commit_contract(rt, number, branch, new_text, files, f"Contract of #{number}: {promise_id} dropped by the owner")
-        autonomous.log_event(rt, number, "contract", f"{promise_id} dropped by the owner: {promise.text!r}. Its test {promise.check} was removed")
+        with contextlib.suppress(LookupError):  # the push is done: a log row that cannot be written must not fail the action
+            autonomous.log_event(rt, number, "contract", f"{promise_id} dropped by the owner: {promise.text!r}. Its test {promise.check} was removed")
         left = [p for p in end.get("problems", []) if p["key"] != f"promise:{promise_id}"]
         old = umbrella_contract.results_of(rt.engine, number, str(end.get("commit")))
         if old is not None:
@@ -431,7 +443,7 @@ async def approve(rt: Any, number: int) -> None:
             raise _refuse(409, "branch_moved", "the shared branch changed after the result", "wait for the new result")
 
         def go(d: dict[str, Any]) -> None:
-            d["approved"] = {"sha": head}
+            d["approved"] = {"sha": head, "at": umbrella_gate.now_iso()}
             d["end"]["problems"] = [p for p in d["end"].get("problems", []) if p.get("key") != GIVEN_BACK]
 
         umbrella_gate.update(rt.engine, number, go)
