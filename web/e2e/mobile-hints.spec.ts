@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { card, wp } from './helpers'
+import { card, ensureInBacklog, wp } from './helpers'
 
 // Hints on a phone (#731, docs/navigation.md "Hints on a phone"): a tap on a card or link opens it, even on a label chip;
 // a long-press on a badge or chip shows its hint and does not open the card. Issue #4 (mobile project's own) carries a label.
@@ -19,7 +19,8 @@ for (const scheme of ['light', 'dark'] as const) {
   test.describe(`hints on a phone, ${scheme}`, () => {
     test.use({ colorScheme: scheme })
 
-    test('a tap on a label chip opens the card', async ({ page }) => {
+    test('a tap on a label chip opens the card', async ({ page, request }) => {
+      await ensureInBacklog(request, 4)
       await page.goto(wp())
       const chip = card(page, 4).getByRole('list', { name: 'Labels' }).locator('[data-hint]').first()
       await chip.scrollIntoViewIfNeeded()
@@ -28,7 +29,8 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('hint-popover')).toHaveCount(0)
     })
 
-    test('a long-press on a label chip shows its hint and leaves the card closed', async ({ page }) => {
+    test('a long-press on a label chip shows its hint and leaves the card closed', async ({ page, request }) => {
+      await ensureInBacklog(request, 4)
       await page.goto(wp())
       const chip = card(page, 4).getByRole('list', { name: 'Labels' }).locator('[data-hint]').first()
       await chip.scrollIntoViewIfNeeded()

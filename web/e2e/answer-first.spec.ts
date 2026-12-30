@@ -7,6 +7,11 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 import { api, claimToBacklog, noHorizontalScroll, rp, setAutonomy } from './helpers'
 
+// a route handler that calls route.fetch() must not outlive the test ("route.fetch: Test ended")
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 const SIZES = [
   { name: '360', width: 360, height: 780 },
   { name: 'unfolded iPhone', width: 951, height: 669 },

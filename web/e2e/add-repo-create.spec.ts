@@ -11,6 +11,11 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 import { addRepoSurface, browseTo } from './add-repo-helpers'
 import type { AddJob, AddJobStep, AddJobStepId, GitHubOwners, GitHubRepoItem } from '../src/lib/api/types'
 
+// a route handler that calls route.fetch() must not outlive the test ("route.fetch: Test ended")
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 const SHOTS = process.env.MIFAL_SPEC_SHOTS_DIR || 'test-results/spec-shots'
 const VIEWPORTS = [{ name: '360', width: 360, height: 780 }, { name: 'desktop', width: 1280, height: 800 }] as const
 const THEMES = ['light', 'dark'] as const
