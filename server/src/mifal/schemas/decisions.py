@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from .common import RiskLevel
 
@@ -78,6 +78,18 @@ class Decision(BaseModel):
     note: str = ""  # e.g. "this workflow cannot ask"
     #: #1474: the question to ask about this decision (autonomy 1 and 2). Read from the Planner's answer, never stored or served
     ask: PlannerQuestion | None = Field(default=None, exclude=True)
+    #: #1580: the title was made from the question (the Planner sent none). Not a field: never stored, served or sent
+    _title_from_question: bool = PrivateAttr(default=False)
+
+    @property
+    def title_from_question(self) -> bool:
+        return self._title_from_question
+
+    def with_title_from_question(self, title: str) -> Decision:
+        """A copy with `title`, made from this decision's question."""
+        copy = self.model_copy(update={"title": title})
+        copy._title_from_question = True
+        return copy
 
 
 class DecisionChange(BaseModel):

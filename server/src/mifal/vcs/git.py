@@ -370,6 +370,17 @@ class GitCli:
         lines = proc.stdout.splitlines()[1:]  # the first line is the tree id; then the conflicted names
         return [line for line in lines if line.strip()]
 
+    def merged_tree(self, a: str, b: str, cwd: Path | None = None) -> tuple[str, list[str]]:
+        """The tree a merge of `b` into `a` gives, and the files it conflicts in (`git merge-tree --write-tree`: the tree
+        has the conflict markers of those files; nothing is written to the work tree or the index)."""
+        proc = self._run(["merge-tree", "--write-tree", "--name-only", "--no-messages", a, b], cwd=cwd, check=False)
+        if proc.returncode not in (0, 1):
+            raise GitError(f"`git merge-tree {a} {b}` failed ({proc.returncode}): {proc.stderr.strip()[-300:]}")
+        lines = proc.stdout.splitlines()
+        if not lines or not _SHA.fullmatch(lines[0].strip()):
+            raise GitError(f"`git merge-tree {a} {b}` printed no tree id: {proc.stdout.strip()[:200]!r}")
+        return lines[0].strip(), [line for line in lines[1:] if line.strip()]
+
     def commit_time(self, ref: str, cwd: Path | None = None) -> int:
         """The committer time of `ref` in Unix seconds."""
         out = self._out(["show", "-s", "--format=%ct", f"{ref}^{{commit}}"], cwd=cwd).strip()

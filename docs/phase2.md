@@ -292,7 +292,9 @@ wait). Pause state persists in `settings.runtime_paused`.
    whose last verdict asked for changes run again. A reviewer that approved ends `skipped` with the summary "Approved
    in round N" (`approved_round` on the step; the run page and the status comment show "Approved in round N (not
    re-run)") and the join counts it as approved, unless the fix's diff since that review (`reviewed_sha`) touches a
-   file under the reviewer's own `paths`. A reviewer without `paths` that approved is never re-run. "Rerun reviews"
+   file under the reviewer's own `paths`. A reviewer without `paths` that approved is re-run only after a big fix (more
+   than 150 added and removed lines since `reviewed_sha`, without tests, docs and what a merge of the base branch
+   brought in) or when the acceptance criteria changed since its approval (#1580; its step says "Runs again: …"). "Rerun reviews"
    (a `review` run) always runs every reviewer. (2) A failed join whose findings are should-fix only takes exactly one
    fix round (`soft_fix[join]` in `run.json`): the Coder, the checks and the re-review; then the run delivers and the
    PR lists the remaining should-fix items under "Open review findings" (the End step's summary ends with

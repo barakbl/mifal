@@ -220,6 +220,7 @@ from . import (
 )
 from ..risk_diff import effective as risk_effective
 from .in_flight import overlap_line  # noqa: F401 - re-exported: the plan and the PR body use it
+from . import kept_approval
 from .issue_watch import criteria_of, diff_issue, overlap_choice, render_change_md
 from .not_done import (
     MAYBE_MISSING, NOTHING_FIXED, detect as detect_not_done, needs_diff, not_done_choice, nothing_fixed, set_issue_link,
@@ -227,6 +228,7 @@ from .not_done import (
 from .redact import Redactor, allowed_values, project_redactor
 from ..util import atomic_write, utc_now_iso
 from .roles import (
+    ASK_WITHOUT_QUESTIONS,
     EXPLORER_SCHEMA,
     CHECKER_TOOLS,
     DIAGNOSIS_MIN,
@@ -247,6 +249,7 @@ from .roles import (
     is_stub,
     is_write_role,
     merge_findings,
+    normalize_decisions,
     normalize_planner,
     parse_questions,
     planner_schema,
@@ -3956,30 +3959,32 @@ class RunExecutor(StepTimeMixin):
                 return target
         return None
 
-    async def _kept_approval(self, step: StepRecord, node: AgentNode) -> StepRecord | None:
-        """The earlier step whose approval stands in this fix round, or None when the reviewer must run.
+    async def _kept_approval(self, step: StepRecord, node: AgentNode) -> tuple[StepRecord | None, str]:
+        """(the earlier step whose approval stands in this fix round, why the reviewer runs again).
 
-        A reviewer that approved is not run again unless the fix touched a file under its own `paths`.
+        (None, "") when the reviewer must run for another reason or no approval exists. A reviewer that approved is not run
+        again unless the fix touched a file under its own `paths`. A reviewer without `paths` runs again when the fix is
+        big or the acceptance criteria changed since its approval (#1580).
         Off for "Rerun reviews" and for a join with `lean_review_rounds` off.
         """
         if self.record.kind == "review":
-            return None
+            return None, ""
         join = self._join_after(step.node_id)
         if join is None or not join.lean_review_rounds:
-            return None
+            return None, ""
         earlier = [s for s in self.record.steps if s.node_id == step.node_id and s.index < step.index]
         if not earlier:
-            return None
+            return None, ""
         last = max(earlier, key=lambda s: s.index)
         approved = (last.status == "succeeded" and last.verdict == "approve") or (
             last.status == "skipped" and last.approved_round is not None
         )
         if not approved:
-            return None
+            return None, ""
+        git = self.env.ports.git
         if node.paths:
-            git = self.env.ports.git
             if not last.reviewed_sha or git is None:
-                return None
+                return None, ""
             try:
                 base = self.record.base_sha
                 if last.reviewed_base and base and last.reviewed_base != base:
@@ -3993,10 +3998,25 @@ class RunExecutor(StepTimeMixin):
                     stat = list(await asyncio.to_thread(git.diff_stat, self.worktree, last.reviewed_sha, "HEAD"))
             except Exception as exc:  # noqa: BLE001 - cannot tell what the fix touched: run the reviewer
                 log.warning("could not read the fix's diff stat: %s", exc)
-                return None
+                return None, ""
             if any(matches_paths(name, node.paths) for name, _, _ in stat):
-                return None
-        return last
+                return None, ""
+            return last, ""
+        rnd = last.approved_round or last.attempt
+        if last.reviewed_criteria is not None and self._issue is not None and last.reviewed_criteria != kept_approval.criteria_key(self._issue.body or ""):
+            return None, f"the acceptance criteria changed since round {rnd}"
+        if last.reviewed_sha and git is not None:
+            r = self.record
+            try:
+                lines = await asyncio.to_thread(
+                    kept_approval.lines_since, git, self.worktree, last.reviewed_sha, r.base_branch, r.base_sha,
+                )
+            except Exception as exc:  # noqa: BLE001 - cannot tell how big the fix is: run the reviewer
+                log.warning("could not count the lines of the fix: %s", exc)
+                return None, f"the size of the fix since round {rnd} could not be read"
+            if lines > kept_approval.REREVIEW_LINES:
+                return None, f"{lines} lines changed since round {rnd}"
+        return last, ""
 
     async def _run_agent(self, step: StepRecord, node: AgentNode) -> Outcome:
         gate = self._gates.get(step.id)
@@ -4094,6 +4114,7 @@ class RunExecutor(StepTimeMixin):
             raise RunFailure("step_error", f"Agent file {node.agent} not found", step.id)
         role = resolve_role(node, self.workflow, meta)
         step.role = role
+        runs_again = ""  # #1580: why a reviewer with an earlier approval runs again
         boost_mode = self._planner_boost_mode(step) if role == "planner" else "off"  # before the model is set
         step.model = node.model or (meta.model if meta else None) or env.settings.default_model
         step.effort = resolve_effort(node.effort, meta, env.settings.default_effort, step.model)  # type: ignore[assignment]
@@ -4134,18 +4155,23 @@ class RunExecutor(StepTimeMixin):
                     self._skipped.add(step.id)
                     self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
                     return "done"
-            kept = await self._kept_approval(step, node)
+            kept, runs_again = await self._kept_approval(step, node)
             if kept is not None:
                 rnd = kept.approved_round or kept.attempt
                 step.summary = f"Approved in round {rnd}"
                 step.approved_round = rnd
                 step.reviewed_sha = kept.reviewed_sha
                 step.reviewed_base = kept.reviewed_base
+                step.reviewed_criteria = kept.reviewed_criteria
                 self._skipped.add(step.id)
                 self._event("info", f"{step.node_name}: {step.summary} (not re-run)", step=step.id)
                 return "done"
             step.reviewed_sha = await self._step_head()
             step.reviewed_base = self.record.base_sha
+            step.reviewed_criteria = kept_approval.criteria_key(self._issue.body or "") if self._issue is not None else None
+            if runs_again:  # #1580: an earlier approval no longer covers the code; the step says why it runs
+                runs_again = step.summary = f"Runs again: {runs_again}"
+                self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
         reason, findings = self._upstream(step)
         if role == "coder":
             reason, findings = self._with_open_findings(step, reason, findings)
@@ -4307,6 +4333,8 @@ class RunExecutor(StepTimeMixin):
             step.files.verdict = VERDICT_JSON
             self.redactor.write_text(step_dir / OUTPUT_MD, render_verdict_md(verdict))
             step.summary = _verdict_summary(verdict)
+            if runs_again:  # #1580: the reason this reviewer ran again stays in front
+                step.summary = f"{runs_again} · {step.summary}"
         elif planner:
             outcome = await self._finish_planner(
                 step, step_dir, result, parsed, options or ["code"], max_research, brief=brief, role=role, meta=meta,
@@ -4399,7 +4427,9 @@ class RunExecutor(StepTimeMixin):
                 ticket_open=[t for t in self._ticket_questions() if t.pending] if "ask" in options else (),
             )
             if note:
-                self._event("info", f"{step.node_name}: {note}")
+                self._event("warning" if note == ASK_WITHOUT_QUESTIONS else "info", f"{step.node_name}: {note}")
+            if dropped := len(parsed.decisions) - len(normalize_decisions(parsed.decisions)):
+                self._event("warning", f"{step.node_name}: {dropped} decision(s) of the plan were dropped")
             if plan.next == "ask" and brief is not None:
                 plan = await self._repair_questions(step, plan, result, brief, role, meta)
             plan = apply_override(

@@ -28,6 +28,7 @@ from ..schemas import (
 )
 from .depth import is_test_path, matches_paths
 from .finding_outcomes import normalise, review_order
+from .issue_watch import CRITERIA_HEADING
 from .in_flight import InFlight, overlap_line, render as render_in_flight
 from .paths import OUTPUT_MD, RESULT_JSON, VERDICT_JSON, RuntimePaths
 from .ports import GhIssueDetail, GhReviewComment, WorktreeState
@@ -1341,7 +1342,7 @@ def _cap(text: str, limit: int, note: str = "") -> str:
 
 
 #: the sections of a ticket that carry the contract: they are never cut (#1303)
-_KEEP_SECTION = re.compile(r"^(goal|layout|acceptance criteria|requirements|decisions|decided\b.*|flows this ticket wires)\s*$", re.I)
+_KEEP_SECTION = re.compile(rf"^(goal|layout|{CRITERIA_HEADING}|requirements|decisions|decided\b.*|flows this ticket wires)\s*$", re.I)
 _PICTURE_LINK = re.compile(r"\[[^\]\n]*\]\([^)\n]*\)")
 
 

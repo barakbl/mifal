@@ -588,7 +588,7 @@ def test_planner_ask_without_questions_codes(tmp_path):
         rec = h.record(n)
         assert rec.status == "succeeded" and steps(rec, "Planner")[0].outcome == "done"
         assert not steps(rec, "Planner questions")
-        assert any("without questions" in e["message"] for e in h.events(n) if e["type"] == "info")
+        assert any("without questions" in e["message"] for e in h.events(n) if e["type"] == "warning")  # #1580
         await h.rt.stop()
 
     run(main())

@@ -14,7 +14,7 @@ from mifal.initialize import OLD_AGENT_SEED_HASHES, refresh_seed_agents
 from mifal.runtime.brief import HANDOFF_REQUEST
 from mifal.runtime.roles import MAX_DECISIONS, normalize_decisions, normalize_planner, planner_schema
 from mifal.runtime.where_to_look import parse_handoff
-from mifal.schemas import Decision, DecisionChange, Handoff, PlannerOutput, Risk
+from mifal.schemas import Decision, DecisionChange, Handoff, PlannerOutput, PlannerQuestion, Risk
 
 
 def run(coro):
@@ -38,13 +38,36 @@ def test_schema_accepts_a_list_an_empty_list_and_a_missing_one():
 
 def test_normalize_drops_stubs_and_empty_entries_and_trims():
     items = [
-        dec("a", title="  Retry   of POST  "), dec("b", title=""), dec("c", choice="placeholder"), dec("d", choice="TBD"),
+        dec("a", title="  Retry   of POST  "), dec("b", title="", choice=""), dec("c", choice="placeholder"), dec("d", choice="TBD"),
         dec("e", alternatives=["1", "", "2", "3", "4"], reason="n/a"),
     ]
     got = normalize_decisions(items)
     assert [d.id for d in got] == ["a", "e"]
     assert got[0].title == "Retry of POST"
     assert got[1].alternatives == ["1", "2", "3"] and got[1].reason == ""
+
+
+def test_a_decision_without_a_title_gets_one_from_what_it_has():
+    """#1580: the title comes from the question, else the old question text, else the choice, as one line."""
+    ask = PlannerQuestion(question="Which\n  transport should it use?", options=[])
+    long_choice = "Use a very long choice " * 20
+    got = normalize_decisions([
+        dec("a", title="", ask=ask), dec("b", title="", question="The ticket's own text"), dec("c", title="", choice="  Plain\ntext "),
+        dec("d", title="placeholder", choice=long_choice), dec("e", title="", ask=PlannerQuestion(question="  ")),
+    ])
+    assert [d.title for d in got][:3] == ["Which transport should it use?", "The ticket's own text", "Plain text"]
+    assert len(got[3].title) <= 120 and got[3].title.startswith("Use a very long choice") and got[3].title.endswith("…")
+    assert got[4].title == "Choice e"  # an empty question is no title
+    assert all("\n" not in d.title for d in got)
+    assert [d.title_from_question for d in got] == [True, False, False, False, False]
+    assert "title_from_question" not in got[0].model_dump() and "title_from_question" not in Decision.model_json_schema()["properties"]
+
+
+def test_the_planner_schema_requires_title_and_choice_for_a_decision():
+    for options in (["code"], ["code", "ask"]):
+        item = planner_schema(options, 3)["properties"]["decisions"]["items"]
+        assert {"title", "choice"} <= set(item["required"]) and {"title", "choice"} <= set(item["properties"]), options
+        assert ("ask" in item["properties"]) == ("ask" in options)
 
 
 def test_normalize_makes_ids_unique_and_caps_the_list():

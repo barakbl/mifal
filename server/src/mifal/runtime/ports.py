@@ -507,6 +507,10 @@ class Git(Protocol):
         """The files a merge of `b` into `a` would conflict in (`git merge-tree`; nothing is written to the tree)."""
         ...
 
+    def merged_tree(self, a: str, b: str, cwd: Path | None = None) -> tuple[str, list[str]]:
+        """(the tree id of a merge of `b` into `a`, the files it conflicts in) (`git merge-tree`; read only)."""
+        ...
+
     def commit_time(self, ref: str, cwd: Path | None = None) -> int:
         """The committer time of `ref` in Unix seconds; GitError when `ref` is unknown."""
         ...
