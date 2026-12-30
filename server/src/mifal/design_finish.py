@@ -1298,7 +1298,7 @@ CARRY_INTRO = "Not decided in the design review: address them in the implementat
 _CARRY_MARK = re.compile(r"\s*<!-- mifal:carry ([0-9a-f]{8}) -->\s*$")
 
 
-def _one_line(text: str) -> str:
+def _flat(text: str) -> str:
     return " ".join(text.split())
 
 
@@ -1309,7 +1309,7 @@ def _carry_hash(text: str) -> str:
 def carry_item(finding: str, *, address: bool = False) -> str:
     """The text of a line mifal writes for a carried finding, marked (`<!-- mifal:carry <hash of the text> -->`) so a later
     run removes its own lines and nothing the owner wrote. A line the owner edited no longer matches its hash and stays."""
-    text = _one_line(finding)
+    text = _flat(finding)
     return f"{'Address: ' if address else ''}{text} <!-- mifal:carry {_carry_hash(text)} -->"
 
 
@@ -1329,8 +1329,8 @@ def apply_carry(body: str, mine: list[str], current: tuple[str, ...] | list[str]
     into implementation`. mifal's own lines of an earlier call (marked, or equal to a finding in `current`, all that are
     carried now) are replaced, so the result is the same however often it runs. A line the owner wrote, in the criteria or in
     the section, stays."""
-    mine = [_one_line(c) for c in dict.fromkeys(mine) if c.strip()]
-    now = {_one_line(c) for c in current} | set(mine)
+    mine = [_flat(c) for c in dict.fromkeys(mine) if c.strip()]
+    now = {_flat(c) for c in current} | set(mine)
     lines = body.split("\n")
     head = next((i for i, ln in enumerate(lines) if ln.rstrip() == CARRY_HEADING), None)
     end = head
