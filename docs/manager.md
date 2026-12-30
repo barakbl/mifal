@@ -539,7 +539,7 @@ check work) and the evidence (steps, files, run links).
 * A ticket whose run waits for a person gives no *new* signal; a signal that already has a card stays. A cancelled run gives none.
   Circles expire: a review circle counts only while the reviewer's *latest* round still holds the repeated finding, an empty
   Coder round is dropped once a later Coder round made a commit, and a local check's time-outs are dropped once it passed.
-* *Standstill:* signature `standstill:<last merged PR>`. *Slow check:* `slow:<job>`; the times are recorded from now on, once per
+* *Standstill:* signature `standstill:line`, the same for every standstill (the number of the last merged PR changes with each merge, so a second standstill would never match the first one's fix and "did not come back" would be true for ever; the PR stays in `extra.last_pr` for the text). A cause takes a standstill signal only in the same stretch without a merge (same `first_at`) or while a ticket for it is open; a later stretch is a new episode, and after a merged fix it is a cause that "came back". A standstill that starts at the merge of the fix counts as after it. *Slow check:* `slow:<job>`; the times are recorded from now on, once per
   base commit, in the merge pass that already reads the checks (settings key `check_times`, 30 days, at most 400 commits; no extra
   GitHub call), so `slow_check` is blind for about the first 10 days.
 

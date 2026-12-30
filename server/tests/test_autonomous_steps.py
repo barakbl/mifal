@@ -625,3 +625,32 @@ def test_a_listed_chain_whose_later_command_is_red_on_its_own_test_still_fails(t
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+def test_a_failing_listed_test_is_not_hidden_by_a_rest_that_is_not_a_plain_chain(tmp_path):
+    import subprocess
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "pytest").write_text("#!/bin/sh\nexit 1\n")  # the listed test fails
+    (bin_dir / "npm").write_text("#!/bin/sh\nexit 0\n")  # the rest of the command passes
+    for stub in bin_dir.iterdir():
+        stub.chmod(0o755)
+    rest = local_tests.LocalPlan("everything", reason="the test command cannot be narrowed")
+    plan = local_tests.with_listed(rest, local_tests.ListMatch(["pytest tests/a.py"], ["a"], ["b"]), "pytest; npm test")
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
+    done = subprocess.run(["bash", "-c", plan.env_cmd], env=env, capture_output=True, text=True, timeout=60)
+    assert done.returncode != 0, plan.env_cmd
+    # a rest with a comment still closes its bracket
+    commented = local_tests.with_listed(local_tests.LocalPlan("narrowed", env_cmd="pytest # all\nnpm test"),
+                                        local_tests.ListMatch(["pytest tests/a.py"], ["a"], []), None)
+    assert subprocess.run(["bash", "-n", "-c", commented.env_cmd], capture_output=True).returncode == 0
+
+
+def test_a_plain_chain_after_the_listed_commands_stays_as_it_is_and_the_note_says_when_nothing_else_ran():
+    rest = local_tests.LocalPlan("everything", reason="the test command cannot be narrowed")
+    chain = local_tests.with_listed(rest, local_tests.ListMatch(["make unit"], ["a"], ["b"]), "a && b")
+    assert chain.env_cmd == "(make unit) && a && b"
+    nothing = local_tests.with_listed(rest, local_tests.ListMatch(["make unit"], ["a"], ["b"]), None)
+    assert nothing.env_cmd == "(make unit)" and "the rest runs everything" not in nothing.note
+    assert "no other test ran: the repo has no test command" in nothing.note
