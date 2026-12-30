@@ -163,7 +163,8 @@ function carried(f: WizardForm, from: RepeatFrom, tickets: number, looks: number
     ...(from.source ? { source: from.source } : {}),
     ...(from.other_explanations ? { other_explanations: from.other_explanations } : {}),
     main_measure: id,
-    side_measures: own.length > 0 ? own : sideMeasuresFor(id),
+    // The default only when taking out the new main measure emptied a list that had something: an empty list stays empty.
+    side_measures: own.length > 0 || from.side_measures.length === 0 ? own : sideMeasuresFor(id),
     looks: from.tickets === tickets && from.looks.length > 0 ? from.looks : looks,
   }
 }

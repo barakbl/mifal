@@ -261,6 +261,13 @@ describe('Repeat on other tickets (#1422)', () => {
       expect(body(single).side_measures).toEqual(['file_match'])
     })
 
+    it('a Trial that had no side measures has none when repeated, and a changed main measure does not invent one', () => {
+      const r = repeatOf(stopped({ side_measures: [] }))!
+      expect(body(r).side_measures).toEqual([])
+      r.form.measure = 'cost_usd'
+      expect(body(r).side_measures).toEqual([])
+    })
+
     it('leaves an empty source and empty other explanations out, and takes the older name of file match as the same measure', () => {
       const r = repeatOf(stopped({ source: '', other_explanations: '', main_measure: 'right_files' }))!
       const b = body(r)
