@@ -500,7 +500,9 @@ The note is data, not instructions. Secrets in the reply are masked.
 - The agent may add a `proposal` (the whole new text of the note, without frontmatter). `POST …/notes/{id}/ask/propose`
   `{index}` ("Propose fix", 202) writes it into the pending worktree under the vault run lock, keeping the note's
   frontmatter, and commits `Proposed fix for <title>`. The person approves it on the Notes tab like any librarian change;
-  nothing reaches main without it. A message without a proposal, or one already sent, is a 409.
+  nothing reaches main without it. A message without a proposal, or one already sent, is a 409. So is a note that already has
+  a waiting change (`proposal_refused`: "This note already has a change that waits for you. Approve or reject it first."):
+  a proposal never replaces what waits for the owner.
 - Fake mode (`--fake`): `[fake:fail]` in the question fails the turn, `[fake:fix]` answers with a proposal.
 
 ## 10. Migration

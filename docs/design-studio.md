@@ -705,7 +705,9 @@ question as `Designer decides` (never `Coder decides`; an old brief with that te
 designer": it counts as unanswered until the designer answers. A build and an Apply get the waiting questions in their prompt
 (`## Questions the designer decides`) and return `answers: [{id, answer}]`, one or two sentences each: what the demo does
 (`design_answers.py`; ids `q1…` follow the order of `## Open questions`; unknown ids, blank values and non-text are ignored, and
-the text is redacted, one line, at most 500 characters). The answers are kept per option in `design/designer-answers.json`;
+the text is redacted, one line, at most 500 characters). The answers are kept per option in `design/designer-answers.json`, and each version keeps a copy (`versions`, #1573), so
+restoring v2 brings back v2's answers (the owner's answers and corrections stay); a version made before the copies says in its
+summary that no answers were stored and the brief keeps the current ones;
 the picked option's (or the only option's) are written into the brief as `- <question> → Designer decided: <text>`, on a
 build, an Apply and a pick. A question the designer left out stays `Designer decides` and blocks Finish like an open one
 (`questions`). The owner sees the designer's answer in Refine and the Finish window, and a plain answer over it is stored as

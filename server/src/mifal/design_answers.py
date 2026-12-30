@@ -2,9 +2,11 @@
 
 "Skip questions" saves `Designer decides` under `## Answers`. A build or an Apply gets those questions and answers each one
 in a sentence or two: what the demo does. The answers are kept per option in `design/designer-answers.json`
-(`{"constraints": {question: constraint}, "answers": {option: {question: text}}}`) and the picked option's are written into
-the brief as `Designer decided: <text>`. The owner's answer always wins: `merge` only touches questions that are still
-waiting (`Designer decides`) or carry an earlier designer answer, never an owner answer, a correction or `Coder decides`."""
+(`{"constraints": {question: constraint}, "answers": {option: {question: text}}, "versions": {"<option>/<version>": {question: text}}}`)
+and the picked option's are written into the brief as `Designer decided: <text>`. The owner's answer always wins: `merge` only touches questions that are still
+waiting (`Designer decides`) or carry an earlier designer answer, never an owner answer, a correction or `Coder decides`.
+Each version also keeps a copy of its option's answers (`versions`), so restoring an old version brings back its answers (#1573);
+a version from before the copy has none."""
 
 from __future__ import annotations
 
@@ -67,10 +69,12 @@ def answer_lines(markdown: str) -> list[str]:
 def read(design: Path) -> dict[str, Any]:
     data = ds.read_json(design / ds.DESIGNER_ANSWERS_JSON, {})
     if not isinstance(data, dict):
-        return {"constraints": {}, "answers": {}}
+        return {"constraints": {}, "answers": {}, "versions": {}}
     answers = data.get("answers")
     constraints = data.get("constraints")
+    versions = data.get("versions")
     return {
+        "versions": {k: v for k, v in versions.items() if isinstance(v, dict)} if isinstance(versions, dict) else {},
         "constraints": constraints if isinstance(constraints, dict) else {},
         "answers": {k: v for k, v in answers.items() if isinstance(v, dict)} if isinstance(answers, dict) else {},
     }
@@ -106,6 +110,24 @@ def store(design: Path, option: str, found: dict[str, str], *, replace: bool) ->
     mine.update(found)
     data["answers"][option] = mine
     ds.write_json(design / ds.DESIGNER_ANSWERS_JSON, data)
+
+
+def keep(design: Path, option: str, version: str) -> None:
+    """Copy the option's answers as they are now to the version that was just made (also when there are none)."""
+    data = read(design)
+    data["versions"][f"{option}/{version}"] = dict(data["answers"].get(option, {}))
+    ds.write_json(design / ds.DESIGNER_ANSWERS_JSON, data)
+
+
+def bring_back(design: Path, option: str, version: str) -> bool:
+    """The option's answers become the copy kept with `version`. False (nothing changed) for a version with no copy."""
+    data = read(design)
+    copy = data["versions"].get(f"{option}/{version}")
+    if copy is None:
+        return False
+    data["answers"][option] = dict(copy)
+    ds.write_json(design / ds.DESIGNER_ANSWERS_JSON, data)
+    return True
 
 
 def remember_constraint(design: Path, question: str, constraint: str) -> None:
