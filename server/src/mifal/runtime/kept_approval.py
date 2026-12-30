@@ -7,21 +7,27 @@ acceptance criteria changed after the approval."""
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .depth import is_test_path
 from .issue_watch import criteria_of
 from .local_tests import is_doc
-from .not_done import is_test_or_doc
 from .ports import Git
 
 #: more changed lines than this since the reviewed commit: the approval does not stand (one number, no setting)
 REREVIEW_LINES = 150
 
 
+#: doc files without a suffix. Not `not_done.is_test_or_doc`: its name prefix match also takes `history.py` or `HistoryDrawer.tsx`
+_DOC_FILES = {"README", "CHANGELOG", "CONTRIBUTING", "HISTORY", "LICENSE", "NOTICE"}
+
+
 def counted(path: str) -> bool:
     """A file whose lines count: not a test file, not documentation."""
-    return not (is_test_or_doc(path) or is_doc(path) or is_test_path(path))
+    p = PurePosixPath(path.strip().lstrip("./"))
+    if p.name.upper() in _DOC_FILES or p.name == "conftest.py" or "e2e" in p.parts[:-1]:
+        return False
+    return not (is_doc(p.as_posix()) or is_test_path(p.as_posix()))
 
 
 def criteria_key(body: str) -> str:

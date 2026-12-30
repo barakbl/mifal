@@ -62,7 +62,11 @@ class Repo:
 def test_the_limit_is_one_number_and_tests_and_docs_do_not_count():
     assert REREVIEW_LINES == 150
     assert counted("server/src/mifal/a.py") and counted("web/src/App.tsx")
-    for path in ("server/tests/test_a.py", "web/src/a.test.tsx", "docs/workflows.md", "README.md", "notes.txt", "web/e2e/a.spec.ts"):
+    # a name that only starts like a doc file is source
+    for path in ("web/src/features/toggles/HistoryDrawer.tsx", "src/history.py", "src/notices.ts", "src/license_check.py"):
+        assert counted(path), path
+    for path in ("server/tests/test_a.py", "web/src/a.test.tsx", "docs/workflows.md", "README.md", "notes.txt", "web/e2e/a.spec.ts",
+                 "CHANGELOG", "sub/LICENSE", "server/tests/conftest.py"):
         assert not counted(path), path
 
 
