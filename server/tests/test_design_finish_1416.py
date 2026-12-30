@@ -477,3 +477,44 @@ def test_the_check_lists_each_thing_finish_refuses_and_finish_refuses_the_same(t
         await h.rt.stop()
 
     run(main())
+
+
+# -- #1573: what the owner wrote is not removed by Finish -----------------------------------------------------------
+
+CARRY_BODY = "## Goal\n\ng\n\n## Acceptance criteria\n\n- It works\n\n## Out of scope\n\n- Nothing\n\n<!-- mifal:requirements -->\n"
+
+
+def test_apply_carry_twice_is_the_same_and_keeps_the_owners_own_lines():
+    from mifal.design_finish import apply_carry
+
+    both = ["Rows jump", "Buttons are small"]
+    once = apply_carry(CARRY_BODY, both, both)
+    lines = once.replace("- It works\n", "- It works\n- Address: my own note\n").split("\n")
+    i = lines.index("## Carry into implementation")
+    lines[i + 1:i + 1] = ["", "My own paragraph."]
+    own = "\n".join(lines)
+    twice = apply_carry(own, ["Rows jump", "Buttons are small"], ["Rows jump", "Buttons are small"])
+    assert twice == apply_carry(twice, ["Rows jump", "Buttons are small"], ["Rows jump", "Buttons are small"])
+    assert "- Address: my own note" in twice
+    assert "My own paragraph." in twice
+    assert twice.count("Rows jump") == 2 and twice.count("Buttons are small") == 2  # the criterion and the section bullet
+
+
+def test_apply_carry_takes_a_moved_finding_out_and_leaves_an_unmarked_old_line_single():
+    from mifal.design_finish import apply_carry
+
+    old = CARRY_BODY.replace("- It works\n", "- It works\n- Address: Rows jump\n")  # a body from before the marks
+    again = apply_carry(old, ["Rows jump"], ["Rows jump"])
+    assert again.count("- Address: Rows jump") == 1
+    gone = apply_carry(again, [], ["Rows jump"])  # the finding now belongs to another ticket
+    assert "Rows jump" not in gone and "## Carry into implementation" not in gone
+
+
+def test_apply_carry_keeps_a_marked_line_the_owner_edited():
+    from mifal.design_finish import apply_carry
+
+    once = apply_carry(CARRY_BODY, ["Rows jump"], ["Rows jump"])
+    edited = once.replace("- Address: Rows jump", "- Address: Rows jump, but only on phones")
+    after = apply_carry(edited, ["Rows jump"], ["Rows jump"])
+    assert "Rows jump, but only on phones" in after
+    assert apply_carry(CARRY_BODY, [], []) == CARRY_BODY

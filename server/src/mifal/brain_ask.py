@@ -239,6 +239,8 @@ def propose(vault: brain.Vault, rel: str, body_md: str, why: str, note_title: st
     if re.match(r"\A---\s*\n", body):
         raise ProposalRefused("The proposed text must not carry its own frontmatter")
     wt = vault.ensure_pending()
+    if vault.git("diff", "--name-only", f"{brain.MAIN}...{brain.PENDING}", "--", rel).strip():
+        raise ProposalRefused("This note already has a change that waits for you. Approve or reject it first.")
     target = wt / rel
     try:
         current = target.read_text(encoding="utf-8")

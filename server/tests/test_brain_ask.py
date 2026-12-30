@@ -121,6 +121,21 @@ def test_propose_fix_goes_to_the_pending_diff_only(live: TestClient) -> None:  #
     assert again.status_code == 409 and again.json()["reason"] == "already_proposed"
 
 
+def test_a_second_proposal_does_not_replace_a_waiting_change(live: TestClient) -> None:  # noqa: F811
+    name = _seed(live)
+    nid = f"repos/{name}/gotchas/a"
+    vault = brain.Vault(brain.brain_dir(None))
+    _ask(live, nid, "Is it right? [fake:fix]")
+    assert live.post(f"{R}/brain/notes/{nid}/ask/propose", json={"index": 1}).status_code == 202
+    waiting = (vault.worktree / f"{nid}.md").read_text()
+    _ask(live, nid, "Again? [fake:fix]")
+    r = live.post(f"{R}/brain/notes/{nid}/ask/propose", json={"index": 3})
+    assert r.status_code == 409 and r.json()["reason"] == "proposal_refused"
+    assert "already has a change that waits for you" in r.json()["detail"]
+    assert (vault.worktree / f"{nid}.md").read_text() == waiting
+    assert live.get(f"{R}/brain/notes/{nid}/ask").json()["messages"][3]["proposed"] is not True
+
+
 def test_propose_needs_a_proposal(live: TestClient) -> None:  # noqa: F811
     nid = f"repos/{_seed(live)}/gotchas/a"
     _ask(live, nid, "plain")

@@ -1033,6 +1033,10 @@ class DesignBuilder:
                 dans.store(design, option, found, replace=kind == "build")
         except Exception:  # noqa: BLE001
             log.exception("design: the designer's answers of %s/%s could not be stored", option, version)
+        try:  # #1573: the version keeps its own copy, for a restore
+            dans.keep(design, option, version)
+        except Exception:  # noqa: BLE001
+            log.exception("design: the designer's answers of %s/%s could not be kept with the version", option, version)
         if kind == "build":
             plan = self._plan(design)
             cur = _current(plan)
@@ -1136,10 +1140,20 @@ class DesignBuilder:
             os.replace(stage, target)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
+        # #1573: the designer's answers of that version come back (the owner's answers and corrections stay). A version made
+        # before the copies existed has none: the brief keeps the current ones, and the summary says so.
+        summary = f"Restored from {version}"
+        brought = dans.bring_back(design, option, version)
+        if brought:
+            if self.studio.picked_option(design) == option:
+                self.studio.sync_answers(number, option)  # rewrites the brief and its snapshots: read the snapshot after it
+            dans.keep(design, option, new)
+        elif dans.for_option(design, option):
+            summary += f". No designer answers were stored for {version}: the brief keeps the current ones."
         snap = ds.brief_snapshot_file(design, option, version)
         brief_text = snap.read_text(encoding="utf-8") if snap is not None and snap.is_file() else self._brief_text(design)
         self._write_meta(design, option, new, {
-            "kind": "restore", "from": version, "job": None, "cost_usd": 0.0, "summary": f"Restored from {version}",
+            "kind": "restore", "from": version, "job": None, "cost_usd": 0.0, "summary": summary,
             "brief_sha": _sha(brief_text), "created_at": now_iso(),
         })
         self._write_snapshot(design, option, new, brief_text)

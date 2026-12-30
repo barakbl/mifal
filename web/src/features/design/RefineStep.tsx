@@ -210,7 +210,7 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
       <OpenQuestions number={number} optionStands={option !== ''} filter="refine" id="refine-questions" />
       <AssumptionsCard
         items={detail.data?.assumptions ?? []} editable={editable} busy={answerAssumption.isPending}
-        onAnswer={(id, body) => answerAssumption.mutate({ id, body })}
+        onAnswer={(id, body) => answerAssumption.mutateAsync({ id, body })}
       />
       {parked && (
         <div className="flex flex-wrap items-center gap-2" data-testid="review-load">

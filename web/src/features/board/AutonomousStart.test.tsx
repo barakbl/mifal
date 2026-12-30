@@ -68,6 +68,18 @@ describe('the choice', () => {
   })
 })
 
+describe('closing with a goal', () => {
+  it('Escape on the Tasks tab asks before it drops a goal typed in the Autonomous tab', async () => {
+    const user = userEvent.setup()
+    setup()
+    await goAutonomous(user)
+    await user.type(screen.getByTestId('auto-goal'), 'Notes can be moved')
+    await user.click(screen.getByTestId('ticket-mode-tasks'))
+    await user.keyboard('{Escape}')
+    expect(await screen.findByText('Discard this ticket?')).toBeInTheDocument()
+  })
+})
+
 describe('the start window', () => {
   it('shows the goal, the optional tickets, the limit and the checks, and the board', async () => {
     const user = userEvent.setup()

@@ -447,7 +447,7 @@ def ticket_body(
         brief_has_states = bool(screens)
     overrides = overrides or {}
     carry = [c for c in carry or [] if c.strip()]
-    acceptance = [*acceptance, *[f"Address: {c}" for c in carry]]
+    acceptance = [*acceptance, *[carry_item(c, address=True) for c in carry]]
     out = ["## Goal", "", goal.strip() or "See the design brief.", ""]
     if acceptance:
         out += ["## Acceptance criteria", "", *[f"- {a.strip()}" for a in acceptance if a.strip()], ""]
@@ -486,8 +486,8 @@ def ticket_body(
     if carry:
         out += [
             f"{CARRY_HEADING}", "",
-            "Not decided in the design review: address them in the implementation, or raise them in review.", "",
-            *[f"- {c}" for c in carry], "",
+            CARRY_INTRO, "",
+            *[f"- {carry_item(c)}" for c in carry], "",
         ]
     return "\n".join(out).rstrip() + "\n"
 
@@ -1294,32 +1294,86 @@ def repair_owners(
     return notes
 
 
-#: the lines that hold a finding carried into implementation (written by mifal from the owner of its requirement)
-_ADDRESS_LINE = re.compile(r"^- Address: .*\n?", re.M)
+CARRY_INTRO = "Not decided in the design review: address them in the implementation, or raise them in review."
+_CARRY_MARK = re.compile(r"\s*<!-- mifal:carry ([0-9a-f]{8}) -->\s*$")
 
 
-def apply_carry(body: str, mine: list[str]) -> str:
-    """The body with the carried findings in `mine` and no others: an `Address:` criterion each and the section `## Carry
-    into implementation`. What an earlier call wrote is replaced, so the result is the same however often it runs."""
-    body = _ADDRESS_LINE.sub("", body)
-    m = re.search(rf"^{re.escape(CARRY_HEADING)}[ \t]*$", body, re.M)
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _carry_hash(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]  # noqa: S324 - a tag, not a secret
+
+
+def carry_item(finding: str, *, address: bool = False) -> str:
+    """The text of a line mifal writes for a carried finding, marked (`<!-- mifal:carry <hash of the text> -->`) so a later
+    run removes its own lines and nothing the owner wrote. A line the owner edited no longer matches its hash and stays."""
+    text = _flat(finding)
+    return f"{'Address: ' if address else ''}{text} <!-- mifal:carry {_carry_hash(text)} -->"
+
+
+def _is_mine(line: str, current: set[str], in_section: bool) -> bool:
+    """Whether mifal wrote `line`: it carries its mark and the hash of its text, or (an older body, no mark) it equals the
+    line of a finding that is carried now."""
+    m = _CARRY_MARK.search(line)
     if m is not None:
-        nxt = re.search(r"^## |^<!-- mifal:", body[m.end():], re.M)
-        body = body[: m.start()] + (body[m.end() + nxt.start():] if nxt else "")
-    body = body.rstrip() + "\n"
-    mine = [c for c in dict.fromkeys(mine) if c.strip()]
-    if not mine:
+        text = line[: m.start()].strip().removeprefix("- ").removeprefix("Address: ").strip()
+        return _carry_hash(text) == m.group(1)
+    stripped = line.strip()
+    return any(stripped == f"- Address: {f}" or (in_section and stripped == f"- {f}") for f in current)
+
+
+def apply_carry(body: str, mine: list[str], current: tuple[str, ...] | list[str] = ()) -> str:
+    """The body with the carried findings in `mine` and no others: an `Address:` criterion each and the section `## Carry
+    into implementation`. mifal's own lines of an earlier call (marked, or equal to a finding in `current`, all that are
+    carried now) are replaced, so the result is the same however often it runs. A line the owner wrote, in the criteria or in
+    the section, stays."""
+    mine = [_flat(c) for c in dict.fromkeys(mine) if c.strip()]
+    now = {_flat(c) for c in current} | set(mine)
+    lines = body.split("\n")
+    head = next((i for i, ln in enumerate(lines) if ln.rstrip() == CARRY_HEADING), None)
+    end = head
+    if head is not None:
+        end = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ") or lines[i].startswith("<!-- mifal:")), len(lines))
+    removed = False
+    kept: list[str] = []
+    owner_section: list[str] = []
+    for i, ln in enumerate(lines):
+        inside = head is not None and end is not None and head < i < end
+        if head is not None and i == head:
+            continue
+        if _is_mine(ln, now, inside) or (inside and ln.strip() == CARRY_INTRO):
+            removed = True
+            continue
+        if inside:
+            owner_section.append(ln)
+        else:
+            kept.append(ln)
+    if not mine and not removed:
         return body
+    while owner_section and not owner_section[0].strip():
+        owner_section.pop(0)
+    while owner_section and not owner_section[-1].strip():
+        owner_section.pop()
+    text = "\n".join(kept).rstrip() + "\n"
     for c in mine:
-        body = add_acceptance(body, f"- Address: {' '.join(c.split())}")
-    section = [
-        CARRY_HEADING, "", "Not decided in the design review: address them in the implementation, or raise them in review.", "",
-        *[f"- {' '.join(c.split())}" for c in mine], "",
-    ]
-    marker = re.search(r"^<!-- mifal:(?:requirements|decisions|not-checked)\b", body, re.M)
+        text = add_acceptance(text, f"- {carry_item(c, address=True)}")
+    section: list[str] = []
+    if mine or owner_section:
+        section = [CARRY_HEADING, ""]
+        if mine:
+            section += [CARRY_INTRO, "", *[f"- {carry_item(c)}" for c in mine]]
+            if owner_section:
+                section.append("")
+        section += owner_section
+        section.append("")
+    if not section:
+        return text
+    marker = re.search(r"^<!-- mifal:(?:requirements|decisions|not-checked)\b", text, re.M)
     if marker is None:
-        return body.rstrip() + "\n\n" + "\n".join(section).rstrip() + "\n"
-    return body[: marker.start()] + "\n".join(section) + "\n" + body[marker.start():]
+        return text.rstrip() + "\n\n" + "\n".join(section).rstrip() + "\n"
+    return text[: marker.start()] + "\n".join(section) + "\n" + text[marker.start():]
 
 
 def flow_blockers(flows: list[Flow], tickets: list[Any], screen_names: list[str]) -> list[SplitBlocker]:
@@ -2054,7 +2108,7 @@ class DesignFinisher:
     def _apply_carry(self, c: _Ctx, tickets: list[Any]) -> None:
         """#1416: a carried finding is in one ticket only: the one that owns its requirement (else the one that would own it,
         else the first), as the `Address:` criterion and under `## Carry into implementation`."""
-        if not c.carry or not tickets:
+        if not tickets:
             return
         owner = {rid: t.key for t in tickets for rid in t.requirements}
         mine: dict[str, list[str]] = {t.key: [] for t in tickets}
@@ -2063,7 +2117,7 @@ class DesignFinisher:
             key = owner.get(rid) or self._would_own(c, tickets, rid) or tickets[0].key
             mine[key].append(text)
         for t in tickets:
-            t.body = apply_carry(t.body, mine[t.key])
+            t.body = apply_carry(t.body, mine[t.key], c.carry)
 
     def _own(
         self, c: _Ctx, drafts: list[SplitDraft], warnings: list[str] | None = None, notes: list[str] | None = None,

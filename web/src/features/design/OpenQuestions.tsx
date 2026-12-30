@@ -39,10 +39,20 @@ function QuestionRow({ index, question, answer, kind, isSurface, hasUi, built, s
 }) {
   const mode: Mode = kind === 'coder' ? (isSurface ? 'surface' : 'coder') : kind === 'owner' ? 'answered' : kind === 'open' ? (skipped ? 'skipped' : 'open') : kind
   const stored = kind === 'designer' || kind === 'corrected' ? decidedBody(answer ?? '') : kind === 'owner' ? answer ?? '' : ''
-  const [text, setText] = useState(stored || (mode === 'surface' ? suggestion : ''))
   const waiting = designerDecides(answer)
   const coder = coderDecides(answer)
-  const [constraint, setConstraint] = useState(waiting ?? coder ?? '')
+  const textBase = stored || (mode === 'surface' ? suggestion : '')
+  const constraintBase = waiting ?? coder ?? ''
+  const [text, setText] = useState(textBase)
+  const [constraint, setConstraint] = useState(constraintBase)
+  // The row keeps its place when an answer is saved (its key is the question), so what the other field holds stays. A field
+  // follows the saved value only while it still equals the last saved one: what was typed is never replaced.
+  const [base, setBase] = useState({ text: textBase, constraint: constraintBase })
+  if (base.text !== textBase || base.constraint !== constraintBase) {
+    if (text === base.text) setText(textBase)
+    if (constraint === base.constraint) setConstraint(constraintBase)
+    setBase({ text: textBase, constraint: constraintBase })
+  }
   const send = (who: 'coder' | 'designer' | 'text') => onSave({
     question, answer: who === 'text' ? text.trim() : '', coder_decides: who === 'coder', designer_decides: who === 'designer',
     constraint: who === 'text' ? '' : constraint.trim(),
@@ -150,7 +160,7 @@ export function OpenQuestions({ number, filter = 'all', id = 'open-questions', o
       <ul className="space-y-2">
         {questions.map((q) => (
           <QuestionRow
-            key={`${q.question}:${q.answer ?? ''}`} index={all.indexOf(q)} question={q.question} answer={q.answer} kind={q.kind}
+            key={q.question} index={all.indexOf(q)} question={q.question} answer={q.answer} kind={q.kind}
             isSurface={surface.includes(q.question)} hasUi={hasUi} built={built} suggestion={brief.data?.designer_answers?.[q.question] ?? ''}
             skipped={skipped.includes(q.question)}
             saving={save.isPending && savedQuestion === q.question}

@@ -2,7 +2,8 @@ import { act, renderHook } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from '@/lib/api/client'
+import { api, qk } from '@/lib/api/client'
+import { HttpError } from '@/lib/api/client/http'
 import { makeIdea } from '../fixtures'
 import { canShred, pickLine, SHRED_LINES } from './lib'
 import { useShred } from './useShred'
@@ -45,6 +46,7 @@ describe('useShred', () => {
     const [line, opts] = toastFn.mock.calls[0]
     expect(SHRED_LINES).toContain(line)
     expect(opts.duration).toBe(Infinity)
+    expect(opts.dismissible).toBe(false) // a swipe on a phone must not remove Undo
     expect(opts.description).toContain('Offline')
   })
 
@@ -100,6 +102,26 @@ describe('useShred', () => {
     await act(async () => { vi.advanceTimersByTime(MS) })
     expect(result.current.hidden.size).toBe(0)
     expect(toastFn.error).toHaveBeenCalledWith(expect.stringContaining('disk full'))
+  })
+
+  it('takes the note out of the loaded list at once, so a failed refresh cannot bring it back', async () => {
+    client.setQueryData(qk.ideas('widgets'), { ideas: [makeIdea(1), makeIdea(2)], starter_tags: [] })
+    const { result } = renderHook(() => useShred('widgets', MS), { wrapper })
+    act(() => { result.current.shred(makeIdea(1)) })
+    await act(async () => { vi.advanceTimersByTime(MS) })
+    const list = client.getQueryData<{ ideas: { id: number }[] }>(qk.ideas('widgets'))
+    expect(list?.ideas.map((i) => i.id)).toEqual([2])
+    expect(result.current.hidden.size).toBe(0)
+  })
+
+  it('a 404 means it is deleted already: no error, and the note is out of the list', async () => {
+    client.setQueryData(qk.ideas('widgets'), { ideas: [makeIdea(1)], starter_tags: [] })
+    del.mockRejectedValue(new HttpError(404, 'not found'))
+    const { result } = renderHook(() => useShred('widgets', MS), { wrapper })
+    act(() => { result.current.shred(makeIdea(1)) })
+    await act(async () => { vi.advanceTimersByTime(MS) })
+    expect(toastFn.error).not.toHaveBeenCalled()
+    expect(client.getQueryData<{ ideas: unknown[] }>(qk.ideas('widgets'))?.ideas).toEqual([])
   })
 
   it('deletes in the repo of the shred, and hides only in that repo, after a switch', async () => {

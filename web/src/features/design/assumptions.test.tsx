@@ -1,7 +1,7 @@
 // #1414: the designer's assumptions in Refine (Right / correct / take back), what the review says about the product's rules,
 // and the unanswered guesses listed before Finish (never a blocker).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -36,7 +36,7 @@ function wrap(ui: React.ReactNode) {
 /** The card with the real hook: what a click sends. */
 function Connected({ items, editable = true }: { items: Assumption[]; editable?: boolean }) {
   const answer = useAnswerAssumption(9, 'a')
-  return <AssumptionsCard items={items} editable={editable} busy={answer.isPending} onAnswer={(id, body) => answer.mutate({ id, body })} />
+  return <AssumptionsCard items={items} editable={editable} busy={answer.isPending} onAnswer={(id, body) => answer.mutateAsync({ id, body })} />
 }
 
 beforeEach(() => {
@@ -79,6 +79,21 @@ describe('AssumptionsCard', () => {
     await user.type(screen.getByTestId('assumption-correction'), 'An experiment takes 10 to 60 tickets.')
     await user.click(screen.getByTestId('assumption-correct-save'))
     expect(m.answerAssumption).toHaveBeenCalledWith(expect.anything(), 9, 'a', 's1', { answer: 'correct', correction: 'An experiment takes 10 to 60 tickets.' })
+  })
+
+  it('a failed correction keeps the form and the text, and shows the error next to it', async () => {
+    const user = userEvent.setup()
+    m.answerAssumption.mockRejectedValueOnce(new Error('disk full'))
+    wrap(<Connected items={[item('s1')]} />)
+    await user.click(screen.getByTestId('assumption-correct'))
+    await user.type(screen.getByTestId('assumption-correction'), 'Ten to sixty.')
+    await user.click(screen.getByTestId('assumption-correct-save'))
+    expect(await screen.findByTestId('assumption-error')).toHaveTextContent('disk full')
+    expect(screen.getByTestId('assumption-correction')).toHaveValue('Ten to sixty.')
+    m.answerAssumption.mockResolvedValueOnce(item('s1', { status: 'corrected', correction: 'Ten to sixty.' }))
+    await user.click(screen.getByTestId('assumption-correct-save'))
+    await waitFor(() => expect(screen.queryByTestId('assumption-correction')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('assumption-error')).not.toBeInTheDocument()
   })
 
   it('a confirmed one can be taken back; a corrected one says it is on the changes list', async () => {
