@@ -85,9 +85,9 @@ def test_the_ticket_text_holds_every_file_and_stays_under_the_limit(tmp_path):
     assert all(f"web/file{i}.tsx" in g["body"] for i in range(30))
 
 
-def test_a_different_should_fix_on_the_line_of_a_blocking_finding_stays_a_remark(tmp_path):
+def test_a_should_fix_on_the_line_of_a_blocking_finding_is_only_under_other_problems(tmp_path):
     rt = fake_rt(tmp_path, {CODE: [f("It crashes on start.", "blocking", line=1)], UI: [f("The button hides behind the bar.", line=1)]})
-    assert [r["text"] for r in remarks.read(rt, 1, 7)[0]] == ["The button hides behind the bar."]
+    assert remarks.read(rt, 1, 7)[0] == []
 
 
 def test_a_should_fix_leads_a_row_that_a_nice_to_have_came_first_in(tmp_path):

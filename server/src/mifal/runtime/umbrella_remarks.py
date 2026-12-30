@@ -99,16 +99,12 @@ def read(rt: Any, number: int, pr: int | None) -> tuple[list[dict[str, Any]], in
             items.append((step.node_name, Finding.model_validate(raw)))
         except ValidationError:
             continue
-    blocking = [f for _n, f in items if f.severity == "blocking"]
-
-    def shown_above(f: Finding) -> bool:  # the same words as a blocking finding: it is under "Other problems"
-        return any(normalise(f.summary) == normalise(b.summary) or same_problem(f, b) for b in blocking)
-
-    rest = [(n, f) for n, f in items if f.severity != "blocking" and not shown_above(f)]
     remarks: list[dict[str, Any]] = []
     nice = 0
-    for group in _groups(rest):
+    for group in _groups(items):
         severities = {f.severity for _n, f in group}
+        if "blocking" in severities:  # it is under "Other problems", with one Fix box
+            continue
         if "should_fix" in severities:
             remarks.append(_remark(sorted(group, key=lambda x: x[1].severity != "should_fix")))
         else:
