@@ -382,31 +382,39 @@ async def _api_check(rt: Any, number: int, root: Any) -> list[dict[str, Any]]:
 # ------------------------------------------------------------------ reviews and CI
 
 
-def _blocking(rt: Any, number: int, seq: int) -> list[dict[str, Any]]:
-    """The blocking findings of the review run `seq` (each reviewer's verdict.json), once each."""
+def review_findings(rt: Any, number: int, seq: int) -> list[tuple[Any, dict[str, Any]]]:
+    """Every finding (a dict) of the review run `seq`, with the step that wrote it (each reviewer's verdict.json)."""
     try:
         record = rt.index.load(str(number), seq)
     except (FileNotFoundError, ValueError):
         return []
-    seen: set[str] = set()
-    out: list[dict[str, Any]] = []
+    out: list[tuple[Any, dict[str, Any]]] = []
     for step in record.steps:
         path = rt.paths.step_dir(str(number), seq, step.id) / "verdict.json"
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        for f in data.get("findings", []) if isinstance(data, dict) else []:
-            if not isinstance(f, dict) or f.get("severity") != "blocking":
-                continue
-            summary = str(f.get("summary") or "").strip()
-            where = f"{f.get('file') or ''}:{f.get('line') or ''}"
-            key = hashlib.sha1(f"{summary}|{f.get('file')}".encode()).hexdigest()[:8]
-            if key in seen:
-                continue
-            seen.add(key)
-            detail = f"{summary}\n{where}\n{f.get('fix') or ''}".strip()
-            out.append(_problem(f"review:{key}", "review", f"Review: {summary[:100]}", detail, files=[f["file"]] if f.get("file") else []))
+        if isinstance(data, dict):
+            out.extend((step, f) for f in data.get("findings", []) if isinstance(f, dict))
+    return out
+
+
+def _blocking(rt: Any, number: int, seq: int) -> list[dict[str, Any]]:
+    """The blocking findings of the review run `seq` (each reviewer's verdict.json), once each."""
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for _step, f in review_findings(rt, number, seq):
+        if f.get("severity") != "blocking":
+            continue
+        summary = str(f.get("summary") or "").strip()
+        where = f"{f.get('file') or ''}:{f.get('line') or ''}"
+        key = hashlib.sha1(f"{summary}|{f.get('file')}".encode()).hexdigest()[:8]
+        if key in seen:
+            continue
+        seen.add(key)
+        detail = f"{summary}\n{where}\n{f.get('fix') or ''}".strip()
+        out.append(_problem(f"review:{key}", "review", f"Review: {summary[:100]}", detail, files=[f["file"]] if f.get("file") else []))
     return out
 
 
@@ -495,6 +503,7 @@ async def check(rt: Any, number: int, st: dict[str, Any], branch: str) -> str:
     row = read(rt.engine, number)
     cur = row.get("current") if isinstance(row.get("current"), dict) else None
     if cur is None or "commit" not in cur:
+        began = now_iso()
         seqs = rt.paths.list_seqs(str(number))
         conflict = await integration.sync_with_main(rt, number)
         head = await asyncio.to_thread(rt.ports.git.rev_parse, f"origin/{branch}")
@@ -504,7 +513,7 @@ async def check(rt: Any, number: int, st: dict[str, Any], branch: str) -> str:
         else:
             problems, base_red = await _measure(rt, number, branch, head, row)
         cur = {"round": int(row.get("round") or 0) + 1, "commit": head, "problems": problems, "base_red": base_red,
-               "after_seq": seqs[-1] if seqs else 0, "at": now_iso()}
+               "after_seq": seqs[-1] if seqs else 0, "at": now_iso(), "began": began}
         update(rt.engine, number, lambda d: d.__setitem__("current", cur))
     problems = list(cur["problems"])
     if not any(p["kind"] == "conflict" for p in problems):
@@ -563,7 +572,8 @@ async def decide(rt: Any, number: int, st: dict[str, Any], branch: str, cur: dic
             best, flat = count, 0
         else:
             flat += 1
-        counters = {"round": rnd, "best": best, "flat": flat, "cflat": 0}  # saved together with what the round decides: a restart never counts a round twice
+        counters = {"round": rnd, "best": best, "flat": flat, "cflat": 0,
+                    "last_check": {"began": cur.get("began"), "at": now_iso(), "review_seq": cur.get("review_seq")}}  # saved together with what the round decides: a restart never counts a round twice
     base_red = list(cur.get("base_red") or [])
     if count == 0:
         return end(rt, number, st, "green", [], commit, base_red, counters)

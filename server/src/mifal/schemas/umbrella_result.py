@@ -84,6 +84,24 @@ class ResultPromises(BaseModel):
     checked_at: str | None = None
 
 
+class ResultRemark(BaseModel):
+    #: `remark:<8 hex>`, the row id for fix
+    id: str
+    text: str
+    #: `file:line`, or the file alone
+    places: list[str] = Field(default_factory=list)
+    reviewers: list[str] = Field(default_factory=list)
+    #: the full text and the other words of merged findings, or ""
+    detail: str = ""
+    #: the suggested fix, or ""
+    fix: str = ""
+
+
+class ResultLastCheck(BaseModel):
+    usd: float | None = None
+    minutes: int | None = None
+
+
 class UmbrellaResult(BaseModel):
     phase: str
     #: the one line: the phase and what is happening
@@ -113,3 +131,7 @@ class UmbrellaResult(BaseModel):
     set_aside: list[ResultAside] = Field(default_factory=list)
     base_red: list[str] = Field(default_factory=list)
     tickets: list[ResultTicket] = Field(default_factory=list)
+    remarks: list[ResultRemark] = Field(default_factory=list)
+    remarks_nice: int = 0
+    review_seq: int | None = None
+    last_check: ResultLastCheck | None = None

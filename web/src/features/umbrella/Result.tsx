@@ -8,7 +8,7 @@ import { ConfirmSheet } from '@/components/confirm-sheet'
 import type { UmbrellaResult } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { useUmbrellaActions } from './hooks'
-import { STOP_TEXT, plural, summaryLine } from './lib'
+import { fixCost, headline, plural, summaryLine } from './lib'
 
 /** A row the owner can choose: a native checkbox with a visible label, so the keyboard and a screen reader work as they should. */
 function Choice({ id, label, chosen, onToggle }: { id: string; label: string; chosen: boolean; onToggle: (id: string) => void }) {
@@ -30,14 +30,15 @@ function Row({ id, children, actions, chosen }: { id: string; children: ReactNod
   )
 }
 
-function Part({ title, count, hint, children, testId }: { title: string; count: number; hint?: string; children: ReactNode; testId: string }) {
+function Part({ title, count, rows, hint, children, after, testId }: { title: string; count: number; rows?: number; hint?: string; children?: ReactNode; after?: ReactNode; testId: string }) {
   const h = useId()
-  if (count === 0) return null
+  if (count === 0 && !after) return null
   return (
     <section aria-labelledby={h} className="space-y-1.5" data-testid={testId}>
       <h2 id={h} className="text-sm font-semibold">{title} <span className="font-normal text-muted-foreground">{count}</span></h2>
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
-      <ul className="divide-y rounded-lg border bg-card">{children}</ul>
+      {(rows ?? count) > 0 && <ul className="divide-y rounded-lg border bg-card">{children}</ul>}
+      {after}
     </section>
   )
 }
@@ -76,17 +77,20 @@ function Detail({ text }: { text: string }) {
 
 export function Summary({ result }: { result: UmbrellaResult }) {
   const stuck = result.phase === 'stuck'
-  const green = result.reason === 'green' && result.not_met.length === 0
+  const verdict = stuck ? result.failure.trim() || result.now : headline(result)
+  const ready = !stuck && verdict.startsWith('Ready to merge')
+  const green = ready || (result.reason === 'green' && result.not_met.length === 0)
   const Icon = stuck ? OctagonXIcon : green ? CircleCheckIcon : CircleAlertIcon
   const tone = stuck ? 'text-status-fail-text' : green ? 'text-status-ok-text' : 'text-status-warn-text'
-  const why = stuck ? result.failure.trim() || result.now : (result.reason ? STOP_TEXT[result.reason] : '') ?? ''
   return (
     <section aria-label="Summary" className="space-y-1 rounded-lg border bg-card px-3 py-2.5" data-testid="result-summary">
       <p className={`flex items-start gap-2 text-sm font-semibold ${tone}`}>
         <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
-        <span className="min-w-0 break-words text-foreground" data-testid="summary-line">{summaryLine(result)}</span>
+        {verdict
+          ? <span className="min-w-0 break-words text-foreground" data-testid="summary-why">{verdict}</span>
+          : <span className="min-w-0 break-words text-foreground" data-testid="summary-line">{summaryLine(result)}</span>}
       </p>
-      {why && <p className="pl-6 text-xs text-muted-foreground break-words" data-testid="summary-why">{why}</p>}
+      {verdict && <p className="pl-6 text-xs text-muted-foreground break-words" data-testid="summary-line">{summaryLine(result)}</p>}
       {result.base_red.length > 0 && (
         <p className="pl-6 text-xs text-muted-foreground">{plural(result.base_red.length, 'check was', 'checks were')} red before this began and {result.base_red.length === 1 ? 'is' : 'are'} not counted.</p>
       )}
@@ -94,15 +98,32 @@ export function Summary({ result }: { result: UmbrellaResult }) {
   )
 }
 
+function RemarkDetails({ detail, fix }: { detail: string; fix: string }) {
+  if (!detail.trim() && !fix.trim()) return null
+  return (
+    <details className="text-xs text-muted-foreground" data-testid="remark-details">
+      <summary className="flex min-h-11 cursor-pointer items-center md:min-h-6">Details</summary>
+      <div className="mt-1 space-y-2 rounded bg-muted p-2 break-words whitespace-pre-wrap">
+        {detail.trim() && <p>{detail}</p>}
+        {fix.trim() && <p><span className="font-medium">Suggested fix: </span>{fix}</p>}
+      </div>
+    </details>
+  )
+}
+
 export function Result({ n, result, chosen, onToggle }: { n: number; result: UmbrellaResult; chosen: Set<string>; onToggle: (id: string) => void }) {
   const { drop } = useUmbrellaActions(n)
+  const repo = useRepoId()
   const [dropping, setDropping] = useState<string | null>(null)
   const [dropError, setDropError] = useState<{ id: string; text: string } | null>(null)
   const runs = new Map(result.tickets.map((t) => [t.number, t.run_seq] as const))
   const redProblems = result.problems.filter((p) => p.state === 'not_met')
   const unchecked = result.problems.filter((p) => p.state !== 'not_met')
   const dropText = result.not_met.find((p) => p.id === dropping)
-  const yours = result.decided.filter((d) => d.yours).length
+  const yoursRows = result.decided.filter((d) => d.yours)
+  const ownRows = result.decided.filter((d) => !d.yours)
+  const yours = yoursRows.length
+  const nice = result.remarks_nice
   return (
     <div className="space-y-4" data-testid="umbrella-result">
       <Summary result={result} />
@@ -132,6 +153,26 @@ export function Result({ n, result, chosen, onToggle }: { n: number; result: Umb
         ))}
       </Part>
 
+      <Part title="Open remarks" count={result.remarks.length} hint={result.remarks.length > 0 ? fixCost(result.last_check) : undefined} testId="part-remarks"
+        after={nice > 0 && (
+          <p className="text-xs text-muted-foreground" data-testid="remarks-nice">
+            {plural(nice, 'nice-to-have remark is', 'nice-to-have remarks are')} in{' '}
+            {result.review_seq != null
+              ? <Link className="font-medium underline underline-offset-2" to={repoPath(repo, `/runs/${n}/${result.review_seq}`)}>the review run</Link>
+              : 'the review run'}
+          </p>
+        )}>
+        {result.remarks.map((m) => (
+          <Row key={m.id} id={m.id} chosen={chosen.has(m.id)}
+            actions={<Choice id={m.id} label="Fix" chosen={chosen.has(m.id)} onToggle={onToggle} />}>
+            <p className="font-medium">{m.text}</p>
+            {m.places.length > 0 && <p className="font-mono text-[11px] text-muted-foreground break-all" data-testid="remark-places">{m.places.join(', ')}</p>}
+            {m.reviewers.length > 0 && <p className="text-xs text-muted-foreground">Said by {m.reviewers.join(', ')}</p>}
+            <RemarkDetails detail={m.detail} fix={m.fix} />
+          </Row>
+        ))}
+      </Part>
+
       <Part title="Only you can check" count={result.person.length} hint="mifal never counts these as met." testId="part-person">
         {result.person.map((p) => (
           <Row key={p.id} id={`person:${p.id}`} chosen={chosen.has(`person:${p.id}`)}
@@ -154,12 +195,24 @@ export function Result({ n, result, chosen, onToggle }: { n: number; result: Umb
         ))}
       </Part>
 
-      <Part title="Decided without you" count={result.decided.length} hint={yours > 0 ? `${yours} of them ${yours === 1 ? 'is' : 'are'} yours to decide.` : undefined} testId="part-decided">
-        {result.decided.map((d) => (
+      <Part title="Decided without you" count={result.decided.length} rows={yours} hint={yours > 0 ? `${yours} of them ${yours === 1 ? 'is' : 'are'} yours to decide.` : undefined} testId="part-decided"
+        after={ownRows.length > 0 && (
+          <details className="rounded-lg border bg-card text-sm" data-testid="decided-own">
+            <summary className="flex min-h-11 cursor-pointer items-center px-3 font-medium md:min-h-9">What mifal did on its own ({ownRows.length})</summary>
+            <ul className="divide-y border-t">
+              {ownRows.map((d) => (
+                <li key={d.id} data-testid="own-row" data-row={d.id} className="px-3 py-2.5 break-words">
+                  {d.ticket != null && <span className="font-medium">#{d.ticket} </span>}{d.text}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}>
+        {yoursRows.map((d) => (
           <Row key={d.id} id={d.id} chosen={chosen.has(d.id)}
             actions={<Choice id={d.id} label="Decide differently" chosen={chosen.has(d.id)} onToggle={onToggle} />}>
             <p>
-              {d.yours && <span className="mr-1.5 rounded-full bg-status-warn/15 px-2 py-0.5 text-xs font-medium text-status-warn-text">Yours to decide</span>}
+              <span className="mr-1.5 rounded-full bg-status-warn/15 px-2 py-0.5 text-xs font-medium text-status-warn-text">Yours to decide</span>
               {d.ticket != null && <span className="font-medium">#{d.ticket} </span>}{d.text}
             </p>
           </Row>

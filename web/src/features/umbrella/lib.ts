@@ -1,5 +1,5 @@
 // Pure helpers of the page of an autonomous umbrella (#1535): no React, so they are easy to test.
-import type { ResultTicket, UmbrellaLogEntry, UmbrellaResult } from '@/lib/api/types'
+import type { ResultLastCheck, ResultTicket, UmbrellaLogEntry, UmbrellaResult } from '@/lib/api/types'
 
 /** "$58", "$0.4": whole dollars from ten up, else cents without trailing zeros. */
 export function usd(v: number | null | undefined): string {
@@ -28,6 +28,31 @@ export const STOP_TEXT: Record<string, string> = {
   no_progress: 'It stopped: the last rounds fixed nothing more.',
   rounds: 'It stopped after the most rounds it may run.',
   limit: 'It stopped at the limit.',
+}
+
+/** The first line of the result: the verdict. "Ready to merge. 1 check could not run." only when Approve is possible, every promise
+ * a check covers is met, and the only problems are checks that could not run (and no approval was given back). */
+export function headline(r: UmbrellaResult): string {
+  const base = r.reason ? STOP_TEXT[r.reason] ?? '' : ''
+  if (r.reason === 'green') return base
+  const p = r.promises
+  const ready =
+    r.can_approve && r.not_met.length === 0 && p != null && p.total > 0 && p.unchecked === 0 && p.met + p.person === p.total &&
+    r.problems.length > 0 && r.problems.every((x) => x.state === 'not_checked') && !r.problems.some((x) => x.id === 'approve:review')
+  return ready ? `Ready to merge. ${plural(r.problems.length, 'check', 'checks')} could not run.` : base
+}
+
+/** The hint over the remarks: what Fix costs, from the last round's real numbers. */
+export function fixCost(last: ResultLastCheck | null): string {
+  const parts: string[] = []
+  if (last?.usd != null) parts.push(usd(last.usd))
+  if (last?.minutes != null) parts.push(plural(last.minutes, 'minute', 'minutes'))
+  return `Fix runs the final check again${parts.length ? ` (last time: ${parts.join(', ')})` : ''}.`
+}
+
+/** "1 remark stays open." / "8 remarks stay open." */
+export function openRemarks(n: number): string {
+  return `${n === 1 ? '1 remark stays' : `${n} remarks stay`} open.`
 }
 
 /** "31 of 43 promises met", or '' before the contract is locked. */
@@ -110,7 +135,8 @@ export function chooseableIds(r: UmbrellaResult): Set<string> {
   for (const p of r.problems) if (p.state === 'not_met') ids.add(p.id)
   for (const p of r.person) ids.add(`person:${p.id}`)
   for (const c of r.contract_changes) if (!c.dropped) ids.add(c.id)
-  for (const d of r.decided) ids.add(d.id)
+  for (const d of r.decided) if (d.yours) ids.add(d.id)
+  for (const m of r.remarks) ids.add(m.id)
   for (const a of r.set_aside) ids.add(`aside:${a.ticket}`)
   return ids
 }

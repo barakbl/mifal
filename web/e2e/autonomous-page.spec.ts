@@ -32,7 +32,7 @@ const fixture = (page: Page, scenario: Scenario, seen: { body: unknown }[] = [])
   ])
 }
 
-const SCENARIOS: [Scenario, string][] = [['running', 'running'], ['everything_met', 'everything-met'], ['some_not_met', 'some-not-met'], ['limit', 'stopped-at-the-limit']]
+const SCENARIOS: [Scenario, string][] = [['running', 'running'], ['everything_met', 'everything-met'], ['some_not_met', 'some-not-met'], ['limit', 'stopped-at-the-limit'], ['ready_with_remarks', 'ready-with-remarks']]
 
 for (const [scenario, state] of SCENARIOS) {
   test(`the page, ${state}: pictures in dark and light, on a phone and a desktop`, async ({ page }) => {
@@ -100,6 +100,25 @@ test('with the keyboard alone: choose a row, write words, send', async ({ page }
   await page.keyboard.press('Enter')
   await expect.poll(() => seen.length).toBe(1)
   expect(seen[0].body).toEqual({ rows: ['promise:C7'], words: 'Keep the tags' })
+})
+
+test('ready with remarks at 360: no sideways scroll, tick two remarks, open Details, send', async ({ page }) => {
+  const seen: { body: unknown }[] = []
+  await page.setViewportSize({ width: 360, height: 780 })
+  await fixture(page, 'ready_with_remarks', seen)
+  await page.goto(rp(`/runs/${UMBRELLA}/1`))
+  await expect(page.getByTestId('summary-why')).toHaveText('Ready to merge. 1 check could not run.')
+  expect(await noHorizontalScroll(page)).toBe(true)
+  const rows = page.getByTestId('part-remarks').getByTestId('result-row')
+  await expect(rows).toHaveCount(8)
+  await rows.first().getByTestId('remark-details').locator('summary').click()
+  await expect(rows.first().getByTestId('remark-details')).toContainText('Suggested fix: Leave the picture out')
+  expect(await noHorizontalScroll(page)).toBe(true)
+  await rows.nth(0).getByTestId('row-choice').check()
+  await rows.nth(1).getByTestId('row-choice').check()
+  await page.getByTestId('bar-main').click()
+  await expect.poll(() => seen.length).toBe(1)
+  expect(seen[0].body).toEqual({ rows: ['remark:00000001', 'remark:00000002'], words: '' })
 })
 
 test('the start window: the choice, the checks and Start, in dark and light', async ({ page }) => {

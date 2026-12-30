@@ -106,9 +106,62 @@ describe('when it is the owner’s turn', () => {
     for (let i = 1; i < positions.length; i++) {
       expect(positions[i - 1].compareDocumentPosition(positions[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     }
-    // "yours to decide" first
+    // only "yours to decide" has a box; what mifal did on its own is a closed list without one
     const decided = within(screen.getByTestId('part-decided')).getAllByTestId('result-row')
+    expect(decided).toHaveLength(1)
     expect(decided[0]).toHaveTextContent('Yours to decide')
+    const own = screen.getByTestId('decided-own')
+    expect(own).toHaveTextContent('What mifal did on its own (1)')
+    expect(within(own).queryAllByRole('checkbox')).toHaveLength(0)
+    expect((own as HTMLDetailsElement).open).toBe(false)
+  })
+
+  it('the open remarks come right after the other problems, and the first line says Ready to merge', async () => {
+    setup('ready_with_remarks')
+    expect(await screen.findByTestId('summary-why')).toHaveTextContent('Ready to merge. 1 check could not run.')
+    expect(screen.getByTestId('summary-line')).toHaveTextContent('25 of 27 promises met')
+    const order = ['result-summary', 'part-problems', 'part-remarks', 'part-person', 'part-decided']
+    const nodes = order.map((id) => screen.getByTestId(id))
+    for (let i = 1; i < nodes.length; i++) expect(nodes[i - 1].compareDocumentPosition(nodes[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const part = screen.getByTestId('part-remarks')
+    expect(within(part).getAllByTestId('result-row')).toHaveLength(8)
+    expect(part).toHaveTextContent('Fix runs the final check again (last time: $3.02, 6 minutes).')
+    expect(within(part).getAllByTestId('result-row')[0]).toHaveTextContent('Said by Code review, UI review, Spec review')
+    expect(within(part).getByTestId('remarks-nice')).toHaveTextContent('3 nice-to-have remarks are in the review run')
+    expect(within(part).getByRole('link', { name: 'the review run' })).toHaveAttribute('href', expect.stringContaining('/runs/1522/7'))
+    expect(screen.getByTestId('decided-own')).toHaveTextContent('What mifal did on its own (9)')
+  })
+
+  it('with no decision of the owner, "Decided without you" has no list box, only the closed list', async () => {
+    const base = resultOf('ready_with_remarks')
+    setup('ready_with_remarks', { ...base, decided: base.decided.map((d) => ({ ...d, yours: false })) })
+    const part = await screen.findByTestId('part-decided')
+    expect(within(part).queryAllByTestId('result-row')).toHaveLength(0)
+    expect(part.querySelectorAll(':scope > ul')).toHaveLength(0)
+    expect(within(part).getByTestId('decided-own')).toHaveTextContent('What mifal did on its own (10)')
+  })
+
+  it('ticking two remarks sends both ids, and the confirm window says how many remarks stay open', async () => {
+    const user = userEvent.setup()
+    m.fixUmbrella.mockResolvedValue(resultOf('ready_with_remarks'))
+    m.approveUmbrella.mockResolvedValue(resultOf('ready_with_remarks'))
+    setup('ready_with_remarks')
+    await screen.findByTestId('umbrella-result')
+    await user.click(screen.getByTestId('bar-main'))
+    expect(await screen.findByTestId('approve-sheet')).toHaveTextContent('8 remarks stay open.')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    const choice = (row: string) => screen.getAllByTestId('row-choice').find((c) => (c as HTMLInputElement).dataset.row === row)!
+    await user.click(choice('remark:00000001'))
+    await user.click(choice('remark:00000003'))
+    await user.click(screen.getByTestId('bar-main'))
+    await waitFor(() => expect(m.fixUmbrella).toHaveBeenCalledWith('test', UMBRELLA, ['remark:00000001', 'remark:00000003'], ''))
+  })
+
+  it('shows no remarks part when there are none', async () => {
+    setup('everything_met')
+    await screen.findByTestId('umbrella-result')
+    expect(screen.queryByTestId('part-remarks')).toBeNull()
+    expect(screen.queryByTestId('remarks-nice')).toBeNull()
   })
 
   it('says why Approve is not possible and offers Check again', async () => {

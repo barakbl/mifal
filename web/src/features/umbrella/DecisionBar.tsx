@@ -8,7 +8,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { ConfirmSheet } from '@/components/confirm-sheet'
 import type { UmbrellaResult } from '@/lib/api/types'
 import { useUmbrellaActions } from './hooks'
-import { MAX_ROWS, barMode, fixLabel, plural } from './lib'
+import { MAX_ROWS, barMode, fixLabel, openRemarks, plural } from './lib'
 
 export function DecisionBar({
   n, result, rows, words, onWords, onSent,
@@ -23,6 +23,13 @@ export function DecisionBar({
   const tooMany = rows.length > MAX_ROWS
   const open = result.problems.filter((p) => p.state === 'not_met').length + result.not_met.length
   const notRun = result.problems.filter((p) => p.state === 'not_checked').length
+  const remarks = result.remarks.length
+  const confirmText = [
+    `The final PR${result.pr ? ` #${result.pr}` : ''} goes into the merge line.`,
+    open > 0 ? `${plural(open, 'problem is', 'problems are')} still open and will merge with it.` : remarks === 0 ? 'Nothing is open.' : '',
+    remarks > 0 ? openRemarks(remarks) : '',
+    notRun > 0 ? `${plural(notRun, 'check was', 'checks were')} not run.` : '',
+  ].filter(Boolean).join(' ')
   const send = (r: string[], text: string) => {
     setError('')
     fix.mutate({ rows: r, words: text }, {
@@ -72,7 +79,7 @@ export function DecisionBar({
       <ConfirmSheet
         open={confirm} title="Approve and merge?" confirmLabel="Approve and merge" pendingLabel="Approving…" pending={approve.isPending}
         testId="approve-sheet" confirmTestId="approve-confirm"
-        description={`The final PR${result.pr ? ` #${result.pr}` : ''} goes into the merge line. ${open > 0 ? `${plural(open, 'problem is', 'problems are')} still open and will merge with it.` : 'Nothing is open.'}${notRun > 0 ? ` ${plural(notRun, 'check was', 'checks were')} not run.` : ''}`}
+        description={confirmText}
         onCancel={() => setConfirm(false)}
         onConfirm={() => approve.mutate(undefined, {
           onSuccess: () => { setConfirm(false); toast.success('Approved: the final PR is in the merge line') },
