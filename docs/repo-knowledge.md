@@ -282,6 +282,12 @@ only: no command, no model) in three places, all through `part_checks.py`:
   generated Lint and Typecheck script for the parts of the merged tree that the profile's **commands** do not reach
   (`merge_parts.py`; a part only listed in `profile.parts` is not covered by that). Two branches that are fine alone and declare
   the same name fail the checks after the merge instead of getting in. A part that is red on the base too does not block.
+- **A command that names no tool.** `make lint` or `./scripts/check.sh` may or may not reach a part, so mifal cannot tell which
+  parts it reaches. A part that is **new in the ticket** (the profile did not know it, or knows it only as brought by this
+  ticket's branch; never the root part) is named in the step as `not checked: go/ (Go), 2 files` unless a generated script or a
+  passed trial covers it. A part the profile already knew is treated as before. The part is named, not run.
+- **Exploring again** keeps a test row mifal proved (`extra`) when the only new row for the part is the part's own manifest
+  script (`npm test`) with the same command and no repo-wide command names the part.
 - **An edited script.** What a hand-edited per-part script covers is what the table inside it lists, not what the profile
   lists: a part the profile learned later gets its generated script next to the edited one.
 
@@ -327,7 +333,9 @@ the whole suite, as before) or `near_change`. GitHub CI runs the full suite befo
   until then): each entry whose `paths` match a changed file runs its `run` once, in list order, each in its own subshell,
   before the picked tests of the files no entry matched (the test map does not take part then); with the list and nothing
   else left, only the list runs. Then today's picking; then, when the command cannot be narrowed or the changed files are
-  unknown, the repo's whole test command. A file with no test near it runs none. An explicit `MIFAL_TEST_CMD` in the repo env
+  unknown, the repo's whole test command. That command follows the list as it is when it is a plain `&&` chain; any other
+  command (`pytest; npm test`) gets its own subshell, so a failing listed test fails the step whatever the rest returns. With no
+  test command the note says "no other test ran". A file with no test near it runs none. An explicit `MIFAL_TEST_CMD` in the repo env
   still wins, and the baseline keeps the listed commands in front.
 - **Shared files with full CI** (#386): when CI runs the full suite before a merge, nothing runs everything locally. A
   changed file that affects every test (`conftest.py`, a non-test file under `tests/`, `test/` or `__tests__/`, a

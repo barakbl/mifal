@@ -4,6 +4,7 @@ other tickets' Go tests out, and what `go test` output says. Tests that need `go
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -40,8 +41,9 @@ def test_go_flags_stay_and_the_rest_of_the_base_goes():
 
 
 def test_the_command_of_a_playwright_promise_escapes_the_title_only():
-    assert cr.playwright_command("npx playwright test", "e2e/note.spec.ts", "moves a note") == "npx playwright test e2e/note.spec.ts -g 'moves a note'"
-    assert cr.playwright_command("npx playwright test", "e2e/n.spec.ts", "a (b).c/d") == r"npx playwright test e2e/n.spec.ts -g 'a \(b\)\.c\/d'"
+    assert cr.playwright_command("npx playwright test", "e2e/note.spec.ts", "moves a note") == (
+        "npx playwright test e2e/note.spec.ts -g '(^| )moves a note( @\\S+)*$'")
+    assert cr.playwright_command("npx playwright test", "e2e/n.spec.ts", "a (b).c/d") == r"npx playwright test e2e/n.spec.ts -g '(^| )a \(b\)\.c\/d( @\S+)*$'"
     assert cr.playwright_command("npm run e2e", "e2e/n.spec.ts", None) == "npm run e2e -- e2e/n.spec.ts"
 
 
@@ -197,7 +199,7 @@ def test_a_subtest_needs_its_own_pass_line():
 def test_a_playwright_command_stops_at_a_pipe_and_keeps_its_export_chain():
     assert cr.playwright_command("npx playwright test | tee out.log", "e2e/a.spec.ts", None) == "npx playwright test e2e/a.spec.ts"
     got = cr.playwright_command("export X=1 && npx playwright test > out.log 2>&1", "e2e/a.spec.ts", "moves")
-    assert got == "export X=1 && npx playwright test e2e/a.spec.ts -g moves"
+    assert got == "export X=1 && npx playwright test e2e/a.spec.ts -g '(^| )moves( @\\S+)*$'"
 
 
 def test_a_failing_assertion_that_says_already_used_is_not_met_for_vitest_and_jest():
@@ -250,3 +252,39 @@ def test_a_go_check_with_a_base_that_cannot_be_split_gives_no_command_and_the_er
     text = ("version: 1\npromises:\n  - id: C1\n    text: a\n    kind: new\n    check: go/store/note_test.go::TestMove\n")
     errors = uc.check_checks(uc.parse(text), tmp_path, base)
     assert len(errors) == 1 and "no command can run" in errors[0]
+
+
+def _grep_matches(grep: str, title: str) -> bool:
+    return re.search(grep, title) is not None  # the same regex Python and JavaScript read alike
+
+
+def test_a_playwright_name_is_chosen_by_its_whole_title():
+    text = "test('moves a note', async () => {})\ntest.only(\"moves a note back\", () => {})\ntest(`really moves a note`, () => {})\n"
+    titles = cr.playwright_titles(text)
+    assert titles == ["moves a note", "moves a note back", "really moves a note"]
+    grep = cr.playwright_grep("moves a note", titles)
+    assert _grep_matches(grep, "chromium note.spec.ts moves a note")
+    assert _grep_matches(grep, "chromium note.spec.ts board moves a note @slow @ui")  # a describe before it, tags after
+    assert not _grep_matches(grep, "chromium note.spec.ts moves a note back")
+    assert not _grep_matches(grep, "chromium note.spec.ts really moves a note")
+    assert _grep_matches(cr.playwright_grep("really moves a note", titles), "chromium note.spec.ts really moves a note")
+
+
+def test_goflags_with_a_command_substitution_stays_a_command_that_runs(tmp_path):
+    (tmp_path / "f").write_text("-count=1")
+    for command in ("GOFLAGS=$(cat f) env", 'GOFLAGS="$(cat f) -v" env', "GOFLAGS=`cat f` env", "(GOFLAGS=${X:--v} env)"):
+        out = cr.skip_in_command(command, "^TestA$") + " | grep ^GOFLAGS"
+        done = subprocess.run(["bash", "-c", out], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, (out, done.stderr)
+        assert "-skip=^TestA$" in done.stdout, out
+    got = subprocess.run(["bash", "-c", cr.skip_in_command("GOFLAGS=$(cat f) env", "^TestA$") + " | grep ^GOFLAGS"], cwd=tmp_path,
+                         capture_output=True, text=True, timeout=60).stdout
+    assert got.strip() == "GOFLAGS=-count=1 -skip=^TestA$"  # what the command had stays
+    assert cr.skip_in_command("GOFLAGS=$(cat f go test", "^TestA$") == "GOFLAGS=$(cat f go test"  # broken already: left as it is
+    assert cr.skip_in_command("GOFLAGS=-race go test", "^TestA$") == "GOFLAGS='-race -skip=^TestA$' go test"
+
+
+def test_a_go_command_with_a_bracket_open_before_go_test_cannot_be_taken_apart():
+    assert cr.go_command("(cd go; go test ./...)", ["TestA"], "./store") is None
+    assert cr.go_command("{ cd go; go test ./...; }", ["TestA"], "./store") is None
+    assert cr.go_command("GOFLAGS=$(cat f) go test ./...", ["TestA"], "./store") is not None

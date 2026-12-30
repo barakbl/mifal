@@ -260,9 +260,17 @@ def with_listed(plan: LocalPlan, match: ListMatch, base_command: str | None, qua
     rest = plan.env_cmd
     if plan.mode == "everything":
         rest = tt.whole_command(base_command, quarantined, root=root, progress=True) if base_command else None
-        note += f"; the rest runs everything: {plan.reason}"
+        if rest:
+            note += f"; the rest runs everything: {plan.reason}"
+        else:
+            note += f"; no other test ran: {'the repo has no test command' if not base_command else plan.reason}"
     elif plan.mode in ("narrowed", "mapped") and plan.env_cmd:
         note += f"; {plan.note}" if plan.note else ""
     if rest:
+        from . import umbrella_contract
+
+        if umbrella_contract.split_and(rest) is None:
+            # `a; b` or `a || b` after `&&` would let the last part decide the result: its own subshell
+            rest = f"({rest}\n)" if ("\n" in rest or "#" in rest) else _subshell(rest)
         parts.append(rest)
     return replace(plan, mode="narrowed", env_cmd=" && ".join(parts), listed=listed, note=note)
