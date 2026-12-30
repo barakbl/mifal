@@ -280,6 +280,66 @@ def test_a_failure_while_storing_leaves_no_staging_folder_and_keeps_the_earlier_
     assert [p.name for p in first.parent.iterdir()] == ["results"]
 
 
+def test_a_second_move_that_fails_puts_the_earlier_results_back_complete(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    first = stored(project, make_tar([reg("old.txt"), reg("sub/old2.txt")]))
+    manifest = (first / "manifest.json").read_text()
+    real_rename = os.rename
+
+    def rename(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        if Path(dst).name == "results" and Path(src).name.startswith(".incoming") and not str(src).endswith("-old"):
+            raise OSError("no room for the new folder")  # the move of the new folder; the earlier one is already aside
+        real_rename(src, dst)
+
+    monkeypatch.setattr(lab_files.os, "rename", rename)
+    with pytest.raises(OSError, match="no room"):
+        stored(project, make_tar([reg("new.txt")]))
+    monkeypatch.undo()
+    assert sorted(p.relative_to(first / "files").as_posix() for p in (first / "files").rglob("*") if p.is_file()) == ["old.txt", "sub/old2.txt"]
+    assert (first / "manifest.json").read_text() == manifest
+    assert [p.name for p in first.parent.iterdir()] == ["results"]  # no staging and no "-old" folder left
+
+
+def test_a_stop_between_the_two_moves_is_repaired_at_the_next_start(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    paths = RuntimePaths(project)
+    lab = paths.lab_dir(EXPERIMENT)
+    old, staging = lab / ".incoming-111-aaa-old", lab / ".incoming-111-aaa"
+    for folder, name in ((old, "old.txt"), (staging, "new.txt")):
+        (folder / "files").mkdir(parents=True)
+        (folder / "files" / name).write_text(name)
+        (folder / "manifest.json").write_text("{}")
+    monkeypatch.setattr(lab_files, "pid_alive", lambda pid: False)
+    removed = lab_files.clean_incoming(paths.root)
+    assert [p.name for p in removed] == [".incoming-111-aaa"]  # the earlier results were put back, not removed
+    assert sorted(p.name for p in lab.iterdir()) == ["results"]
+    assert [p.name for p in (lab / "results" / "files").iterdir()] == ["old.txt"]
+    assert (lab / "results" / "manifest.json").is_file()
+
+
+def test_the_newest_earlier_results_come_back_and_older_ones_and_leftovers_go(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    paths = RuntimePaths(project)
+    lab = paths.lab_dir(EXPERIMENT)
+    for i, name in enumerate(("a", "b")):
+        folder = lab / f".incoming-111-{name}-old"
+        (folder / "files").mkdir(parents=True)
+        (folder / "files" / f"{name}.txt").write_text(name)
+        os.utime(folder, (1_000_000 + i, 1_000_000 + i))
+    monkeypatch.setattr(lab_files, "pid_alive", lambda pid: False)
+    removed = lab_files.clean_incoming(paths.root)
+    assert [p.name for p in removed] == [".incoming-111-a-old"]
+    assert [p.name for p in (lab / "results" / "files").iterdir()] == ["b.txt"]
+
+
+def test_earlier_results_that_are_still_there_are_not_replaced_by_a_leftover(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    paths = RuntimePaths(project)
+    lab = paths.lab_dir(EXPERIMENT)
+    for name, text in (("results", "kept"), (".incoming-111-a-old", "leftover")):
+        (lab / name / "files").mkdir(parents=True)
+        (lab / name / "files" / "x.txt").write_text(text)
+    monkeypatch.setattr(lab_files, "pid_alive", lambda pid: False)
+    assert [p.name for p in lab_files.clean_incoming(paths.root)] == [".incoming-111-a-old"]
+    assert (lab / "results" / "files" / "x.txt").read_text() == "kept"
+
+
 def test_clean_incoming_removes_a_dead_process_folder_and_keeps_a_live_one(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     paths = RuntimePaths(project)
     lab = paths.lab_dir(EXPERIMENT)

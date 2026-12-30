@@ -6,6 +6,11 @@ it is outside the Lab's hours, another experiment has the Lab, or the money cann
 `paused` with the reason, and goes on by itself when the reason is gone. A job that already runs is never stopped by a
 ticket: it finishes. A stop, the toggle turned off or a shutdown cancel it, release its reservation and put it back to `open`.
 
+An error in the plan, the resize or the finish of ONE experiment (#1572) is caught for that experiment: the others go on. It is
+tried again after `RETRY_S`; the third failure in a row pauses it with the code `error` and the message as the reason, and it is then
+tried again every `PAUSED_RETRY_S` and goes on by itself when the error is gone. A short git or disk error that passes on its own
+never gets that far.
+
 Real tickets are never slowed by this: with no running experiment a step is one cheap read.
 
 Gate, reservation and job start happen with no `await` in between; all repos share one event loop, so two repos cannot both
@@ -16,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -26,6 +32,7 @@ from ..home import home_dir, load_global_settings
 from ..lab_runner import JobContext, JobResult, LabNotReady, LabRunner, LabStop, LabUsageLimited
 from ..schemas.settings import parse_lab_hours
 from . import usage_limit as usage_limit_mod
+from .redact import project_redactor
 
 if TYPE_CHECKING:
     from .engine import Runtime
@@ -38,6 +45,10 @@ WATCH_S = 1.0  # while a job runs: how often the state is read again (a stop is 
 CANCEL_S = 5.0  # a cancelled job has this long to end
 JOB_TASK = "mifal-lab-job"
 ERROR_MAX = 500
+RETRY_S = 30.0  # an experiment whose plan or finish failed is tried again after this long
+PAUSE_AFTER = 3  # failures in a row that pause it with the code `error`
+PAUSED_RETRY_S = 300.0  # a paused one is tried again this often
+clock = time.monotonic  # a test puts in its own
 
 
 @dataclass(frozen=True)
@@ -198,35 +209,19 @@ async def _work(rt: Runtime, row: LabExperimentRow) -> bool:
     if runner is None:
         _pause(rt, row, Gate(False, "no_runner", f"no runner exists for a {row.mode} on the {row.step} step"))
         return False
-    job = lab_budget.next_open(engine, row.id or 0)
-    if job is None:
-        try:
-            prepare = getattr(runner, "prepare", None)
-            if prepare is not None:
-                await prepare(rt, row)
-                row = lab.get_row(engine, row.id or 0)
-            specs = await runner.plan(engine, row, lab_budget.jobs_of(engine, row.id or 0))
-        except LabStop as stop:  # the runner ends the experiment: no job is open, so no money is held
-            _stop(rt, row, stop.reason)
-            return False
-        if specs:
-            lab_budget.add_jobs(engine, row.id or 0, specs, _now())
-            job = lab_budget.next_open(engine, row.id or 0)
-    if job is None:
-        await _conclude(rt, runner, row)
+    failed = rt.lab_errors.get(row.id or 0)
+    if failed is not None and failed[1] > clock():
+        return False  # it failed lately: not every two seconds
+    try:
+        job = await _prepare(rt, runner, row)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - one broken experiment never stops the others
+        _failed(rt, row, exc)
         return False
-    resize = getattr(runner, "resize", None)
-    if resize is not None:  # a job that was given back may need less now (#1464); None: nothing is left to pay it with
-        job = await _resized(rt, resize, row, job)
-        if job is None:
-            await _conclude(rt, runner, lab.get_row(engine, row.id or 0))
-            return False
-    ready = getattr(runner, "ready", None)  # #1465: something the job needs that is not there (Docker): paused with its own code
-    if ready is not None:
-        why = await ready(rt, row)
-        if why:
-            _pause(rt, lab.get_row(engine, row.id or 0), Gate(False, "docker", why))
-            return False
+    rt.lab_errors.pop(row.id or 0, None)
+    if job is None:
+        return False
     # from here to the start of the job there is no `await`: nothing can change between the gate and the reservation
     row = lab.get_row(engine, row.id or 0)
     if row.state not in ("running", "paused"):
@@ -247,6 +242,60 @@ async def _work(rt: Runtime, row: LabExperimentRow) -> bool:
     job = lab_budget.get_job(engine, job.id or 0) or job
     await _drive(rt, runner, lab.get_row(engine, row.id or 0), job, billing)
     return True
+
+
+async def _prepare(rt: Runtime, runner: LabRunner, row: LabExperimentRow) -> LabJobRow | None:
+    """What comes before the gate: the next open job (planned now when none is open), or None when there is nothing to start (the
+    experiment was stopped, counted or paused by the runner's `ready`). An error here belongs to this experiment alone."""
+    engine = rt.engine
+    job = lab_budget.next_open(engine, row.id or 0)
+    if job is None:
+        try:
+            prepare = getattr(runner, "prepare", None)
+            if prepare is not None:
+                await prepare(rt, row)
+                row = lab.get_row(engine, row.id or 0)
+            specs = await runner.plan(engine, row, lab_budget.jobs_of(engine, row.id or 0))
+        except LabStop as stop:  # the runner ends the experiment: no job is open, so no money is held
+            _stop(rt, row, stop.reason)
+            return None
+        if specs:
+            lab_budget.add_jobs(engine, row.id or 0, specs, _now())
+            job = lab_budget.next_open(engine, row.id or 0)
+    if job is None:
+        await _conclude(rt, runner, row)
+        return None
+    resize = getattr(runner, "resize", None)
+    if resize is not None:  # a job that was given back may need less now (#1464); None: nothing is left to pay it with
+        job = await _resized(rt, resize, row, job)
+        if job is None:
+            await _conclude(rt, runner, lab.get_row(engine, row.id or 0))
+            return None
+    ready = getattr(runner, "ready", None)  # #1465: something the job needs that is not there (Docker): paused with its own code
+    if ready is not None:
+        why = await ready(rt, row)
+        if why:
+            _pause(rt, lab.get_row(engine, row.id or 0), Gate(False, "docker", why))
+            return None
+    return job
+
+
+def _failed(rt: Runtime, row: LabExperimentRow, exc: Exception) -> None:
+    """The plan or the finish of one experiment failed: count it, try again later, and pause it after `PAUSE_AFTER` in a row so that the
+    owner sees why. Never raises: the next experiment must get its turn."""
+    exp = row.id or 0
+    count = (rt.lab_errors.get(exp) or (0, 0.0))[0] + 1
+    log.exception("lab step failed for experiment %s (try %d)", exp, count, exc_info=exc)
+    try:
+        current = lab.get_row(rt.engine, exp)
+        if current.state == "paused" and current.pause_code == "error":
+            count = max(count, PAUSE_AFTER)  # paused for this already (before a restart): keep waiting
+        if count >= PAUSE_AFTER:
+            text = project_redactor(rt.project).text(str(exc) or type(exc).__name__)
+            _pause(rt, current, Gate(False, "error", f"{count} tries in a row failed: {text}"[:ERROR_MAX]))
+    except Exception:  # noqa: BLE001 - the pause itself failed: logged, the next try pauses again
+        log.exception("lab: experiment %s could not be paused after its error", exp)
+    rt.lab_errors[exp] = (count, clock() + (PAUSED_RETRY_S if count >= PAUSE_AFTER else RETRY_S))
 
 
 async def _resized(rt: Runtime, resize: Any, row: LabExperimentRow, job: LabJobRow) -> LabJobRow | None:

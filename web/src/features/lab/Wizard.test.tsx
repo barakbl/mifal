@@ -7,7 +7,7 @@ import { api, HttpError } from '@/lib/api/client'
 import { OPUS, SONNET } from '@/lib/models'
 import { labBlocks, labDetail, labEnded, labStopped, MANY } from './fixtures'
 import LabPage from './LabPage'
-import { blank, dropKept, keptKey } from './wizardRules'
+import { blank, dropKept, keptKey, writeKept } from './wizardRules'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
@@ -431,6 +431,46 @@ describe('the wizard', () => {
       const box = await screen.findByTestId('lab-error')
       expect(box).toHaveTextContent('This experiment is not a draft any more')
       expect(box).not.toHaveTextContent('Try to save again')
+    })
+
+    describe('a copy of the draft kept in the tab (#1572)', () => {
+      const kept = () => ({ ...blank(), question: 'The old copy asks this?', tickets: '12', budget_usd: '9', at: 3, max: 3 })
+      const newer = { updated: '2026-12-23T10:00:00+00:00', question: 'The newer draft asks this?', tickets: 20, budget_usd: 15 }
+
+      it('a draft that is newer than the copy wins, and a short line says so; the copy is dropped', async () => {
+        writeKept(keptKey('widgets', 68), kept(), '2026-12-20T10:00:00+00:00')
+        open(newer)
+        const line = await screen.findByText('This draft was changed elsewhere, so the text you typed before was not used.')
+        expect(line.closest('[role="status"]')).toHaveAttribute('id', 'kept-outdated')
+        await waitFor(() => expect(screen.getByTestId('wizard-summary-kind')).toHaveTextContent('The newer draft asks this?'))
+        expect(screen.getByLabelText('Number of tickets')).toHaveValue('20')
+        expect(screen.queryByText('What you typed before is still here.')).toBeNull()
+        await waitFor(() => expect(window.sessionStorage.getItem(keptKey('widgets', 68))).toBeNull())
+      })
+
+      it('a copy with no stamp cannot be shown to be current, so the draft wins', async () => {
+        writeKept(keptKey('widgets', 68), kept())
+        open(newer)
+        expect(await screen.findByText('This draft was changed elsewhere, so the text you typed before was not used.')).toBeInTheDocument()
+        await waitFor(() => expect(screen.getByTestId('wizard-summary-kind')).toHaveTextContent('The newer draft asks this?'))
+      })
+
+      it('a copy typed on this very draft is restored, as before', async () => {
+        writeKept(keptKey('widgets', 68), kept(), newer.updated)
+        open(newer)
+        expect(await screen.findByText('What you typed before is still here.')).toBeInTheDocument()
+        await waitFor(() => expect(screen.getByTestId('wizard-summary-kind')).toHaveTextContent('The old copy asks this?'))
+        expect(screen.queryByText(/was changed elsewhere/)).toBeNull()
+      })
+
+      it('what is typed on the draft is kept with the draft\'s time', async () => {
+        const u = user()
+        open(newer)
+        const tickets = await screen.findByLabelText('Number of tickets')
+        await u.clear(tickets)
+        await u.type(tickets, '30')
+        await waitFor(() => expect(window.sessionStorage.getItem(keptKey('widgets', 68))).toContain(`"draft_updated":"${newer.updated}"`))
+      })
     })
 
     it('a self-check cannot become a Trial: the other card is disabled', async () => {

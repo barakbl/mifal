@@ -6,7 +6,7 @@ An Explore is ONE job (`explore`) that may run in several sessions: a usage limi
 session opens a new box, puts the files collected so far under `/work/out` and goes on with the time and money that are left. Between
 sessions the numbers live in `_lab/<id>/explore.json`; the files in `_lab/<id>/results/`.
 
-It ends after 4 hours of work, when the budget is used, when the agent is done, or on Stop. In the last 10 minutes and the last 10 %
+It ends after 3 hours 55 minutes of work (the box lives 4 hours; the last 5 minutes are for handing over), when the budget is used, when the agent is done, or on Stop. In the last 10 minutes and the last 10 %
 of the money the agent is told to write its report. What was collected is kept in every case. Code, not the agent, makes the patch,
 checks the report and the drafts (`lab_report`), and writes the outcome; the Explore has no verdict.
 
@@ -46,7 +46,8 @@ log = logging.getLogger(__name__)
 STEP = "planner"
 KEY = "explore"
 TICKET = "lab-explore-"
-MAX_WORK_S = 4 * 3600
+HANDOVER_S = 300  # the agent ends this long before the box does, so the report and the files can still be taken out
+MAX_WORK_S = lab_box.MAX_LIFE_S - HANDOVER_S
 LAST_S = 600  # in the last 10 minutes the agent is told to write its report
 LAST_SHARE = 0.10  # and in the last 10 % of the money
 MIN_LEFT_USD = 0.50  # less than this is not enough for another session
@@ -274,7 +275,7 @@ class Explore:
             await asyncio.to_thread(save_state, project, exp, state)
         left = lab_budget.left(rt.engine, row)
         if float(state.get("seconds") or 0.0) >= MAX_WORK_S:
-            state["end_reason"] = "4 hours of work were used"
+            state["end_reason"] = "3 hours 55 minutes of work were used"
         elif left < MIN_LEFT_USD:
             state["end_reason"] = "the budget was used"
         else:
@@ -309,7 +310,7 @@ class Explore:
         state = await asyncio.to_thread(load_state, project, exp)
         used = float(state.get("seconds") or 0.0)
         if used >= MAX_WORK_S:
-            raise RuntimeError("the 4 hours of work are used")
+            raise RuntimeError("the 3 hours 55 minutes of work are used")
         number = int(state.get("sessions") or 0) + 1
         runs = (
             [RunRef(int(t), int(r)) for t, r in state["runs"]] if isinstance(state.get("runs"), list)

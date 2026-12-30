@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { friendlyModel, OPUS, SONNET } from '@/lib/models'
-import { labAsk, labDetail, labEnded } from './fixtures'
+import { labAsk, labDetail, labEnded, labStopped } from './fixtures'
 import {
-  blank, BUDGET_ERROR, BUDGET_HINT, check, dropKept, firstBad, formOfAnswer, fromDraft, keptKey, readKept, repeatOf, sidesFor, stepsOf, summary, TICKETS_ERROR, TICKETS_HINT, toBody, whyOf, withMeasure, withoutWhy, writeKept,
+  blank, BUDGET_ERROR, BUDGET_HINT, check, dropKept, firstBad, formOfAnswer, fromDraft, keptBasis, keptKey, readKept, repeatOf, sidesFor, stepsOf, summary, TICKETS_ERROR, TICKETS_HINT, toBody, whyOf, withMeasure, withoutWhy, writeKept,
   type WizardForm,
 } from './wizardRules'
 
@@ -141,6 +141,16 @@ describe('the kept text', () => {
     expect(readKept(key)).toBeNull()
   })
 
+  it('keeps the time of the draft it was typed on next to the form, and readKept does not hand it on as a field (#1572)', () => {
+    writeKept(key, filled({ at: 1, max: 1 }), '2026-12-20T10:00:00+00:00')
+    expect(keptBasis(key)).toBe('2026-12-20T10:00:00+00:00')
+    expect(readKept(key)).not.toHaveProperty('draft_updated')
+    expect(readKept(key)).toMatchObject({ at: 1 })
+    writeKept(key, filled({ at: 1, max: 1 }))
+    expect(keptBasis(key)).toBeNull() // a copy with no stamp
+    expect(readKept(key)).not.toBeNull()
+  })
+
   it('ignores a value that cannot be read or has the wrong shape', () => {
     window.sessionStorage.setItem(key, '{not json')
     expect(readKept(key)).toBeNull()
@@ -211,6 +221,69 @@ describe('Repeat on other tickets (#1422)', () => {
     r.form.budget_usd = '12.5'
     expect(toBody(r.form, null, r.replicates)).toEqual({ replicates: 65, budget_usd: 12.5 })
     expect(toBody(r.form, null, null)).toMatchObject({ mode: 'trial', tickets: 22, budget_usd: 12.5, main_measure: 'file_match' })
+  })
+
+  describe('a stopped Trial repeated as a new draft keeps the plan the form does not show (#1572)', () => {
+    const stopped = (over: Partial<Parameters<typeof labStopped>[0]> = {}) => labStopped({
+      id: 63, source: 'explore:5', other_explanations: 'Opus may be slower.', looks: [5, 10, 20], side_measures: ['cost_usd', 'minutes'], tickets: 20, main_measure: 'file_match', ...over,
+    })
+    const body = (r: NonNullable<ReturnType<typeof repeatOf>>) => toBody(r.form, null, r.replicates, r.from)
+
+    it('has the same source, other explanations, looks and side measures as the first one', () => {
+      const first = stopped()
+      const r = repeatOf(first)!
+      expect(r.replicates).toBeNull()
+      expect(body(r)).toMatchObject({
+        source: first.source, other_explanations: first.other_explanations, looks: first.looks, side_measures: first.side_measures, main_measure: 'file_match', tickets: 20,
+      })
+    })
+
+    it('without the carried fields the plan would lose them (the body of the form alone)', () => {
+      const r = repeatOf(stopped())!
+      const alone = toBody(r.form, null, r.replicates)
+      expect(alone).not.toHaveProperty('source')
+      expect(alone.looks).toEqual([10, 20])
+    })
+
+    it('computes the looks again only when the number of tickets changed', () => {
+      const r = repeatOf(stopped())!
+      r.form.tickets = '30'
+      expect(body(r).looks).toEqual([10, 20, 30])
+      expect(body(r)).toMatchObject({ source: 'explore:5', side_measures: ['cost_usd', 'minutes'] })
+    })
+
+    it('a changed main measure drops itself from the side measures, and a plan with none gets the usual one', () => {
+      const r = repeatOf(stopped())!
+      r.form.measure = 'cost_usd'
+      expect(body(r)).toMatchObject({ main_measure: 'cost_usd', side_measures: ['minutes'] })
+      const single = repeatOf(stopped({ side_measures: ['cost_usd'] }))!
+      single.form.measure = 'cost_usd'
+      expect(body(single).side_measures).toEqual(['file_match'])
+    })
+
+    it('a Trial that had no side measures has none when repeated, and a changed main measure does not invent one', () => {
+      const r = repeatOf(stopped({ side_measures: [] }))!
+      expect(body(r).side_measures).toEqual([])
+      r.form.measure = 'cost_usd'
+      expect(body(r).side_measures).toEqual([])
+    })
+
+    it('leaves an empty source and empty other explanations out, and takes the older name of file match as the same measure', () => {
+      const r = repeatOf(stopped({ source: '', other_explanations: '', main_measure: 'right_files' }))!
+      const b = body(r)
+      expect(b).not.toHaveProperty('source')
+      expect(b).not.toHaveProperty('other_explanations')
+      expect(b.side_measures).toEqual(['cost_usd', 'minutes'])
+    })
+
+    it('a replication and a self-check carry nothing and send the same request as before', () => {
+      const rep = repeatOf(ended({ id: 65, state: 'counted' }))!
+      expect(rep.from).toBeNull()
+      expect(body(rep)).toEqual({ replicates: 65, budget_usd: 14 })
+      const self = repeatOf(labEnded('self_check', { id: 58 }))!
+      expect(self.from).toBeNull()
+      expect(body(self)).toEqual(toBody(self.form, null, self.replicates))
+    })
   })
 
   it('the kept text of a repeat has its own key', () => {

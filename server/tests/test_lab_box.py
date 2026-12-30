@@ -530,6 +530,60 @@ def test_helper_reads_regular_files_only(work: Path) -> None:
         lab_box_helper.op_read({"path": "/dev/null"})
 
 
+def test_edit_in_a_crlf_file_changes_only_the_lines_asked_for(work: Path) -> None:
+    path = work / "win.txt"
+    path.write_bytes(b"one\r\ntwo\r\nthree\r\nfour\r\n")
+    lab_box_helper.op_edit({"path": "win.txt", "old": "two", "new": "2"})
+    assert path.read_bytes() == b"one\r\n2\r\nthree\r\nfour\r\n"
+    # the agent writes LF; the file has CRLF: the match works and the new lines get the file's endings
+    lab_box_helper.op_edit({"path": "win.txt", "old": "2\nthree", "new": "two\nand a half\nthree"})
+    assert path.read_bytes() == b"one\r\ntwo\r\nand a half\r\nthree\r\nfour\r\n"
+    lab_box_helper.op_edit({"path": "win.txt", "old": "four", "new": "4\nfive"})  # one line becomes two
+    assert path.read_bytes() == b"one\r\ntwo\r\nand a half\r\nthree\r\n4\r\nfive\r\n"
+
+
+def test_edit_keeps_every_other_byte_of_a_file_with_mixed_endings(work: Path) -> None:
+    path = work / "mixed.txt"
+    path.write_bytes(b"a\nb\r\nc\rd\n\xc3\xa9\r\n")
+    lab_box_helper.op_edit({"path": "mixed.txt", "old": "c", "new": "C"})
+    assert path.read_bytes() == b"a\nb\r\nC\rd\n\xc3\xa9\r\n"
+    lab_box_helper.op_edit({"path": "mixed.txt", "old": "a\nb", "new": "a\nB"})  # found as written: nothing is converted
+    assert path.read_bytes() == b"a\nB\r\nC\rd\n\xc3\xa9\r\n"
+
+
+def test_edit_in_an_lf_file_stays_lf(work: Path) -> None:
+    path = work / "unix.txt"
+    path.write_bytes(b"a\nb\n")
+    lab_box_helper.op_edit({"path": "unix.txt", "old": "a\nb", "new": "x\ny\nz"})
+    assert path.read_bytes() == b"x\ny\nz\n"
+
+
+@pytest.mark.timeout(10)  # the old code opened a pipe for reading and waited for a writer
+def test_edit_refuses_a_pipe_and_a_file_that_is_not_a_regular_one(work: Path) -> None:
+    os.mkfifo(work / "pipe")
+    with pytest.raises(ValueError, match="not a regular file"):
+        lab_box_helper.op_edit({"path": "pipe", "old": "a", "new": "b"})
+    with pytest.raises(ValueError, match="not a regular file"):
+        lab_box_helper.op_edit({"path": "/dev/null", "old": "a", "new": "b"})
+
+
+def test_edit_refuses_a_file_over_the_size_limit_and_leaves_it_alone(work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lab_box_helper, "FILE_BYTES", 100)
+    path = work / "big.txt"
+    path.write_bytes(b"needle " + b"x" * 200)
+    with pytest.raises(ValueError, match="over 100 bytes"):
+        lab_box_helper.op_edit({"path": "big.txt", "old": "needle", "new": "pin"})
+    assert path.read_bytes() == b"needle " + b"x" * 200
+
+
+def test_edit_refuses_a_file_that_is_not_utf8_text_and_leaves_it_alone(work: Path) -> None:
+    path = work / "bin.dat"
+    path.write_bytes(b"abc\xff\xfe")
+    with pytest.raises(ValueError, match="not UTF-8"):
+        lab_box_helper.op_edit({"path": "bin.dat", "old": "abc", "new": "x"})
+    assert path.read_bytes() == b"abc\xff\xfe"
+
+
 def test_helper_search(work: Path) -> None:
     (work / "a.py").write_text("x = 1\nneedle = 2\n")
     (work / "b.txt").write_text("needle\n")

@@ -31,6 +31,7 @@ def still(monkeypatch) -> StillClock:
     """The loop sleeps (a tick, a watch) on a clock that stands still: no real second is spent."""
     clock = StillClock()
     monkeypatch.setattr(lab_loop, "asyncio", clock.asyncio())
+    monkeypatch.setattr(lab_loop, "clock", clock.monotonic)  # the retry after an error counts on the same clock
     clock.go()
     return clock
 
@@ -640,6 +641,140 @@ def test_a_step_that_fails_is_logged_and_the_loop_goes_on(tmp_path, runner, monk
 
     run(main())
     assert any("lab step failed" in r.getMessage() for r in caplog.records)
+
+
+# -- one broken experiment does not stop the others (#1572) -----------------------------------------------------------
+
+
+class Broken(FakeRunner):
+    """Fails in `plan` or in `finish` for the experiments named in `plan_fails` / `finish_fails` while `broken` is true."""
+
+    def __init__(self, **kw) -> None:
+        super().__init__(**kw)
+        self.broken = True
+        self.plan_fails: set[int] = set()
+        self.finish_fails: set[int] = set()
+        self.plan_calls: list[int] = []
+        self.states_seen: list[str] = []
+
+    async def plan(self, engine, row, jobs):
+        self.plan_calls.append(row.id)
+        self.states_seen.append(lab.get_row(engine, row.id).state)
+        if self.broken and row.id in self.plan_fails:
+            raise RuntimeError("plan broke")
+        return await super().plan(engine, row, jobs)
+
+    async def finish(self, engine, row, jobs):
+        if self.broken and row.id in self.finish_fails:
+            raise RuntimeError("finish broke")
+        return await super().finish(engine, row, jobs)
+
+
+async def steps(h, still, n: int) -> None:
+    """`n` steps of the loop, each after more than `RETRY_S` of the loop's clock."""
+    for _ in range(n):
+        still.now += lab_loop.RETRY_S + 1
+        await lab_loop.step(h.rt)
+
+
+def test_an_experiment_that_always_fails_is_paused_with_its_error_and_the_next_one_runs(tmp_path, monkeypatch, still):
+    async def main():
+        broken = install(monkeypatch, Broken())
+        h = make(tmp_path, loops=())
+        first, second = approved(h.engine, budget_usd=10), approved(h.engine, budget_usd=10)
+        broken.plan_fails = {first}
+        await h.rt.start()
+        await steps(h, still, 2)
+        assert state(h, first) == "running" and lab.get_row(h.engine, first).pause_code == ""  # two in a row: not yet
+        await steps(h, still, 1)
+        row = lab.get_row(h.engine, first)
+        assert (row.state, row.pause_code) == ("paused", "error")
+        assert "3 tries in a row failed" in row.pause_reason and "plan broke" in row.pause_reason
+        await steps(h, still, 4)
+        assert state(h, second) == "counted" and statuses(h, second) == {"a": "done", "b": "done"}
+        assert lab.get_row(h.engine, first).pause_code == "error"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_experiment_whose_finish_always_fails_is_paused_and_the_next_one_runs(tmp_path, monkeypatch, still):
+    async def main():
+        broken = install(monkeypatch, Broken())
+        h = make(tmp_path, loops=())
+        first, second = approved(h.engine, budget_usd=10), approved(h.engine, budget_usd=10)
+        broken.finish_fails = {first}
+        await h.rt.start()
+        await steps(h, still, 14)
+        row = lab.get_row(h.engine, first)
+        assert (row.state, row.pause_code) == ("paused", "error") and "finish broke" in row.pause_reason
+        assert statuses(h, first) == {"a": "done", "b": "done"}  # the work was done: only the ending failed
+        assert state(h, second) == "counted"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_error_is_not_tried_again_before_the_retry_time(tmp_path, monkeypatch, still):
+    async def main():
+        broken = install(monkeypatch, Broken())
+        h = make(tmp_path, loops=())
+        first = approved(h.engine, budget_usd=10)
+        broken.plan_fails = {first}
+        await h.rt.start()
+        await lab_loop.step(h.rt)
+        await lab_loop.step(h.rt)
+        still.now += lab_loop.RETRY_S - 1
+        await lab_loop.step(h.rt)
+        assert broken.plan_calls == [first]
+        still.now += 2
+        await lab_loop.step(h.rt)
+        assert broken.plan_calls == [first, first]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_two_failures_and_then_success_never_pause(tmp_path, monkeypatch, still):
+    async def main():
+        broken = install(monkeypatch, Broken())
+        h = make(tmp_path, loops=())
+        first = approved(h.engine, budget_usd=10)
+        broken.plan_fails = {first}
+        await h.rt.start()
+        await steps(h, still, 2)
+        broken.broken = False  # a git or disk error that went away by itself
+        await steps(h, still, 4)
+        row = lab.get_row(h.engine, first)
+        assert (row.state, row.pause_code) == ("counted", "")
+        assert set(broken.states_seen) == {"running"}  # it was never paused on the way
+        assert h.rt.lab_errors == {}
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_paused_experiment_is_tried_every_five_minutes_and_goes_on_when_the_error_is_gone(tmp_path, monkeypatch, still):
+    async def main():
+        broken = install(monkeypatch, Broken())
+        h = make(tmp_path, loops=())
+        first = approved(h.engine, budget_usd=10)
+        broken.plan_fails = {first}
+        await h.rt.start()
+        await steps(h, still, 3)
+        assert lab.get_row(h.engine, first).pause_code == "error"
+        tried = len(broken.plan_calls)
+        still.now += lab_loop.PAUSED_RETRY_S - 1  # too early: nothing is tried
+        await lab_loop.step(h.rt)
+        assert len(broken.plan_calls) == tried
+        broken.broken = False
+        still.now += 2
+        await steps(h, still, 4)
+        row = lab.get_row(h.engine, first)
+        assert (row.state, row.pause_code, row.pause_reason) == ("counted", "", "")
+        await h.rt.stop()
+
+    run(main())
 
 
 # -- the runner may resize a job that was given back, or drop it (#1464) ------------------------------------------------------

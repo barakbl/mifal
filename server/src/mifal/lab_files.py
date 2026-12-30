@@ -551,7 +551,8 @@ def _write_new(path: Path, data: bytes) -> None:
 
 def store(paths: RuntimePaths, experiment: int, results: Results, extra: dict[str, Any] | None = None) -> Path:
     """Write the files of `results` in a staging folder in the experiment's folder, then rename it to `results/` (a second
-    collection replaces the first). The staging folder is removed on every failure. Returns the `results/` folder."""
+    collection replaces the first). The staging folder is removed on every failure; when the new folder did not arrive, the earlier
+    `results/` is put back first. Returns the `results/` folder."""
     lab = lab_folder(paths, experiment)
     staging = Path(tempfile.mkdtemp(prefix=f".incoming-{os.getpid()}-", dir=lab))
     old = staging.with_name(staging.name + "-old")
@@ -583,7 +584,17 @@ def store(paths: RuntimePaths, experiment: int, results: Results, extra: dict[st
         os.rename(staging, target)
         return target
     finally:
+        target = lab / RESULTS
+        restored = True
+        if os.path.lexists(old) and not os.path.lexists(target):
+            try:
+                os.rename(old, target)  # the new folder did not arrive: the earlier results come back
+            except OSError as exc:
+                restored = False
+                log.warning("could not put the earlier results back from %s: %s", old, exc)
         for path in (staging, old):
+            if path == old and not restored:
+                continue  # kept: the next clean-up tries again
             if os.path.lexists(path):
                 if path.is_symlink():
                     path.unlink()
@@ -593,9 +604,22 @@ def store(paths: RuntimePaths, experiment: int, results: Results, extra: dict[st
             _live_incoming.difference_update({staging, old})
 
 
+def _newest(paths: list[Path]) -> Path | None:
+    best: tuple[float, Path] | None = None
+    for path in paths:
+        try:
+            when = path.stat().st_mtime
+        except OSError:
+            continue
+        if best is None or when > best[0]:
+            best = (when, path)
+    return best[1] if best else None
+
+
 def clean_incoming(runtime_root: Path) -> list[Path]:
     """Remove the staging folders a crash left in `_lab/<n>/` (`.incoming-<pid>-...`): real folders whose process is gone, or
-    is this one and holds none. A folder of another live process stays."""
+    is this one and holds none. A folder of another live process stays. A `...-old` folder is the earlier `results/` that `store`
+    moved away: when `results/` is missing (a stop between the two moves) the newest one is moved back, not removed."""
     removed: list[Path] = []
     try:
         experiments = sorted(os.listdir(runtime_root / LAB_DIR))
@@ -609,6 +633,7 @@ def clean_incoming(runtime_root: Path) -> list[Path]:
             names = sorted(os.listdir(folder))
         except OSError:
             continue
+        stale: list[Path] = []
         for name in names:
             m = INCOMING.match(name)
             path = folder / name
@@ -619,6 +644,16 @@ def clean_incoming(runtime_root: Path) -> list[Path]:
                 mine = path in _live_incoming
             if mine or (pid != os.getpid() and pid_alive(pid)):
                 continue
+            stale.append(path)
+        earlier = _newest([p for p in stale if p.name.endswith("-old")])
+        if earlier is not None and not os.path.lexists(folder / RESULTS):
+            try:
+                os.rename(earlier, folder / RESULTS)
+                stale.remove(earlier)
+            except OSError as exc:
+                log.warning("could not put the earlier results back from %s: %s", earlier, exc)
+                stale.remove(earlier)  # kept for the next clean-up
+        for path in stale:
             try:
                 _remove(path)
             except OSError as exc:

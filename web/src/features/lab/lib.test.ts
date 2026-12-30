@@ -44,6 +44,7 @@ describe('chipOf', () => {
     [{ state: 'paused', pause_code: 'ticket' }, 'On hold', 'dashed'],
     [{ state: 'paused', pause_code: 'budget' }, 'Paused', 'dashed'],
     [{ state: 'paused', pause_code: 'no_runner' }, 'Paused', 'dashed'],
+    [{ state: 'paused', pause_code: 'error' }, 'Paused', 'dashed'],
     [{ state: 'counted' }, 'Ended', 'plain'],
     [{ state: 'decided' }, 'Decided', 'plain'],
     [{ state: 'stopped' }, 'Stopped', 'plain'],
@@ -234,12 +235,18 @@ describe('pauseSentence (R46): each reason of the gate has its own plain sentenc
     expect(text).not.toMatch(NO_ACTION)
   })
 
+  it('error: gives the reason, says mifal tries again by itself and that the owner may stop it', () => {
+    const text = pauseSentence(paused('error', '3 tries in a row failed: disk is full'))
+    expect(text).toBe('3 tries in a row failed: disk is full. mifal tries again every few minutes and goes on by itself when the error is gone. Stop it if it stays.')
+    expect(statusLine(labItem({ id: 1, state: 'paused', pause_code: 'error' }))).toBe('Paused after an error')
+  })
+
   it('an unknown code shows the server\'s words, and a running experiment has no sentence', () => {
     expect(pauseSentence(paused('' as never, 'something new'))).toBe('Something new.')
     expect(pauseSentence(labDetail({ id: 1, state: 'running', pause_code: '', pause_reason: '' }))).toBe('')
   })
 
-  it('only the budget and a missing runner need the owner', () => {
-    expect(['usage_limit', 'ticket', 'hours', 'experiment', 'budget', 'no_runner'].map((c) => needsOwner(c as never))).toEqual([false, false, false, false, true, true])
+  it('only the budget, a missing runner and an error need the owner', () => {
+    expect(['usage_limit', 'ticket', 'hours', 'experiment', 'budget', 'no_runner', 'error'].map((c) => needsOwner(c as never))).toEqual([false, false, false, false, true, true, true])
   })
 })

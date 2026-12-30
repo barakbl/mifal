@@ -153,6 +153,22 @@ export function withMeasure(f: WizardForm, patch: Partial<Pick<WizardForm, 'meas
   return out
 }
 
+/** What a repeat of a stopped Trial keeps of the plan beyond the form (#1572). The looks are computed again only when the tickets changed. */
+function carried(f: WizardForm, from: RepeatFrom, tickets: number, looks: number[]): DraftBody {
+  const id = measureId(f)
+  const same = from.main_measure === id || (f.measure === 'file_match' && from.main_measure === 'right_files')
+  const kept = from.side_measures.filter((x) => x !== id)
+  const own = same ? from.side_measures : kept
+  return {
+    ...(from.source ? { source: from.source } : {}),
+    ...(from.other_explanations ? { other_explanations: from.other_explanations } : {}),
+    main_measure: id,
+    // The default only when taking out the new main measure emptied a list that had something: an empty list stays empty.
+    side_measures: own.length > 0 || from.side_measures.length === 0 ? own : sideMeasuresFor(id),
+    looks: from.tickets === tickets && from.looks.length > 0 ? from.looks : looks,
+  }
+}
+
 /** The side measures of a plan: never the main measure (a side measure explains and never decides). */
 const sideMeasuresFor = (id: string) => (id === 'cost_usd' ? ['file_match'] : ['cost_usd'])
 
@@ -290,9 +306,10 @@ export type DraftBody = Record<string, unknown>
 
 /**
  * The body of the request. A new Planner draft carries the whole plan; an edit sends the fields the form shows, and `looks` only
- * when the tickets changed and `main_measure` only when the draft has none, so what was written elsewhere stays.
+ * when the tickets changed and `main_measure` only when the draft has none, so what was written elsewhere stays. `from` (a repeat of a
+ * stopped Trial, #1572) brings what the form does not show: `source`, `other_explanations`, and `looks` and `side_measures` as they were.
  */
-export function toBody(f: WizardForm, draft?: LabExperimentDetail | null, replicates: number | null = null): DraftBody {
+export function toBody(f: WizardForm, draft?: LabExperimentDetail | null, replicates: number | null = null, from: RepeatFrom | null = null): DraftBody {
   const tickets = Number(f.tickets.trim())
   const budget_usd = Number(f.budget_usd.trim())
   if (replicates !== null) return { replicates, budget_usd } // a repeat that is saved as a replication (#1422): the plan is its original's
@@ -313,6 +330,7 @@ export function toBody(f: WizardForm, draft?: LabExperimentDetail | null, replic
     budget_usd,
   }
   const looks = LOOKS.filter((x) => x <= tickets)
+  if (!draft && from) return { ...body, ...carried(f, from, tickets, looks) }
   if (!draft) return { ...body, main_measure: measureId(f), side_measures: sideMeasuresFor(measureId(f)), looks }
   if (draft.tickets !== tickets) body.looks = looks
   // the main measure is sent only when it differs from the draft's (file match and its older name right_files are one); then the side
@@ -458,6 +476,18 @@ export interface Repeat {
   bare: boolean
   /** the line under the title, `id="repeat-note"` */
   note: string
+  /** a repeat that is saved as a new draft carries what the form does not show (#1572); null for a replication and a self-check */
+  from: RepeatFrom | null
+}
+
+/** The parts of the plan of a stopped Trial that the form has no field for (#1572), and what its `looks` were made for. */
+export interface RepeatFrom {
+  source: string
+  other_explanations: string
+  looks: number[]
+  side_measures: string[]
+  main_measure: string
+  tickets: number | null
 }
 
 /**
@@ -484,7 +514,10 @@ export function repeatOf(d: LabExperimentDetail): Repeat | null {
     form.background = [base, `Repeats experiment ${d.id}, which was stopped${reason ? `: ${reason}` : ''}`].filter(Boolean).join('\n\n')
   }
   const pick = replicates !== null ? 'The Lab picks tickets that were not used there.' : 'The Lab picks the least-used tickets first.'
-  return { id: d.id, replicates, form, bare, note: `The plan is filled in from experiment ${d.id}. ${pick}` }
+  const from: RepeatFrom | null = replicates === null && !self
+    ? { source: d.source ?? '', other_explanations: d.other_explanations ?? '', looks: d.looks ?? [], side_measures: d.side_measures ?? [], main_measure: d.main_measure, tickets: d.tickets }
+    : null
+  return { id: d.id, replicates, form, bare, note: `The plan is filled in from experiment ${d.id}. ${pick}`, from }
 }
 
 // -- the text kept while the owner is away --------------------------------------------------------------------------------------
@@ -506,25 +539,44 @@ function isForm(v: unknown): v is WizardForm {
   )
 }
 
-/** The kept form, or null when there is none or the value is damaged. */
-export function readKept(key: string): WizardForm | null {
+function rawKept(key: string): string | null {
   let raw: string | null = memory.get(key) ?? null
   try {
     raw = window.sessionStorage.getItem(key) ?? raw
   } catch {
     // storage is closed (a private window): the copy in memory stands
   }
+  return raw
+}
+
+function parseKept(key: string): Record<string, unknown> | null {
+  const raw = rawKept(key)
   if (raw === null) return null
   try {
     const v: unknown = JSON.parse(raw)
-    return isForm(v) ? { ...blank(), ...v } : null // a form kept before the new fields has none of them
+    return typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : null
   } catch {
     return null
   }
 }
 
-export function writeKept(key: string, f: WizardForm): void {
-  const raw = JSON.stringify(f)
+/** The kept form, or null when there is none or the value is damaged. */
+export function readKept(key: string): WizardForm | null {
+  const v = parseKept(key)
+  if (!isForm(v)) return null
+  const { draft_updated: _basis, ...form } = v as WizardForm & { draft_updated?: unknown }
+  return { ...blank(), ...form } // a form kept before the new fields has none of them
+}
+
+/** The `updated` time of the draft the kept form was typed on (#1572); null for a form kept without one (an old copy, or no draft). */
+export function keptBasis(key: string): string | null {
+  const v = parseKept(key)
+  return v && typeof v.draft_updated === 'string' ? v.draft_updated : null
+}
+
+/** Keep the form; `basis` is the `updated` time of the draft it was typed on, so a draft that changed elsewhere is not overwritten by it. */
+export function writeKept(key: string, f: WizardForm, basis: string | null = null): void {
+  const raw = JSON.stringify(basis === null ? f : { ...f, draft_updated: basis })
   memory.set(key, raw)
   try {
     window.sessionStorage.setItem(key, raw)

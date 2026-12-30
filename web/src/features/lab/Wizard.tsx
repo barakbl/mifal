@@ -13,7 +13,7 @@ import { ErrorBox } from './ErrorBox'
 import { useAsk, useCancelAsk, useLabBlocks, useSaveDraft, useStartAsk } from './hooks'
 import { StepShell, Timeline } from './Timeline'
 import {
-  BUDGET_HINT, blank, check, choicesOf, dropAskId, dropKept, firstBad, formOfAnswer, fromDraft, keptKey, minUnit, RATIO, readAskId, readKept, sidesFor, stepsOf, summary, TICKETS_HINT, TITLES, toBody, whyOf, withMeasure, withoutWhy, writeAskId, writeKept,
+  BUDGET_HINT, blank, check, choicesOf, dropAskId, dropKept, firstBad, formOfAnswer, fromDraft, keptBasis, keptKey, minUnit, RATIO, readAskId, readKept, sidesFor, stepsOf, summary, TICKETS_HINT, TITLES, toBody, whyOf, withMeasure, withoutWhy, writeAskId, writeKept,
   type Choices, type Repeat, type StepId, type WizardForm,
 } from './wizardRules'
 import { FileField, NumberField, RadioCards, SelectField, TextAreaField, TextField } from './WizardFields'
@@ -37,9 +37,22 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
   // a replication keeps the plan of its original: only the budget is asked (an edited draft, or a repeat saved as a replication)
   const budgetOnly = (!!draft && draft.replicates !== null) || (!!repeat && repeat.replicates !== null)
   const fresh = (): WizardForm => (draft ? fromDraft(draft) ?? blank() : repeat ? { ...repeat.form } : blank())
-  const [start] = useState(() => { const kept = readKept(key); return { form: kept ?? fresh(), kept: kept !== null } })
+  // The copy in the tab is used only when it was typed on the draft as it is now: a draft that changed elsewhere (the command line, an
+  // agent) wins, and the copy is left out with a line that says so (#1572). A copy with no stamp cannot be shown to be current.
+  const [start] = useState(() => {
+    const kept = readKept(key)
+    const outdated = kept !== null && !!draft && keptBasis(key) !== draft.updated
+    return { form: kept && !outdated ? kept : fresh(), kept: kept !== null && !outdated, outdated }
+  })
   const [form, setForm] = useState<WizardForm>(start.form)
   const [restored, setRestored] = useState(start.kept)
+  const [outdated, setOutdated] = useState(start.outdated)
+  const [basis, setBasis] = useState<string | null>(draft?.updated ?? null) // the draft the typed text is based on, taken at mount
+  const clearedBasis = useRef<string | null>(null)
+  useEffect(() => {
+    if (start.outdated) dropKept(key) // not in the initializer: a render writes nothing
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, at mount
+  }, [])
   const [cleared, setCleared] = useState<WizardForm | null>(null) // the form "Start over" dropped, for Undo
   const [errors, setErrors] = useState<Errors | null>(null)
   const [focusId, setFocusId] = useState<string | null>(null)
@@ -118,8 +131,8 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
 
   // what was typed stays in the tab, with the step it is on
   useEffect(() => {
-    if (dirty.current) writeKept(key, { ...form, at })
-  }, [form, at, key])
+    if (dirty.current) writeKept(key, { ...form, at }, basis)
+  }, [form, at, key, basis])
 
   // a step change moves the focus to the step's heading; errors of another step go
   // The guard opens only once the new step is in the DOM (not when navigate() resolves: the router applies its state in a transition), and
@@ -232,9 +245,12 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
   function startOver() {
     const next = { ...fresh(), at: 0, max: 0 }
     setCleared({ ...form, at })
+    clearedBasis.current = basis
+    setBasis(draft?.updated ?? null) // a fresh form starts from the draft as it is now
     dropKept(key)
     dirty.current = false
     setRestored(false)
+    setOutdated(false)
     setErrors(null)
     setForm(next)
     void navigate({ search: search(0) }, { replace: true, state: { wiz: 0 } })
@@ -242,6 +258,7 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
   function undo() {
     if (!cleared) return
     setForm(cleared)
+    setBasis(clearedBasis.current)
     setRestored(true)
     dirty.current = true
     void rebuild(Math.min(cleared.at, stepsOf(cleared).length - 1))
@@ -260,7 +277,7 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
       return fail(bad.step, bad.errors)
     }
     setErrors(null)
-    save.mutate(toBody(form, draft, repeat?.replicates ?? null), {
+    save.mutate(toBody(form, draft, repeat?.replicates ?? null, repeat?.from ?? null), {
       onSuccess: (d) => {
         toast('Draft saved. Nothing was spent.')
         void navigate(repoPath(repo, `/lab/${d.id}`))
@@ -285,6 +302,11 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
         <div role="status" id="restored" className={NOTICE}>
           <span>What you typed before is still here.</span>
           <Button id="start-over" type="button" variant="outline" onClick={startOver} disabled={saving} className={BTN}>Start over</Button>
+        </div>
+      ) : null}
+      {outdated ? (
+        <div role="status" id="kept-outdated" className={NOTICE}>
+          <span>This draft was changed elsewhere, so the text you typed before was not used.</span>
         </div>
       ) : null}
       {cleared ? (
