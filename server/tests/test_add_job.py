@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from api_helpers import add_repo_dir, app_client, stub_factory
 
-from mifal import repo_job
+from mifal import repo_job, repo_review
 from mifal.github.account import FakeGitHubAccount
 from mifal.repo_job import AddJobs, Hooks, JobError
 from mifal.runtime import explore_after_merge
@@ -183,6 +183,79 @@ def test_a_gitignored_secret_is_not_committed(tmp_path, uhome):
     (folder / ".gitignore").write_text("/.env\n")
     assert jobs.run(jobs.create_job(_create_req(folder), folder).id).status == "done"
     assert ".env\n" not in _git(tmp_path / "gh" / "orenk" / "new-idea.git", "ls-tree", "-r", "--name-only", "main").replace(".gitignore", "")
+
+
+def _big(monkeypatch, folder, *names, size=3000):
+    """Files over the (lowered) 100 MB limit: the check is the same, the files stay small."""
+    monkeypatch.setattr(repo_review, "BIG_BYTES", 2000)
+    for name in names:
+        (folder / name).write_bytes(b"x" * size)
+
+
+def _has_head(folder) -> bool:
+    return subprocess.run(["git", "-C", str(folder), "rev-parse", "--verify", "-q", "HEAD"], capture_output=True).returncode == 0
+
+
+def test_a_file_over_100_mb_fails_before_the_first_commit_and_retry_works_once_it_is_ignored(tmp_path, uhome, monkeypatch):
+    jobs, _, _, registered, _ = _make(tmp_path)
+    folder = uhome / "big"
+    folder.mkdir()
+    (folder / "app.py").write_text("x = 1\n")
+    _big(monkeypatch, folder, "data.bin")
+    job = jobs.create_job(_create_req(folder), folder)
+
+    failed = jobs.run(job.id)
+
+    assert failed.status == "failed" and failed.failed_step == "commit"
+    assert failed.error.startswith("GitHub refuses files over 100 MB: data.bin (") and "MB)" in failed.error
+    assert failed.error.endswith("next: add it to .gitignore, then retry")
+    assert not _has_head(folder) and registered == []  # no commit was made: Retry can still change what goes into it
+    assert _git(folder, "diff", "--cached", "--name-only") == ""  # and nothing was staged
+
+    (folder / ".gitignore").write_text("data.bin\n")
+    jobs.retry(job.id)
+    done = jobs.run(job.id)
+    assert done.status == "done", done.error
+    remote = _git(tmp_path / "gh" / "orenk" / "new-idea.git", "ls-tree", "-r", "--name-only", "main").split()
+    assert "app.py" in remote and "data.bin" not in remote
+    assert (folder / "data.bin").exists()  # the file stays where it was
+
+
+def test_a_big_file_that_an_earlier_try_staged_and_that_is_ignored_now_stays_out_of_the_commit(tmp_path, uhome, monkeypatch):
+    jobs, _, _, _, _ = _make(tmp_path)
+    folder = uhome / "staged"
+    folder.mkdir()
+    _git(folder, "init", "-q", "-b", "main")
+    (folder / "app.py").write_text("x = 1\n")
+    _big(monkeypatch, folder, "data.bin")
+    _git(folder, "add", "-A")  # what a failed first try left behind
+    (folder / ".gitignore").write_text("data.bin\n")
+
+    assert jobs.run(jobs.create_job(_create_req(folder), folder).id).status == "done"
+
+    remote = _git(tmp_path / "gh" / "orenk" / "new-idea.git", "ls-tree", "-r", "--name-only", "main").split()
+    assert "app.py" in remote and "data.bin" not in remote and (folder / "data.bin").exists()
+
+
+def test_a_big_file_of_git_lfs_is_allowed(tmp_path, uhome, monkeypatch):
+    jobs, _, _, _, _ = _make(tmp_path)
+    folder = uhome / "lfs"
+    folder.mkdir()
+    _git(folder, "init", "-q", "-b", "main")
+    (folder / ".gitattributes").write_text("*.bin filter=lfs diff=lfs merge=lfs -text\n")
+    _big(monkeypatch, folder, "model.bin")
+    assert repo_review.big_files(folder) == []
+    (folder / "other.dat").write_bytes(b"x" * 3000)
+    assert [name for name, _ in repo_review.big_files(folder)] == ["other.dat"]  # only the LFS file is let through
+
+
+def test_many_big_files_are_named_up_to_five_and_counted(tmp_path, uhome, monkeypatch):
+    jobs, _, _, _, _ = _make(tmp_path)
+    folder = uhome / "many"
+    folder.mkdir()
+    _big(monkeypatch, folder, *[f"d{i}.bin" for i in range(7)])
+    failed = jobs.run(jobs.create_job(_create_req(folder), folder).id)
+    assert failed.status == "failed" and failed.error.count(".bin (") == 5 and " and 2 more. next: add them to .gitignore" in failed.error
 
 
 def test_clone_from_a_bare_repo_registers_with_an_explorer(tmp_path, uhome):

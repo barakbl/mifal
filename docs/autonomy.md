@@ -181,6 +181,7 @@ pick (`nothing`, `mifal_pick`, or `not_known`), and the times. Code: `blind_pick
 - **Everywhere:** run page, Inbox ("Look at mifal's picks" while the first picks wait), CLI, Telegram (a second message with
   Keep mine / Switch) and the GitHub comment (no pick in it; a reply is final and stored as `not_known`, left out of the numbers).
   `POST .../review/answer` and `mifal issue answer ... --final` in a script stay one step and are stored as "not measured".
+  A round that is `sent` while the run still waits (the answer never reached the run) can be sent again: `final` (or the same `first`) posts it once more, a new final pick replaces the stored one, and a first pick never changes. A second send after the run took the answer finds the run no longer waiting (409), so the run starts exactly once (#1570).
 - Closing the page between the screens keeps the first picks as a draft; the run waits. Nothing is sent by a timer.
 - The Dashboard counts all of this: docs/dashboard.md, "Questions".
 

@@ -442,11 +442,20 @@ class GitCli:
         """Make the branch one commit on `base_ref` with the tree it has now: `git reset --soft <base_ref>`, then a commit
         (docs/merge-stage.md). mifal squash-merges, so the shape of the history does not matter, the tree does. Returns
         the new head, or None when the tree equals the base's (nothing left to commit; the branch is then `base_ref`)."""
-        self._run(["reset", "--soft", base_ref], cwd=worktree)
-        if not self._run(["diff", "--cached", "--quiet"], cwd=worktree, check=False).returncode:
-            return None
-        self._run(["commit", "--no-verify", "-m", message], cwd=worktree, identity=True)
-        return self.rev_parse("HEAD", worktree)
+        old = self.rev_parse("HEAD", worktree)
+        try:
+            self._run(["reset", "--soft", base_ref], cwd=worktree)
+            if not self._run(["diff", "--cached", "--quiet"], cwd=worktree, check=False).returncode:
+                return None
+            self._run(["commit", "--no-verify", "-m", message], cwd=worktree, identity=True)
+            return self.rev_parse("HEAD", worktree)
+        except GitError as exc:
+            # The branch must not stay on the base with the work only staged (#1570): put it back on the old head.
+            try:
+                self._run(["reset", "--soft", old], cwd=worktree)
+            except GitError as back:
+                raise GitError(f"{exc}; putting the branch back on its old head {old} failed too: {back}") from exc
+            raise
 
     def carried_by_content(self, worktree: Path, base_ref: str) -> list[str]:
         """The non-merge commits of `base_ref..HEAD` (oldest first) whose change is already on `base_ref`: the same

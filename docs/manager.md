@@ -479,7 +479,11 @@ exit code 143. Four layers keep it from happening again:
   `xargs`) refuses `pkill`, `killall`, `skill`, `fuser -k`, `fkill`, `kill-port`, `kill -1`, `kill 0`, a negative number, and
   `kill` of a number that comes from a search (`$(pgrep ...)`, `lsof`, `ps`, a loop variable, backticks). `kill` of a job (`%1`),
   of `$!`, of `$(jobs -p)` and of a number of a program of the agent's own step stays allowed (`leftovers.owns_pid_for`). The
-  refusal says what to do instead.
+  refusal says what to do instead, with the same command prefix as `brief.stop_rule()` (the installed `mifal` can be older than
+  the server). After `xargs`, `timeout` and `find -exec`, only the word that is really started is a command (the first one after
+  their options, or after `-exec`): `grep -rl foo . | xargs grep -n kill` and `find . -name skill` are searches and pass, while
+  `xargs pkill`, `find . -exec pkill x {}` and `xargs sh -c 'pkill x'` stay refused. After an option the guard does not know, both
+  possible words are looked at (#1570).
 - **`mifal agent stop [NAME]`** (`cli_agent.py`) stops programs of the own step only, by the mark above and the process tree:
   SIGTERM, SIGKILL after 3 s. Never an agent (a marked process whose parent is the server), never the command's own parents.
   Without a name it lists them. `--dry-run` signals nothing; `--json` prints `{schema, ok, step, dry_run, programs, stopped}`.

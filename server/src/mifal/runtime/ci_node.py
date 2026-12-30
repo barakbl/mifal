@@ -260,7 +260,12 @@ async def _drop_carried_commits(ex: "RunExecutor", step: StepRecord, worktree: A
                         if o is None and sha not in carried and not subject.startswith("Merge ")), None)
             message = (f"{own or f'mifal(#{r.ticket})'}\n\nOne commit on {base}: the carried commits ({len(carried)}) and "
                        f"merge commits were dropped. The old head {old[:7]} is kept.")
-            if await _call(git.squash_onto, worktree, f"origin/{base}", message) is None:
+            try:
+                squashed = await _call(git.squash_onto, worktree, f"origin/{base}", message)
+            except RunFailure as exc:
+                await _put_back(git, worktree, old, exc)  # #1570: never leave the branch on the base with the work only staged
+                raise
+            if squashed is None:
                 await _call(git.reset_hard, worktree, old)
                 ex._event("warning", f"Nothing of the branch is left once the commits already on {base} are dropped", step=step.id)
                 return None
@@ -268,7 +273,7 @@ async def _drop_carried_commits(ex: "RunExecutor", step: StepRecord, worktree: A
         await _call(git.keep_ref, f"refs/mifal/replaced/{r.ticket}-{old[:7]}", old)
         r.base_sha = await _call(git.merge_base, f"origin/{base}", "HEAD", worktree)
     except (RunFailure, GitError) as exc:
-        if isinstance(exc, _ConflictLoop) or (isinstance(exc, RunFailure) and exc.reason not in ("git_error", "github_error")):
+        if isinstance(exc, (_ConflictLoop, _BranchNotRestored)) or (isinstance(exc, RunFailure) and exc.reason not in ("git_error", "github_error")):
             raise
         ex._event("warning", f"Could not check the branch for commits carried from another ticket: {exc}", step=step.id)
         return None
@@ -280,6 +285,23 @@ async def _drop_carried_commits(ex: "RunExecutor", step: StepRecord, worktree: A
     )
     ex._save()
     return "moved"
+
+
+class _BranchNotRestored(RunFailure):
+    """A squash failed and the branch could not be put back on its old head. The callers' "could not check: go on"
+    handlers re-raise it: the step fails with the old commit in the text (#1570)."""
+
+
+async def _put_back(git: Any, worktree: Any, old: str, cause: RunFailure) -> None:
+    """After a failed squash, the branch is on its old head again: `squash_onto` puts back its own reset, and a merge of
+    the base made before it is undone here. When that fails too, raise `_BranchNotRestored` with the full old sha."""
+    try:
+        if await _call(git.rev_parse, "HEAD", worktree) != old:
+            await _call(git.reset_hard, worktree, old)
+    except RunFailure as back:
+        raise _BranchNotRestored(
+            "git_error", f"{cause.message}; putting the branch back on its old head {old} failed too: {back.message}",
+        ) from back
 
 
 _REBUILD_LEAD = (

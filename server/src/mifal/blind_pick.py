@@ -397,6 +397,34 @@ def put_final(review: StepReview, round_no: int, picks: list[tuple[str, str | No
     return answers(review)
 
 
+def resend(review: StepReview, round_no: int, picks: list[tuple[str, str | None, str | None]], now: str, *, first: bool) -> list[str]:
+    """#1570: a round that is `sent` while its review still waits (the answer never reached the run) is sent again. With
+    `first`, the first picks must be the stored ones (a first pick is never changed). Otherwise a final pick that is given
+    replaces the stored one, and one that is not given stays. Returns the answers the run gets."""
+    rnd = _need(review)
+    _check_round(rnd, round_no)
+    if rnd.state != "sent":
+        raise _err("not_sent", "this question was not sent yet", "answer it as before")
+    given: dict[str, Pick] = {}
+    for qid, option, text in picks:
+        qp = _find(rnd, qid)
+        if option is None and text is not None and not text.strip() and ticket_questions.is_ticket_id(qid):
+            pick = Pick(question=qid, skipped=True)
+        elif option or (text or "").strip():
+            pick = normalize(_item(review, qid), option, text)
+        else:
+            continue  # an empty one keeps the stored pick
+        if first and (qp.first is None or (qp.first.option, qp.first.text, qp.first.skipped) != (pick.option, pick.text, pick.skipped)):
+            raise _err("first_set", f"{qid} already has a first pick", "reload the question")
+        given[qid] = pick
+    if not first:
+        for qp in rnd.questions:
+            if qp.id in given:
+                qp.final, qp.final_at = given[qp.id], now
+                qp.changed_by = _changed_by(review, qp)
+    return answers(review)
+
+
 def _changed_by(review: StepReview, qp: QuestionPicks) -> Any:
     if qp.final is None or qp.first is None or (qp.final.option, qp.final.text) == (qp.first.option, qp.first.text):
         return None

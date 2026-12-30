@@ -34,7 +34,7 @@ from .ports import GhIssueDetail, GhReviewComment, WorktreeState
 from .stopped_step import USED_UP, Stopped, duration_text
 from . import context_report, finding_merge
 from .review_panel import panel_name
-from .roles import STRUCTURED_RULE, brain_search_prefix, render_review_md, render_verdict_md
+from .roles import STRUCTURED_RULE, agent_stop_command, brain_search_prefix, render_review_md, render_verdict_md
 
 MAX_PROMPT_BYTES = 60 * 1024
 REVIEWER_MAX_PROMPT_BYTES = 116 * 1024  # 60 KB held a diff of 28; it may be 56, and 28 more of the reviewer's own files
@@ -1279,7 +1279,7 @@ CURL_REVIEWER_RULE = (
 def stop_rule() -> str:
     """#1490: the one line that keeps an agent from stopping other agents. The command is named as the brain search is (the
     installed `mifal` can be older than this server and lack `agent stop`)."""
-    command = brain_search_prefix().removesuffix(" brain search") + " agent stop"
+    command = agent_stop_command()
     return (
         f"Stop your own programs with `{command} NAME` (without NAME it lists them), never by searching for a name: "
         "`pkill`, `killall` and `kill $(pgrep ...)` can stop other agents and are refused."

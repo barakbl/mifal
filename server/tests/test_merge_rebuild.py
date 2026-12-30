@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from api_helpers import ctx_of
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_merge_manager import merge, merge_on, seed  # noqa: F401  (merge_on: autouse fixture)
@@ -17,7 +19,7 @@ from mifal.profile import save_profile
 from mifal.runtime.checks_runner import ShellResult
 from mifal.runtime.stack import carried_anywhere
 from mifal.schemas import RepoProfile, RunRecord, VerifiedCommand
-from mifal.vcs.git import GitCli
+from mifal.vcs.git import GitCli, GitError
 
 
 def commit(root: Path, rel: str, text: str, message: str, *, append: bool = False) -> None:
@@ -201,3 +203,24 @@ def test_squash_onto_makes_one_commit_with_the_tree_and_merge_abort_is_a_no_op_w
     assert git(repo, "rev-list", "--count", "main..HEAD") == "1" and git(repo, "rev-parse", "HEAD^{tree}") == tree
     assert head == git(repo, "rev-parse", "HEAD")
     assert cli.squash_onto(repo, "HEAD", "again") is None  # nothing differs from the base: no commit
+
+
+def test_a_squash_whose_commit_fails_puts_the_branch_back_on_its_old_head(tmp_path):
+    """#1570: `git reset --soft` needs no index.lock, `git commit` does. With the lock held the commit fails; the branch
+    must not stay on the base with the work only staged."""
+    repo = init_repo(tmp_path / "r")
+    git(repo, "checkout", "-q", "-b", "feature")
+    commit(repo, "b.txt", "b\n", "one")
+    commit(repo, "c.txt", "c\n", "two")
+    cli = GitCli(repo)
+    old, tree = git(repo, "rev-parse", "HEAD"), git(repo, "rev-parse", "HEAD^{tree}")
+    lock = repo / ".git" / "index.lock"
+    lock.write_text("")
+
+    with pytest.raises(GitError):
+        cli.squash_onto(repo, "main", "squashed")
+    lock.unlink()
+
+    assert git(repo, "rev-parse", "HEAD") == old and git(repo, "rev-parse", "HEAD^{tree}") == tree
+    assert git(repo, "rev-list", "--count", "main..HEAD") == "2"
+    assert git(repo, "status", "--porcelain") == ""  # the index is the old tree again: nothing is left staged

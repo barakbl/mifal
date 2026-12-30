@@ -19,10 +19,19 @@ from collections.abc import Callable
 
 #: the first sentence is the refusal's stable part (the executor and the tests look for it)
 STOP_DENIAL = "An agent may stop only what it started."
-STOP_HINT = (
-    ' List your programs with "mifal agent stop", then stop one with "mifal agent stop NAME"; '
-    "or kill a job of your own shell (`kill %1`, `kill $!`)."
-)
+
+
+def stop_hint() -> str:
+    """What to do instead, with the same command prefix as `brief.stop_rule()`: the installed `mifal` can be older than this
+    server and lack `agent stop` (#1570)."""
+    from .roles import agent_stop_command  # local: roles imports a lot
+
+    command = agent_stop_command()
+    return (
+        f' List your programs with "{command}", then stop one with "{command} NAME"; '
+        "or kill a job of your own shell (`kill %1`, `kill $!`)."
+    )
+
 
 _ALWAYS = frozenset({"pkill", "killall", "killall5", "skill", "fkill", "kill-port", "fkill-cli", "taskkill"})
 _KILLERS = _ALWAYS | {"kill"}
@@ -86,7 +95,7 @@ def substitutions(word: str) -> list[str]:
 def text_denial(text: str) -> str | None:
     """For a command that cannot be tokenised (an unterminated quote): a plain text match, as for `gh`."""
     if _CODE_RE.search(text) or re.search(r"(?<![\w-])kill\s+(-\w+\s+)*(-1|0|\$\(|`)", text):
-        return STOP_DENIAL + STOP_HINT
+        return STOP_DENIAL + stop_hint()
     return None
 
 
@@ -157,31 +166,137 @@ def kill_denial(args: list[str], bg: set[str], owns_pid: Callable[[int], bool] |
     return None if why is None else why
 
 
+#: words that only put something in front of the command (`sudo pkill x`, `env X=1 find ...`)
+_PREFIXES = frozenset({"env", "sudo", "doas", "command", "time", "nice", "nohup", "builtin", "exec", "setsid", "stdbuf", "ionice"})
+_RUNNERS = frozenset({"xargs", "timeout", "find"})
+_EXEC_FLAGS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+
+
+class _Options:
+    """The options of a runner: short ones that take a value (`-n 1`, `-n1`), that may have one attached (`-i{}`), that
+    take none, and the long ones."""
+
+    def __init__(self, value: str, attached: str, flag: str, long_value: tuple[str, ...], long_flag: tuple[str, ...]) -> None:
+        self.value, self.attached, self.flag = value, attached, flag
+        self.long_value, self.long_flag = frozenset(long_value), frozenset(long_flag)
+
+
+_XARGS = _Options(
+    "nILPsEdaJRS", "iel", "0rtpxov",
+    ("--max-args", "--max-lines", "--max-procs", "--max-chars", "--delimiter", "--arg-file", "--process-slot-var"),
+    ("--null", "--no-run-if-empty", "--verbose", "--interactive", "--open-tty", "--exit", "--show-limits", "--replace", "--eof",
+     "--help", "--version"),
+)
+_TIMEOUT = _Options("ks", "", "vp", ("--kill-after", "--signal"), ("--foreground", "--preserve-status", "--verbose", "--help", "--version"))
+
+
+def _after_options(words: list[str], j: int, spec: _Options) -> list[int]:
+    """The indexes where the first word after the options that start at `j` may be. One index when every option is known;
+    after an option it does not know, both: it takes no value, or it takes the next word (doubt means refused)."""
+    found: list[int] = []
+
+    def walk(j: int) -> None:
+        if j >= len(words):
+            found.append(len(words))
+            return
+        w = words[j]
+        if w == "--":
+            found.append(j + 1)
+        elif not w.startswith("-") or w == "-":
+            found.append(j)
+        elif w.startswith("--"):
+            name, eq, _ = w.partition("=")
+            if name in spec.long_value:
+                walk(j + 1 if eq else j + 2)
+            elif name in spec.long_flag or eq:
+                walk(j + 1)
+            else:
+                walk(j + 1)
+                walk(j + 2)
+        else:
+            for k, c in enumerate(w[1:], 1):
+                if c in spec.value:
+                    walk(j + 1 if k + 1 < len(w) else j + 2)
+                    return
+                if c in spec.attached:
+                    walk(j + 1)
+                    return
+                if c not in spec.flag:
+                    walk(j + 1)
+                    walk(j + 2)
+                    return
+            walk(j + 1)
+
+    walk(j)
+    return sorted(set(found))
+
+
+def _runner_at(words: list[str]) -> int | None:
+    """The index of the `xargs`, `timeout` or `find` this command is, after `sudo`, `env X=1`, `time` ... in front of it."""
+    for i, w in enumerate(words):
+        if _base(w) in _RUNNERS:
+            return i
+        if _base(w) in _PREFIXES or w.startswith("-") or ("=" in w and not w.startswith(("=", "/"))):
+            continue
+        return None
+    return None
+
+
+def _launched(words: list[str], i: int) -> list[list[str]]:
+    """What the runner at `words[i]` starts, as the words from the started command on (the first one is the command). Only
+    that word is a command: `xargs grep -n kill` starts `grep`, and `kill` is its argument."""
+    runner = _base(words[i])
+    if runner == "find":
+        return [words[k + 1:] for k, w in enumerate(words[i + 1:], i + 1) if w in _EXEC_FLAGS and k + 1 < len(words)]
+    if runner == "xargs":
+        return [words[j:] for j in _after_options(words, i + 1, _XARGS) if j < len(words)]
+    return [words[j + 1:] for j in _after_options(words, i + 1, _TIMEOUT) if j + 1 < len(words)]  # the duration comes first
+
+
+def _started_denial(tail: list[str], via_jobs: bool) -> bool:
+    """True when the command that starts at `tail[0]` stops programs: it is one itself, or a runner that starts one. A
+    prefix (`sudo`, `env`) or another starter (`nice`, `npx`): every word counts. `via_jobs`: `jobs -p | xargs kill`."""
+    if not tail:
+        return False
+    first = _base(tail[0])
+    if first in _ALWAYS or (first == "kill" and not via_jobs):
+        return True
+    if first in _RUNNERS:
+        return any(_started_denial(t, via_jobs=False) for t in _launched(tail, 0))
+    if first in _PREFIXES or first in _STARTERS or ("=" in tail[0] and not tail[0].startswith(("=", "/"))):
+        return any(_base(w) in _KILLERS for w in tail)
+    return False
+
+
 def segment_denial(
     words: list[str], tool: str | None, args: list[str], bg: set[str],
     owns_pid: Callable[[int], bool] | None, previous: list[str],
 ) -> str | None:
     """The reason to refuse one simple command, or None. `words` are the command's words after control keywords, `tool`
     the command word and `args` what follows it; `previous` is the words of the segment before it (`jobs -p | xargs kill`)."""
-    refusal = STOP_DENIAL + STOP_HINT
+    refusal = STOP_DENIAL + stop_hint()
     first = _base(words[0]) if words else ""
-    if tool in _STARTERS or first in _STARTERS:  # `xargs kill`, `timeout 5 kill 1`, `npx kill-port 3000`
-        for w in words:
-            b = _base(w)
-            if b in _ALWAYS or (b == "kill" and not (first == "xargs" and _is_jobs_list(previous))):
+    runner = _runner_at(words)
+    if runner is not None:  # `xargs`, `timeout`, `find -exec`: only the word that is really started counts (#1570)
+        for tail in _launched(words, runner):
+            if _started_denial(tail, via_jobs=_base(words[runner]) == "xargs" and _is_jobs_list(previous)):
                 return refusal
-        if first == "xargs" and tool == "kill":  # fed by `jobs -p`: the pids are the shell's own jobs
-            return None
+        if _base(words[runner]) == "xargs" and tool == "kill" and _is_jobs_list(previous):
+            return None  # fed by `jobs -p`: the pids are the shell's own jobs
+    elif tool in _STARTERS or first in _STARTERS:  # `npx kill-port 3000`, `nohup kill 1`: every word counts
+        for w in words:
+            if _base(w) in _KILLERS:
+                return refusal
     if tool is not None:
         if tool in _ALWAYS:
-            return f"{STOP_DENIAL} `{tool}` can reach programs of other agents and of the owner.{STOP_HINT}"
+            return f"{STOP_DENIAL} `{tool}` can reach programs of other agents and of the owner.{stop_hint()}"
         if tool == "fuser" and any(a.startswith("-") and not a.startswith("--") and "k" in a[1:] for a in args):
-            return f"{STOP_DENIAL} `fuser -k` can reach programs of other agents and of the owner.{STOP_HINT}"
+            return f"{STOP_DENIAL} `fuser -k` can reach programs of other agents and of the owner.{stop_hint()}"
         if tool == "kill":
             why = kill_denial(args, bg, owns_pid)
-            return None if why is None else f"{STOP_DENIAL} `kill`: {why}.{STOP_HINT}"
+            return None if why is None else f"{STOP_DENIAL} `kill`: {why}.{stop_hint()}"
         if INTERPRETER_RE.match(tool) and code_denial(args):
-            return f"{STOP_DENIAL} The code names a program that stops others.{STOP_HINT}"
+            return f"{STOP_DENIAL} The code names a program that stops others.{stop_hint()}"
     for w in words:  # `k=pkill; $k x`: a variable that holds the program
         if "=" in w and not w.startswith(("=", "-")):
             name, _, value = w.partition("=")
