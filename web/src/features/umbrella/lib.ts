@@ -94,6 +94,15 @@ export function newestFirst(entries: UmbrellaLogEntry[]): UmbrellaLogEntry[] {
     .map((x) => x.e)
 }
 
+/** The most rows one Fix takes: the server's limit (`UmbrellaFixRequest.rows`). */
+export const MAX_ROWS = 30
+
+/** "14:05" on the 24-hour clock, for "Shown as of". */
+export function clock(ms: number): string {
+  const d = new Date(ms)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
 /** Every id a row of the result can be chosen by (rows that cannot be chosen are not in it). A choice whose row is gone is dropped. */
 export function chooseableIds(r: UmbrellaResult): Set<string> {
   const ids = new Set<string>()

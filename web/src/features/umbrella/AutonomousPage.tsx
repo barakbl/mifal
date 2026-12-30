@@ -10,7 +10,7 @@ import { api } from '@/lib/api/client'
 import { useRepoId } from '@/lib/repo'
 import { DecisionBar } from './DecisionBar'
 import { useUmbrellaResult } from './hooks'
-import { chooseableIds } from './lib'
+import { chooseableIds, clock } from './lib'
 import { Overview } from './Overview'
 import { Result } from './Result'
 import { Tickets } from './Tickets'
@@ -46,12 +46,17 @@ export function AutonomousPage({ n }: { n: number }) {
   const toggle = (id: string) => setChosen((cur) => { const next = new Set([...cur].filter((id) => valid.has(id))); if (!next.delete(id)) next.add(id); return next })
 
   if (q.isPending) return <div className="space-y-3" aria-busy="true" aria-label="Loading the umbrella" data-testid="umbrella-skeleton"><Skeleton className="h-12 w-full" /><Skeleton className="h-24 w-full" /></div>
-  if (q.isError || !result) {
+  if (!result) {
     return <p role="alert" className="rounded-lg border border-status-fail/40 bg-status-fail/10 px-3 py-2 text-sm text-status-fail-text" data-testid="umbrella-error">The umbrella could not be read: {(q.error as Error | null)?.message}</p>
   }
   const turn = result.phase === 'your_turn'
   return (
     <div className="space-y-5" data-testid="autonomous-page" data-phase={result.phase}>
+      {q.isError && (
+        <p role="status" data-testid="umbrella-stale" className="rounded-md border border-status-warn/40 bg-status-warn/10 px-2.5 py-1.5 text-sm break-words text-status-warn-text">
+          Could not refresh. Shown as of {clock(q.dataUpdatedAt)}.
+        </p>
+      )}
       {turn && <Result n={n} result={result} chosen={picked} onToggle={toggle} />}
       <Overview n={n} result={result} />
       {result.phase === 'stuck' && <Stuck n={n} failure={result.failure} />}

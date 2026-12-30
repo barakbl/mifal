@@ -204,7 +204,7 @@ export interface BoardCard {
   branch_done?: number | null
   branch_total?: number | null
   /** only on the card of an open autonomous umbrella (#1535) */
-  autonomous?: { promises_met: number | null; promises_total: number | null; your_turn: boolean; run_seq: number | null } | null
+  autonomous?: { promises_met: number | null; promises_total: number | null; your_turn: boolean; on_hold?: boolean; run_seq: number | null } | null
 }
 
 export type SandboxHold = 'smoke_failed' | 'cannot_start' | 'crash'

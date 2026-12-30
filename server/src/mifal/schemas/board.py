@@ -124,6 +124,8 @@ class CardAutonomous(BaseModel):
     promises_met: int | None = None  # None before the contract is locked
     promises_total: int | None = None
     your_turn: bool = False
+    #: #1571: the umbrella is in Backlog: nothing new starts until it moves to Ready
+    on_hold: bool = False
     run_seq: int | None = None
 
 

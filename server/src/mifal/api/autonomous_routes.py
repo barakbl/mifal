@@ -9,6 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from .. import autonomous
 from ..runtime import origin, umbrella_contract, umbrella_result
 from ..runtime import integration
+from ..runtime.ports import GitError
+from ..runtime.redact import project_redactor
 from ..schemas import (
     AutonomousStart, AutonomousStartRequest, RaiseLimitRequest, StartChecks, UmbrellaDropRequest, UmbrellaFixRequest, UmbrellaLog, UmbrellaResult,
 )
@@ -146,6 +148,12 @@ async def _owner_action(request: Request, number: int, action: Any) -> UmbrellaR
         raise _refused(exc) from exc
     except umbrella_contract.ContractError as exc:
         raise ApiError(409, f"error: {exc.errors[0]}. next: check the contract file", "busy") from exc
+    except GitError as exc:  # #1571: nothing was stored (the worktree is reset); the same click works later
+        why = " ".join(project_redactor(rt.project).text(str(exc)).split())[:200] or "git failed"
+        raise ApiError(
+            409, f"error: git could not update the shared branch ({why}). next: check the connection to GitHub and press it again; nothing was changed",
+            "git_failed",
+        ) from exc
     rt.wake()
     rt._spawn_side_job(integration.advance_all(rt))  # noqa: SLF001
     return UmbrellaResult.model_validate(umbrella_result.result(rt, number))

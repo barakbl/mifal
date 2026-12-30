@@ -1009,12 +1009,17 @@ async def commit_contract(
     try:
         async with rt.git("writing the contract change"):
             await asyncio.to_thread(git.commit_all, worktree, message)
-            await asyncio.to_thread(git.push, worktree, branch, False)  # also when the commit is there from a push that failed
             sha = await asyncio.to_thread(git.rev_parse, "HEAD", worktree)
+            await asyncio.to_thread(git.push, worktree, branch, False)  # the last step that can fail; also when the commit is there from a push that failed
     except Exception:
-        try:  # the next pass writes it again from the branch as it is, not on top of a commit that was never pushed
+        # the next pass writes it again from the branch as it is, not on top of a commit that was never pushed. The fetch and the
+        # reset are tried apart: a fetch that fails (the remote is down) must not leave the unpushed commit in the worktree (#1571)
+        try:
             async with rt.git("resetting the umbrella worktree"):
-                await asyncio.to_thread(git.fetch, branch)
+                try:
+                    await asyncio.to_thread(git.fetch, branch)
+                except Exception:  # noqa: BLE001
+                    log.warning("umbrella %s: could not fetch after a failed push", umbrella, exc_info=True)
                 await asyncio.to_thread(git.reset_hard, worktree, f"origin/{branch}")
         except Exception:  # noqa: BLE001
             log.warning("umbrella %s: could not reset the worktree after a failed push", umbrella, exc_info=True)

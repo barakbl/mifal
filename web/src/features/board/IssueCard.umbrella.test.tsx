@@ -122,6 +122,15 @@ describe('an autonomous umbrella (#1535)', () => {
     expect(screen.getByTestId('final-pr-951')).not.toHaveTextContent('needs your mark')
   })
 
+  it('#1571: an umbrella on hold has an "On hold" chip, and Your turn can stand next to it', () => {
+    renderCard(auto({ on_hold: true }))
+    expect(screen.getByTestId('autonomous-on-hold')).toHaveTextContent('On hold')
+    expect(screen.queryByTestId('autonomous-your-turn')).toBeNull()
+    renderCard(auto({ on_hold: true, your_turn: true }))
+    expect(screen.getAllByTestId('autonomous-on-hold')).toHaveLength(2)
+    expect(screen.getByTestId('autonomous-your-turn')).toBeInTheDocument()
+  })
+
   it('a card without the flag has none of it', () => {
     renderCard(umbrella())
     expect(screen.queryByTestId('autonomous-951')).toBeNull()

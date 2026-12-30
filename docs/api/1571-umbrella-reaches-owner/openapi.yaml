@@ -1,0 +1,113 @@
+openapi: 3.1.0
+info:
+  title: An autonomous umbrella always reaches the owner
+  version: '1'
+  description: >-
+    Only additions. Fix and Drop answer 409 with the reason git_failed when git could not update the shared branch: nothing was
+    changed and the same call works later. The result has on_hold. Also added, optional: BoardCard.autonomous.on_hold (boolean,
+    default false) on the board of a workflow; your_turn there is now true in every case in which the Inbox has an item for the
+    umbrella.
+paths:
+  /api/repos/{repo}/umbrella/{number}/result:
+    parameters: &p
+      - {name: repo, in: path, required: true, schema: {type: string}, example: app}
+      - {name: number, in: path, required: true, schema: {type: integer, minimum: 1}, example: 80}
+    get:
+      summary: The result, now with on_hold
+      responses:
+        '200': &ok
+          description: The result (only the fields this change is about; the others stay as they are)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Result'}
+              example:
+                phase: fixing
+                now: 'On hold: move it to Ready to go on'
+                on_hold: true
+                summary: ''
+                round: 2
+                can_approve: false
+                set_aside: [{ticket: 85, reason: 'its PR could not be merged: Conflict in 3 files'}]
+        '404': &nf
+          description: not_autonomous
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: #5 is not an autonomous umbrella. next: give the number of one', reason: not_autonomous}
+  /api/repos/{repo}/umbrella/{number}/fix:
+    parameters: *p
+    post:
+      summary: As before (owner only, at most 30 rows). A git problem is a 409 and changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Fix'}
+            example: {rows: ['change:1a2b', 'promise:C3'], words: Keep the tags}
+      responses:
+        '200': *ok
+        '403': &ag
+          description: Called by a mifal agent
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: a mifal agent may not do this. next: ask the person to do it', reason: agent_refused}
+        '404': *nf
+        '409': &no
+          description: The reasons of today, and git_failed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                detail: 'error: git could not update the shared branch (remote rejected the push). next: check the connection to GitHub and press it again; nothing was changed'
+                reason: git_failed
+  /api/repos/{repo}/umbrella/{number}/drop:
+    parameters: *p
+    post:
+      summary: As before (owner only). A git problem is a 409 and changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Drop'}
+            example: {promise: C3}
+      responses:
+        '200': *ok
+        '403': *ag
+        '404': *nf
+        '409': *no
+components:
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}
+    Fix:
+      type: object
+      properties:
+        rows: {type: array, items: {type: string}, maxItems: 30}
+        words: {type: string, maxLength: 4000}
+    Drop:
+      type: object
+      required: [promise]
+      properties:
+        promise: {type: string, minLength: 1, maxLength: 40}
+    Result:
+      type: object
+      required: [phase, now, on_hold, summary, round, can_approve]
+      properties:
+        phase: {type: string}
+        now: {type: string}
+        on_hold: {type: boolean, description: The umbrella is in Backlog and nothing new starts}
+        summary: {type: string}
+        round: {type: integer}
+        can_approve: {type: boolean}
+        set_aside:
+          type: array
+          items:
+            type: object
+            properties:
+              ticket: {type: integer}
+              reason: {type: string}

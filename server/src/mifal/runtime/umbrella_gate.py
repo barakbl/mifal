@@ -94,6 +94,12 @@ def failed_ids(output: str) -> set[str]:
     return {m.group(1) for m in _FAILED.finditer(output)}
 
 
+def _could_not_run(res: Any) -> str:
+    if res.timed_out:
+        return f"It ran out of time ({COMMAND_TIMEOUT_S // 60} minutes): {res.output[-_TAIL:]}"
+    return f"{res.error or 'it could not run'} (exit {res.exit_code}): {res.output[-_TAIL:]}"
+
+
 async def _run_twice(command: str, root: Any, env: dict[str, str]) -> tuple[str, set[str], str]:
     """Run `command`; a red one is run once more and only ids red twice count. Returns (`ok` | `red` | `unknown`, the ids, the
     tail of the output). `unknown` = the command could not run (a timeout, not found): never a pass."""
@@ -101,8 +107,10 @@ async def _run_twice(command: str, root: Any, env: dict[str, str]) -> tuple[str,
     if first.exit_code == 0:
         return "ok", set(), ""
     if first.exit_code is None or first.timed_out or first.exit_code in (126, 127):
-        return "unknown", set(), f"{first.error or 'it could not run'} (exit {first.exit_code}): {first.output[-_TAIL:]}"
+        return "unknown", set(), _could_not_run(first)
     second = await run_shell(command, cwd=root, env=env, timeout_s=COMMAND_TIMEOUT_S)
+    if second.exit_code is None or second.timed_out or second.exit_code in (126, 127):  # #1571: red once, then out of time: not a bug
+        return "unknown", set(), _could_not_run(second)
     if second.exit_code == 0:
         return "ok", set(), ""  # red once, green once: flaky, not a problem of this round
     a, b = failed_ids(first.output), failed_ids(second.output)
@@ -285,6 +293,8 @@ async def _custom_check(rt: Any, number: int, node: Any, root: Any, env: dict[st
         slots_dir=slots_dir(rt.project.home), max_parallel=load_settings(rt.project).max_concurrent_checks, use_slot=True,
     )
     result = await rt.ports.checks.run(request)
+    if result.timed_out:  # #1571: out of time is not "the code is wrong": no fix ticket, the time in the text
+        return _problem(key, "not_checked", f"The check {node.name} ran out of time ({request.timeout_s // 60} minutes)", result.error or "", state="not_checked")
     if result.exit_code is None and result.error:  # it did not run to its end (a timeout, a crash): never a pass
         return _problem(key, "not_checked", f"The check {node.name} could not run", result.error, state="not_checked")
     if result.status == "pass":
@@ -715,7 +725,8 @@ async def _open_plan(rt: Any, number: int, plan: dict[str, Any]) -> bool:
         latest = rt.index.latest_for_issue(int(t))
         if latest is not None and latest.seq == int(old) and not is_active(latest.status):
             try:
-                await rt.retry_issue(int(t), "scratch", ask_replace=False)
+                merge = bool(never_ask.set_aside_of(rt.engine, number).get(int(t), {}).get("merge"))
+                await rt.retry_issue(int(t), "scratch", ask_replace=False, confirm_replace=merge, cannot_merge=merge)
             except Exception:  # noqa: BLE001 - the ticket stays set aside; the round goes on without it
                 log.warning("umbrella %s: could not try #%s again", number, t, exc_info=True)
         update(rt.engine, number, lambda d, t=int(t): d["plan"].setdefault("retried", []).append(t))

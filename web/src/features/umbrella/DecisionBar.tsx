@@ -8,7 +8,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { ConfirmSheet } from '@/components/confirm-sheet'
 import type { UmbrellaResult } from '@/lib/api/types'
 import { useUmbrellaActions } from './hooks'
-import { barMode, fixLabel, plural } from './lib'
+import { MAX_ROWS, barMode, fixLabel, plural } from './lib'
 
 export function DecisionBar({
   n, result, rows, words, onWords, onSent,
@@ -20,6 +20,7 @@ export function DecisionBar({
   const mode = barMode(rows.length, words)
   const showWords = rows.length > 0 || wordsOpen || words.trim() !== ''
   const busy = fix.isPending || approve.isPending
+  const tooMany = rows.length > MAX_ROWS
   const open = result.problems.filter((p) => p.state === 'not_met').length + result.not_met.length
   const notRun = result.problems.filter((p) => p.state === 'not_checked').length
   const send = (r: string[], text: string) => {
@@ -46,9 +47,13 @@ export function DecisionBar({
               placeholder="What should be different?" className="max-h-32 min-h-0 resize-y" />
           </div>
         )}
+        {tooMany && <p id="bar-too-many" data-testid="bar-too-many" className="text-sm text-status-fail-text break-words">Choose up to {MAX_ROWS}</p>}
         <div className="flex flex-wrap items-center gap-2">
           {mode === 'fix' ? (
-            <Button className="max-md:h-11 max-md:flex-1" disabled={busy} onClick={() => send(rows, words)} data-testid="bar-main" data-mode="fix">
+            <Button
+              className="max-md:h-11 max-md:flex-1" disabled={busy || tooMany} onClick={() => send(rows, words)} data-testid="bar-main" data-mode="fix"
+              aria-describedby={tooMany ? 'bar-too-many' : undefined}
+            >
               <WrenchIcon aria-hidden /> {fixLabel(rows.length)}
             </Button>
           ) : (

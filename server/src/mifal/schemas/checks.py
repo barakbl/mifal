@@ -48,6 +48,8 @@ class CheckRunResult(CheckResult):
     exit_code: int | None = None
     duration_ms: int = 0
     error: str | None = None  # crash / invalid JSON / timeout explanation
+    #: the script was stopped because it ran out of time (not a verdict on the code)
+    timed_out: bool = False
     #: ids of the failing tests of a `test` check (JUnit file, else the output); None = unknown
     failed_tests: list[str] | None = None
     #: pytest-xdist workers the check was capped to (`PYTEST_XDIST_AUTO_NUM_WORKERS`); None = no cap set
