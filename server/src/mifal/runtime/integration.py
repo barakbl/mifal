@@ -149,6 +149,15 @@ def phase_of(engine: Any, number: int) -> str | None:
     return str(st.get("phase") or "subs") if st.get("mode") == INTEGRATED else None
 
 
+def on_hold(engine: Any, number: int) -> bool:
+    """The umbrella is open and moved out of Ready (Backlog): nothing new starts (#1571)."""
+    if not number:
+        return False
+    with Session(engine) as s:
+        row = s.get(IssueRow, number)
+    return row is not None and row.state == "open" and not row.tracking
+
+
 def integrated_umbrellas(engine: Any) -> list[int]:
     with Session(engine) as s:
         rows = s.exec(select(SettingRow).where(col(SettingRow.key).startswith(PREFIX))).all()

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, qk } from '@/lib/api/client'
-import type { Idea } from '@/lib/api/types'
+import { HttpError } from '@/lib/api/client/http'
+import type { Idea, IdeaList } from '@/lib/api/types'
 import { UNDO_MS } from '../lib'
 import { canShred, pickLine } from './lib'
 
@@ -35,14 +36,18 @@ export function useShred(repo: string, ms = UNDO_MS) {
     const key = keyOf(r, idea.id)
     entries.current.delete(key)
     toast.dismiss(toastId(r, idea.id))
-    api.deleteIdea(r, idea.id).then(
-      // the note stays hidden until the list no longer has it, so it does not flash back
-      () => qc.invalidateQueries({ queryKey: qk.ideas(r) }).finally(() => setHidden(key, false)),
-      (e: Error) => {
-        setHidden(key, false)
-        toast.error(`Could not delete “${idea.title}”: ${e.message}. It is back on the board.`)
-      },
-    )
+    // the note leaves the loaded list at once, so a failed refresh cannot bring it back; a 404 means it is gone already
+    const gone = async () => {
+      await qc.cancelQueries({ queryKey: qk.ideas(r), exact: true }) // an older fetch must not put the note back
+      qc.setQueryData<IdeaList>(qk.ideas(r), (list) => (list ? { ...list, ideas: list.ideas.filter((i) => i.id !== idea.id) } : list))
+      setHidden(key, false)
+      await qc.invalidateQueries({ queryKey: qk.ideas(r) }).catch(() => undefined)
+    }
+    api.deleteIdea(r, idea.id).then(gone, (e: Error) => {
+      if (e instanceof HttpError && e.status === 404) return gone()
+      setHidden(key, false)
+      toast.error(`Could not delete “${idea.title}”: ${e.message}. It is back on the board.`)
+    })
   }, [qc, setHidden])
 
   const undo = useCallback((r: string, id: number) => {
@@ -64,6 +69,7 @@ export function useShred(repo: string, ms = UNDO_MS) {
     toast(pickLine(), {
       id: toastId(repo, idea.id),
       description: `“${idea.title}” is gone for good in ${Math.round(ms / 1000)} s, unless you undo.`,
+      dismissible: false, // a swipe must not remove Undo while the delete is still on its timer
       duration: Infinity, // the delete is on the hook's timer: a toast that pauses on hover must not outlive it
       action: { label: 'Undo', onClick: () => undo(repo, idea.id) },
     })

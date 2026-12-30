@@ -380,3 +380,49 @@ def test_a_flaky_fix_run_goes_through_the_executor_and_keeps_its_proof(tmp_path)
     assert record.fix_proof is not None and record.fix_proof.state == "not_proven"
     assert "no test command" in record.fix_proof.reason and record.fix_proof_rounds == 0
     assert row.fix_proof == "not_proven"
+
+
+def test_a_changed_conftest_fixture_named_like_a_test_gives_no_test_id():
+    conftest = "import pytest\n\n\n@pytest.fixture\ndef test_db():\n    return {}\n\n\n@pytest.fixture(scope='session')\ndef test_other():\n    return 1\n"
+    assert fix_proof.changed_test_ids({}, {"tests/conftest.py": conftest}) == []
+    assert fix_proof.changed_test_ids({}, {"tests/helpers.py": "def test_x():\n    pass\n"}) == []  # pytest does not collect it
+    # a fixture in a test file is no test either, a test next to it is
+    mixed = conftest + "\n\ndef test_real():\n    pass\n"
+    assert fix_proof.changed_test_ids({}, {"tests/test_m.py": mixed}) == ["tests/test_m.py::test_real"]
+
+
+def test_a_run_that_collects_nothing_is_never_all_passed(repo, tmp_path):
+    (repo / "tests" / "test_calc.py").write_text(TEST + "\n\ndef test_more():\n    assert pick() >= 0\n")
+    clock = Still()
+
+    async def silent(command, cwd, env, timeout_s):  # exits 0 and writes no report
+        return 0
+
+    proof = run(prover(repo, tmp_path, changed=["tests/test_calc.py"], clock=clock, runner=silent, tests=()).prove())
+    assert proof.state == "not_proven"
+    assert any("the tests could not run" in t for t in proof.tried)
+    assert not any("all passed" in t for t in proof.tried)
+
+
+def test_a_file_that_cannot_be_imported_on_the_old_code_does_not_hide_the_proof_in_another_file(repo, tmp_path):
+    (repo / "calc.py").write_text("def pick():\n    return 1\n")
+    sh(repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "bug that never flakes")
+    base = sh(repo, "git", "rev-parse", "HEAD")
+    (repo / "calc.py").write_text("def pick():\n    return 2\n\n\ndef fresh():\n    return 3\n")
+    (repo / "tests" / "test_a_fresh.py").write_text("from calc import fresh\n\n\ndef test_fresh():\n    assert fresh() == 3\n")
+    (repo / "tests" / "test_b_fix.py").write_text("from calc import pick\n\n\ndef test_fix():\n    assert pick() == 2\n")
+    p = prover(repo, tmp_path, changed=["calc.py", "tests/test_a_fresh.py", "tests/test_b_fix.py"], clock=Still(step=100.0))
+    p.base_sha = base
+    proof = run(p.prove())
+    assert proof.state == "proven" and proof.how == "changed_test" and proof.proof_test == "tests/test_b_fix.py::test_fix", proof.tried
+
+
+def test_a_file_whose_run_gives_no_case_is_not_hidden_by_a_file_that_passes(repo, tmp_path):
+    (repo / "tests" / "test_a_ok.py").write_text("def test_ok():\n    assert True\n")
+    (repo / "tests" / "test_b_silent.py").write_text(
+        "class TestBox:\n    def __init__(self):\n        pass\n\n    def test_inside(self):\n        assert True\n")
+    p = prover(repo, tmp_path, changed=["tests/test_a_ok.py", "tests/test_b_silent.py"], clock=Still(step=100.0))
+    proof = run(p.prove())
+    assert proof.state == "not_proven"
+    assert any("the tests could not run: tests/test_b_silent.py" in t for t in proof.tried), proof.tried
+    assert not any("all passed" in t for t in proof.tried), proof.tried

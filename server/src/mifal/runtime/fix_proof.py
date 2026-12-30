@@ -40,6 +40,7 @@ log = logging.getLogger("mifal.fix_proof")
 
 LIMIT_S = 600.0  # the whole check
 CHANGED_TEST_S = 180.0  # the share of it for a proof by a changed test
+COLLECT_ON = "--continue-on-collection-errors"  # a file that cannot be imported on the old code does not hide the others
 SEED_BATCH = 25  # seeds in one pytest process
 CONFIRM_PASSES = 3  # passes with the same seed on the branch
 SEED_ENV = "MIFAL_TEST_SEED"  # the plugin itself imports pytest: only its folder and these names are used here
@@ -49,6 +50,10 @@ TEST_FILE = re.compile(r"(^|/)(tests?/.*\.py|test_[^/]*\.py|[^/]*_test\.py)$")
 #: a failure that only shows that the test uses a name the old code lacks (decision d4)
 NEW_NAME = re.compile(r"ImportError|ModuleNotFoundError|cannot import name|collection failure|"
                       r"module '[^']*'(?: from '[^']*'>)? has no attribute|<module [^>]*> does not have the attribute|NameError|fixture '[^']*' not found")
+
+#: the files pytest collects by its default names: a `conftest.py` or a helper in `tests/` holds no test
+COLLECTED_FILE = re.compile(r"(^|/)(test_[^/]*\.py|[^/]*_test\.py)$")
+
 
 class NothingRan(Exception):
     """The pytest run on the merge base executed none of the flaky tests."""
@@ -131,13 +136,27 @@ def git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
+def _is_fixture(node: ast.AST) -> bool:
+    """A function with a `fixture` decorator (`@fixture`, `@pytest.fixture(...)`, `@pytest_asyncio.fixture`): pytest does not collect it."""
+    for dec in getattr(node, "decorator_list", []):
+        target = dec.func if isinstance(dec, ast.Call) else dec
+        name = target.attr if isinstance(target, ast.Attribute) else getattr(target, "id", "")
+        if name == "fixture":
+            return True
+    return False
+
+
 def _test_names(tree: ast.Module) -> list[str]:
-    """`test_x` and `TestK::test_m` of a module (the ids inside the file)."""
+    """`test_x` and `TestK::test_m` of a module (the ids inside the file); fixtures are left out."""
     funcs = (ast.FunctionDef, ast.AsyncFunctionDef)
-    out = [n.name for n in tree.body if isinstance(n, funcs) and n.name.startswith("test")]
+
+    def is_test(n: ast.AST) -> bool:
+        return isinstance(n, funcs) and n.name.startswith("test") and not _is_fixture(n)
+
+    out = [n.name for n in tree.body if is_test(n)]
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            out += [f"{node.name}::{n.name}" for n in node.body if isinstance(n, funcs) and n.name.startswith("test")]
+            out += [f"{node.name}::{n.name}" for n in node.body if is_test(n)]
     return out
 
 
@@ -146,7 +165,7 @@ def changed_test_ids(base_src: dict[str, str | None], new_src: dict[str, str | N
     file is not there). Parametrized ids are not expanded: the function id selects every parameter."""
     out: list[str] = []
     for path, new in new_src.items():
-        if new is None or not path.endswith(".py") or not TEST_FILE.search(path):
+        if new is None or not path.endswith(".py") or not COLLECTED_FILE.search(path):
             continue
         try:
             tree = ast.parse(new)
@@ -231,6 +250,24 @@ class Prover:
             cases += read_report(report)
         return cases
 
+    async def _pytest_per_file(self, cwd: Path, ids: list[str], *, stop: float | None = None) -> tuple[list[Case], list[str]] | None:
+        """The changed tests, one pytest run per file: with node ids, one file that cannot be imported ends the whole session
+        even with `--continue-on-collection-errors`, and hides the proof in another file. None when the limit stopped a run; else the cases and the files
+        whose run gave no case at all."""
+        by_file: dict[str, list[str]] = {}
+        for tid in ids:
+            by_file.setdefault(tid.split("::", 1)[0], []).append(tid)
+        cases: list[Case] = []
+        silent: list[str] = []
+        for name, file_ids in by_file.items():
+            got = await self._pytest(cwd, file_ids, COLLECT_ON, timeout_s=None if stop is None else stop - self.clock())
+            if got is None:
+                return None
+            if not got:
+                silent.append(name)
+            cases += got
+        return cases, silent
+
     async def _setup(self) -> None:
         self.work.parent.mkdir(parents=True, exist_ok=True)
         if self.work.exists():
@@ -284,21 +321,32 @@ class Prover:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(self.repo / f, target)
         try:
-            old = await self._pytest(self.work, ids, "", timeout_s=stop - self.clock())
+            ran_old = await self._pytest_per_file(self.work, ids, stop=stop)
         finally:
             await asyncio.to_thread(self._reset_base)
         label = f"{len(ids)} changed test{'s' if len(ids) != 1 else ''} on the old code"
-        if old is None:
+        if ran_old is None:
             self.tried.append(f"{label}: out of time")
+            return None
+        old, silent_old = ran_old
+        if not old:  # no report, or none of the tests in it: that is no pass
+            self.tried.append(f"{label}: the tests could not run")
             return None
         failed = {base_id(c.nodeid) for c in old if c.bad}
         if not failed:
-            self.tried.append(f"{label}: " + ("all passed" if all(c.status == "pass" for c in old)
-                                               else "none failed for a reason that counts"))
+            if silent_old:
+                self.tried.append(f"{label}: the tests could not run: {', '.join(silent_old)}")
+            else:
+                self.tried.append(f"{label}: " + ("all passed" if all(c.status == "pass" for c in old)
+                                                   else "none failed for a reason that counts"))
             return None
-        now = await self._pytest(self.repo, ids, "")
-        if now is None:
+        ran_now = await self._pytest_per_file(self.repo, ids)
+        if ran_now is None:
             self.tried.append(f"{label}: out of time on the branch")
+            return None
+        now = ran_now[0]
+        if not now:
+            self.tried.append(f"{label}: the tests could not run on the branch")
             return None
         passing = {c.nodeid for c in now if c.status == "pass"}
         for tid in sorted(failed):

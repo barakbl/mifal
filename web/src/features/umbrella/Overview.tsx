@@ -49,7 +49,7 @@ function RaiseLimit({ n, result }: { n: number; result: UmbrellaResult }) {
 export function Overview({ n, result }: { n: number; result: UmbrellaResult }) {
   const p = result.promises
   const stopped = result.phase === 'stuck'
-  const running = !stopped && result.phase !== 'done' && result.phase !== 'your_turn'
+  const running = !stopped && !result.on_hold && result.phase !== 'done' && result.phase !== 'your_turn'
   const near = result.limit_usd != null && result.limit_usd > 0 && result.spent_usd / result.limit_usd >= 0.8
   return (
     <section aria-label="Where it is" className="space-y-3" data-testid="umbrella-overview">

@@ -13,6 +13,7 @@ from test_design_run import run
 from mifal import design_answers as dans
 from mifal import design_brief as brief_md
 from mifal import design_finish as df
+from mifal.runtime import design_state as ds
 from mifal.schemas import AnswerItem, FinishRequest, FinishTicket
 from test_design_build import BRIEF
 
@@ -228,6 +229,44 @@ def test_a_design_with_no_screens_refuses_an_old_coder_decides_dialog_question_u
         fin.b.studio.save_answers(n, [AnswerItem(question=Q, answer="Undo for a card, a dialog for a list.")])
         res = await fin.finish(n, request("a", docs_pr=False), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
         assert res.closed
+        await h.rt.stop()
+
+    run(main())
+
+
+# -- #1573: restoring a version brings back the designer's answers of that version ----------------------------------
+
+def test_restoring_an_old_version_brings_back_its_designer_answers(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, brief=skipped())
+        rec = h.record(n)
+        design = studio.paths.design_dir(rec.ticket, rec.seq)
+        assert f"- {Q} → Designer decided: The demo decides q1" in text_of(h, studio, n)
+        dans.store(design, "a", {Q: "What a newer version did.", OTHER: "Green"}, replace=True)  # a newer version's answers
+        studio.sync_answers(n, "a")
+        assert "What a newer version did." in text_of(h, studio, n)
+        new = rv.b.restore(n, "a", "v1")
+        text = text_of(h, studio, n)
+        assert f"- {Q} → Designer decided: The demo decides q1" in text and "What a newer version did." not in text
+        assert new.summary == "Restored from v1"
+        assert dans.read(design)["versions"][f"a/{new.id}"] == dans.for_option(design, "a")
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_restoring_a_version_without_stored_answers_keeps_the_current_ones_and_says_so(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, brief=skipped())
+        rec = h.record(n)
+        design = studio.paths.design_dir(rec.ticket, rec.seq)
+        data = dans.read(design)
+        data["versions"] = {}  # a version made before the copies existed
+        ds.write_json(design / ds.DESIGNER_ANSWERS_JSON, data)
+        before = text_of(h, studio, n)
+        new = rv.b.restore(n, "a", "v1")
+        assert text_of(h, studio, n) == before
+        assert "No designer answers were stored for v1" in new.summary
         await h.rt.stop()
 
     run(main())

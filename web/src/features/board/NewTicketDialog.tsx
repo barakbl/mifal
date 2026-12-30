@@ -209,7 +209,9 @@ export function NewTicketDialog({
   }, [open])
 
   const close = () => onOpenChange(false)
-  const requestClose = () => (saveReport?.umbrellaError !== undefined ? close() : (changed || hasBoard || (autonomousMode && autoGoal.trim() !== '')) && !busy ? setConfirmClose(true) : close())
+  // a typed goal is asked about on every tab: it lives in the Autonomous tab, but Escape works from any of them
+  const hasGoal = autoGoal.trim() !== ''
+  const requestClose = () => (hasGoal ? setConfirmClose(true) : saveReport?.umbrellaError !== undefined ? close() : (changed || hasBoard) && !busy ? setConfirmClose(true) : close())
 
   const selectTask = (id: string) => {
     setActiveId(id)

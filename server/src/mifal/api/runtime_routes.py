@@ -595,7 +595,7 @@ async def _picks_write(number: int, op: str, body: dict[str, Any], request: Requ
         raise ApiError(403, _AGENT_PICK_REFUSED, "agent_refused")
     runtime = _runtime(request)
     try:
-        await runtime.answer_picks(number, op, body, source="ui")
+        review = await runtime.answer_picks(number, op, body, source="ui")
     except blind_pick.PickError as exc:
         raise ApiError(exc.status, str(exc), exc.code) from exc
     except NotWaiting as exc:
@@ -604,14 +604,7 @@ async def _picks_write(number: int, op: str, body: dict[str, Any], request: Requ
         raise ApiError(409, "error: this question has no answer round. next: answer it with `mifal issue answer`", "no_round") from exc
     except ValueError as exc:
         raise ApiError(409, str(exc), "refused") from exc
-    try:
-        return _round_view(runtime, number, request, show_mifal=show_mifal)
-    except ApiError:  # the answer was sent and the run goes on: say so with the round as it ended
-        record = runtime.index.latest_for_issue(number)
-        step = next((s for s in (record.steps if record else []) if s.review is not None and s.review.picks is not None), None)
-        if step is None:
-            raise
-        return blind_pick.view(step.review, _page(request), show_mifal=show_mifal)
+    return blind_pick.view(review, _page(request), show_mifal=show_mifal)  # the round as it ended (another process may own the repo)
 
 
 @router.post("/issues/{number}/review/picks/first")

@@ -16,6 +16,7 @@ or an agent also waits for the owner's approval before its first run (`approval`
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
 import hashlib
 import json
@@ -234,16 +235,76 @@ def _matches(check: FactCheckRow, code: int, output: str) -> bool:
     return code == check.expect_exit and (not check.expect_contains or check.expect_contains in output)
 
 
-def hold_from_thread(lock: Any, loop: asyncio.AbstractEventLoop) -> Callable[[], AbstractContextManager[None]]:
-    """A context manager for a worker thread that takes the runtime's (asyncio) git lock on its event loop."""
+#: how long a worker thread waits for the runtime's git lock (a restack or a merge may hold it for minutes), and how often it
+#: looks whether mifal is stopping meanwhile (#1570)
+HOLD_LIMIT_S = 600.0
+HOLD_SLICE_S = 0.5
+
+
+class _Claim:
+    """Who decides between "the thread got the lock" and "the thread gave up": one small lock, so a lock that arrives after
+    the thread gave up is released at once and never stays held."""
+
+    def __init__(self) -> None:
+        self.guard = threading.Lock()
+        self.got = False
+        self.gave_up = False
+
+
+async def _take(lock: Any, claim: _Claim) -> bool:
+    await lock.acquire()
+    with claim.guard:
+        if claim.gave_up:
+            lock.release()
+            return False
+        claim.got = True
+        return True
+
+
+def hold_from_thread(
+    lock: Any, loop: asyncio.AbstractEventLoop, limit_s: float = HOLD_LIMIT_S, slice_s: float = HOLD_SLICE_S,
+) -> Callable[[], AbstractContextManager[None]]:
+    """A context manager for a worker thread that takes the runtime's (asyncio) git lock on its event loop. It waits at most
+    `limit_s`, and ends at once when the loop is closed or no longer runs (mifal is stopping): `RuntimeError` with the reason."""
 
     @contextlib.contextmanager
     def hold() -> Iterator[None]:
-        asyncio.run_coroutine_threadsafe(lock.acquire(), loop).result()
+        stopping = "mifal is stopping: the git lock was not taken"
+        if loop.is_closed() or not loop.is_running():
+            raise RuntimeError(stopping)
+        claim = _Claim()
+        try:
+            pending = asyncio.run_coroutine_threadsafe(_take(lock, claim), loop)
+        except RuntimeError as exc:  # the loop closed between the check and now
+            raise RuntimeError(stopping) from exc
+        deadline = time.monotonic() + limit_s
+        while True:
+            try:
+                pending.result(timeout=slice_s)
+                break
+            except concurrent.futures.TimeoutError:
+                pass
+            except (concurrent.futures.CancelledError, asyncio.CancelledError) as exc:  # the loop ended with the request open
+                raise RuntimeError(stopping) from exc
+            with claim.guard:
+                if claim.got:
+                    break
+                over = time.monotonic() >= deadline
+                dead = loop.is_closed() or not loop.is_running()
+                if over or dead:
+                    claim.gave_up = True
+            if over or dead:
+                pending.cancel()
+                if dead:
+                    raise RuntimeError(stopping)
+                raise RuntimeError(f"the git lock was not free after {limit_s:g} seconds: another job holds it")
         try:
             yield
         finally:
-            loop.call_soon_threadsafe(lock.release)
+            try:
+                loop.call_soon_threadsafe(lock.release)
+            except RuntimeError:  # the loop is closed: mifal is stopping and nothing waits for the lock any more
+                log.info("git lock not released: the event loop is closed")
 
     return hold
 

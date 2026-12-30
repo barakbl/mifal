@@ -45,6 +45,8 @@ export interface ResultTicket {
 export interface UmbrellaResult {
   phase: UmbrellaPhaseName
   now: string
+  /** the umbrella is in Backlog and nothing new starts (#1571) */
+  on_hold?: boolean
   reason: StopReason | null
   summary: string
   failure: string

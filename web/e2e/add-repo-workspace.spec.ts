@@ -13,6 +13,11 @@ import { execFileSync } from 'node:child_process'
 import { expect, test, type Page } from '@playwright/test'
 import { addRepoSurface, browseTo, isDesktopView } from './add-repo-helpers'
 
+// a route handler that calls route.fetch() must not outlive the test ("route.fetch: Test ended")
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 const SHOTS = process.env.MIFAL_SPEC_SHOTS_DIR || 'test-results/spec-shots'
 const VIEWPORTS = [{ name: '360', width: 360, height: 780 }, { name: 'desktop', width: 1280, height: 800 }] as const
 const THEMES = ['light', 'dark'] as const
@@ -90,7 +95,7 @@ async function routes(page: Page, opts: { gate?: () => Gate | null } = {}) {
       return await route.fulfill({ response: res, json })
     } catch (e) {
       // the test ended with this request in flight: the page or its context is going away
-      if (page.isClosed() || /disposed|closed/i.test(String(e))) return
+      if (page.isClosed() || /disposed|closed|Test ended/i.test(String(e))) return
       throw e
     }
   })

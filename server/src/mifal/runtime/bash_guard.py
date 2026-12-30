@@ -284,11 +284,11 @@ def command_denial(
             # `timeout 5 bash -c '...'`, `setsid sh -c '...'`, `find . -exec sh -c '...' \;`: a shell or an interpreter further on
             for k, w in enumerate(words):
                 base = w.rsplit("/", 1)[-1]
-                if base in sdk._SHELL_WRAPPERS:
+                if base in sdk._SHELL_WRAPPERS and base != ".":  # a `.` after a runner is a path (`find . -name x`), not `source`
                     inner += [arg for arg in words[k + 1:] if not arg.startswith("-")]
                     break
                 if stop_guard.INTERPRETER_RE.match(base) and stop_guard.code_denial(words[k + 1:]):
-                    return f"{stop_guard.STOP_DENIAL} The code names a program that stops others.{stop_guard.STOP_HINT}", None
+                    return f"{stop_guard.STOP_DENIAL} The code names a program that stops others.{stop_guard.stop_hint()}", None
         if n == 0:  # `echo "$(pkill x)"`, "`killall node`": inside quotes it is one word for the tokeniser
             quoted += stop_guard.substitutions(text)
         for arg in [*inner, *quoted] if _depth < _MAX_DEPTH else []:

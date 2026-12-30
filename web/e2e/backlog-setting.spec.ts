@@ -1,19 +1,21 @@
 import { test, expect } from '@playwright/test'
-import { api, card, createWorkflow, deleteWorkflow, noHorizontalScroll, openEditor, setActive, wp } from './helpers'
+import { addFakeIssue, api, card, createWorkflow, deleteWorkflow, noHorizontalScroll, openEditor, ownIssue, setActive, wp } from './helpers'
 
 // A fresh workflow claims nothing, so under `backlog: labeled` its Backlog is empty; the Details dialog's Backlog
-// select turns on `all` and the board lists the open unclaimed issues (#2 is one of the seeded fake issues).
+// select turns on `all` and the board lists the open unclaimed issues (#65 is added by the spec and never claimed).
 test.describe('Backlog setting in the Details dialog', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop')
 
-  test('changing Backlog to "Also open unclaimed issues" fills the board Backlog, and back empties it', async ({ page, request }) => {
+  test('changing Backlog to "Also open unclaimed issues" fills the board Backlog, and back empties it', async ({ page, request }, testInfo) => {
     test.setTimeout(90_000)
+    const ISSUE = ownIssue(65, testInfo)
+    addFakeIssue(ISSUE, 'Backlog setting issue')
     const id = await createWorkflow(request, 'template', 'backlog')
     try {
       await setActive(request, id, 1)
       await page.goto(wp(id))
       await expect(page.getByTestId('column-backlog')).toBeVisible()
-      await expect(card(page, 2)).toHaveCount(0)
+      await expect(card(page, ISSUE)).toHaveCount(0)
 
       await openEditor(page, id)
       await page.setViewportSize({ width: 360, height: 780 })
@@ -29,7 +31,7 @@ test.describe('Backlog setting in the Details dialog', () => {
       expect(detail.meta.backlog).toBe('all')
 
       await page.goto(wp(id))
-      await expect(card(page, 2)).toHaveAttribute('data-column', 'backlog', { timeout: 20_000 })
+      await expect(card(page, ISSUE)).toHaveAttribute('data-column', 'backlog', { timeout: 20_000 })
 
       await openEditor(page, id)
       await page.getByTestId('workflow-details-button').click()
@@ -40,7 +42,7 @@ test.describe('Backlog setting in the Details dialog', () => {
       await expect(page.getByTestId('details-dialog')).toHaveCount(0)
       await page.goto(wp(id))
       await expect(page.getByTestId('column-backlog')).toBeVisible()
-      await expect(card(page, 2)).toHaveCount(0)
+      await expect(card(page, ISSUE)).toHaveCount(0)
     } finally {
       await deleteWorkflow(request, id)
     }

@@ -74,6 +74,8 @@ test.describe('design studio', () => {
     await expect(page.getByTestId('review-running')).toBeHidden()
     let n = 0
     const changes = page.getByTestId('changes-panel')
+    // count() does not wait: the findings are drawn a moment after the review ends
+    await expect(changes.locator('[data-testid^="approve-"]').first()).toBeVisible()
     while ((await changes.locator('[data-testid^="approve-"]').count()) > 0) {
       const approve = changes.locator('[data-testid^="approve-"]').first()
       const id = (await approve.getAttribute('data-testid'))!.replace('approve-', '')

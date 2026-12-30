@@ -124,6 +124,24 @@ describe('OpenQuestions', () => {
     expect(screen.queryByTestId('question-error-1')).toBeNull()
   })
 
+  it('keeps what was typed in the answer field when the constraint is saved', async () => {
+    const waiting = { ...approved, markdown: '# T\n\n## Open questions\n- Which colour?\n\n## Answers\n- Which colour? → Designer decides\n' }
+    m.getBrief.mockResolvedValue({ ...waiting })
+    m.saveAnswers.mockImplementation(async () => {
+      const saved = { ...waiting, markdown: waiting.markdown.replace('Designer decides', 'Designer decides: one screen') }
+      m.getBrief.mockResolvedValue(saved)
+      return saved
+    })
+    view(<OpenQuestions number={9} optionStands />)
+    await userEvent.type(await screen.findByTestId('question-answer-0'), 'Blue')
+    await userEvent.type(screen.getByTestId('question-constraint-0'), 'one screen')
+    await userEvent.click(screen.getByTestId('question-constraint-save-0'))
+    await waitFor(() => expect(m.saveAnswers).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByTestId('question-constraint-save-0')).toBeDisabled()) // the saved text is the baseline now
+    expect(screen.getByTestId('question-answer-0')).toHaveValue('Blue')
+    expect(screen.getByTestId('question-constraint-0')).toHaveValue('one screen')
+  })
+
   it('can be linked to, and its Designer decides button is a real button', async () => {
     m.getBrief.mockResolvedValue(approved)
     view(<OpenQuestions number={9} />)

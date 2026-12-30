@@ -14,7 +14,7 @@ export function UmbrellaLog({ n }: { n: number }) {
   const q = useUmbrellaLog(n)
   const [all, setAll] = useState(false)
   const rows = useMemo(() => newestFirst(q.data?.entries ?? []), [q.data])
-  if (q.isError) return <p role="alert" className="text-sm text-status-fail-text">The log could not be read: {(q.error as Error).message}</p>
+  if (q.isError && !q.data) return <p role="alert" className="text-sm text-status-fail-text">The log could not be read: {(q.error as Error).message}</p>
   if (!q.data || rows.length === 0) return null
   const shown = all ? rows : rows.slice(0, SHOWN)
   return (

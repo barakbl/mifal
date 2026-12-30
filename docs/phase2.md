@@ -61,7 +61,7 @@ active factory, runtime settings page + health check ("doctor"), PR-review feedb
   context/repo.md            # explorer output; included in every agent brief when present
   runtime/
     .lock                    # {"pid", "host", "mode": "ui"|"headless", "started_at"} while an engine owns the project
-    requests/<uuid>.json     # control requests from a non-owning process (cancel/retry/explore), consumed by the owner
+    requests/<uuid>.json     # control requests from a non-owning process (cancel/retry/explore/answer/answer_picks), consumed by the owner
     <ticket>/
       issue.json             # last GitHub snapshot (GhIssueDetail) for issue tickets
       worktree/              # git worktree on branch mifal/issue-<n> (issue tickets only)
@@ -265,7 +265,7 @@ error texts on both.
 One engine (`mifal.runtime.engine.Runtime`) is hosted either by `mifal serve` (FastAPI lifespan) or by
 `mifal run` (headless, `--once` processes the queue until empty then exits). It acquires `runtime/.lock`; if a
 live process holds it, the server runs in **observer** mode (`RuntimeStatus.state = "external"`): read APIs work,
-label moves go straight to GitHub, and cancel/retry/explore are written as `runtime/requests/*.json` (cancel also
+label moves go straight to GitHub, and cancel/retry/explore (and `answer_picks`, an answer round write, #1570: the other process checks it on a copy, writes the request and waits up to 5 s for the owner to apply it) are written as `runtime/requests/*.json` (cancel also
 writes the run's `cancel` file) which the owning engine consumes within a poll tick. Stale locks (dead pid on the
 same host) are taken over.
 

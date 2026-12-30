@@ -133,3 +133,42 @@ def test_the_tool_denial_and_the_hook_refuse_it_too(tmp_path: Path) -> None:
     assert call("kill 9999")["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert call("kill 4242").get("hookSpecificOutput", {}).get("permissionDecision") != "deny"
     assert call("kill $!").get("hookSpecificOutput", {}).get("permissionDecision") != "deny"
+
+
+# ---- #1570: only the word a runner really starts is a command ----------------------------------------------------
+
+
+@pytest.mark.parametrize("cmd", [
+    "grep -rl foo server | xargs grep -n kill", "find . -exec grep -n pkill {} +", "find . -name skill", "timeout 5 rg killall server",
+    "xargs -n 1 grep kill", "xargs -I {} grep -n pkill {}", "xargs -0rn 1 grep killall", "xargs --max-args=1 grep skill",
+    "timeout -k 5 10 grep -rn pkill .", "timeout --signal=KILL 5 grep kill x", "sudo timeout 5 rg killall server",
+    "find . -name 'kill*' -print", "find . -execdir grep -l skill {} \\;", "echo x | xargs echo kill", "xargs -n1 -P4 grep -c pkill",
+    "env X=1 timeout 5 grep killall .",
+])
+def test_a_search_for_the_word_is_not_a_stop(cmd: str, tmp_path: Path) -> None:
+    assert not refused(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "xargs pkill", "xargs -n 1 pkill", "xargs -I {} pkill {}", "xargs -0rn 1 killall", "xargs --max-args=1 pkill x", "xargs -r kill",
+    "xargs -n 1 kill -9", "find . -exec pkill x {} \\;", "find . -name x -execdir killall node {} +", "find . -ok pkill x \\;",
+    "timeout 5 pkill x", "timeout -k 5 10 pkill x", "timeout --kill-after=5 10 pkill x", "timeout -s KILL 10 killall node",
+    "xargs timeout 5 pkill x", "sudo timeout 5 pkill x", "timeout 5 xargs pkill x", "timeout 5 find . -exec pkill x {} \\;",
+    "env X=1 xargs killall node", "xargs sudo pkill x", "xargs sh -c 'pkill x'", "find . -exec sh -c 'pkill x' {} \\;",
+    "xargs -n 1 bash -c 'killall node'", "timeout 5 sh -c 'pkill x'",
+    # an option the guard does not know: both words after it are looked at
+    "xargs --unknown pkill x", "xargs --unknown 1 pkill x", "timeout --unknown 5 pkill x", "xargs -Z pkill x", "xargs -Z 1 pkill x",
+    "xargs -n 1 npx kill-port 3000",
+])
+def test_a_runner_that_starts_a_stop_is_still_refused(cmd: str, tmp_path: Path) -> None:
+    assert refused(cmd, tmp_path), cmd
+
+
+def test_the_refusal_names_the_same_stop_command_as_the_brief(tmp_path: Path) -> None:
+    from mifal.runtime.brief import stop_rule
+    from mifal.runtime.roles import agent_stop_command
+
+    reason = bash_denial("pkill x", tmp_path, owns_pid=owns)
+    assert reason is not None
+    command = agent_stop_command()
+    assert f'"{command}"' in reason and f'"{command} NAME"' in reason and f"`{command} NAME`" in stop_rule()

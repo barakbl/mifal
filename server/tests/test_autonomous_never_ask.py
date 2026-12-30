@@ -583,7 +583,7 @@ def test_a_failed_run_that_no_second_try_follows_keeps_its_card(tmp_path, monkey
         out, (a,) = await started(h)
         await until(h, lambda: status_of(h, a) == "failed")
         assert attention_of(h, a) == []  # an issue run that a second try follows: no card
-        for column, value in (("kind", "feedback"), ("error_reason", "usage_limit")):  # nothing follows these
+        for column, value in (("error_reason", "usage_limit"),):  # nothing follows this (#1571: a failed fix run of the merge line is followed too)
             with Session(h.engine) as s:
                 row = s.exec(__import__("sqlmodel").select(RunRow).where(RunRow.issue_number == a)).one()
                 before = getattr(row, column)

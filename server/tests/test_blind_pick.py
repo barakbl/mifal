@@ -12,6 +12,8 @@ from engine_stubs import Harness
 
 from mifal import blind_pick, question_shape
 from mifal.blind_pick import PickError
+from mifal.runtime.engine import NotWaiting
+from mifal.runtime.runindex import save_record
 from mifal.schemas import AnswerReviewRequest, PickFact, PlannerQuestion, QuestionOption, StepReview
 
 NOW = "2026-12-26T10:00:00+00:00"
@@ -374,6 +376,187 @@ def test_a_stale_write_is_refused_by_the_engine(tmp_path):
         with pytest.raises(PickError) as e:
             await h.rt.answer_picks(n, "first", {"round": 5, "picks": [{"question": ids[0], "option": "x"}]})
         assert e.value.code == "stale_round"
+
+    _engine_run(tmp_path, body)
+
+
+# ---- a round that was sent but never reached the run (#1570) ----------------------------------------------------
+
+
+def test_a_sent_round_can_be_sent_again_with_the_stored_picks_or_a_new_final_pick():
+    r = review()
+    assert first(r, ("q1", "a")) == "send" and r.picks.state == "sent"  # mifal picked the same: sent at once
+    assert blind_pick.resend(r, 1, [], NOW, first=False) == ["Label a"]
+    assert blind_pick.resend(r, 1, [("q1", "a", None)], NOW, first=True) == ["Label a"]
+    with pytest.raises(PickError) as e:
+        blind_pick.resend(r, 1, [("q1", "b", None)], NOW, first=True)  # the first pick is never changed
+    assert e.value.code == "first_set"
+    assert blind_pick.resend(r, 1, [("q1", "b", None)], NOW, first=False) == ["Label b"]
+    assert r.picks.questions[0].first.option == "a" and r.picks.questions[0].final.option == "b"
+    with pytest.raises(PickError) as e:
+        blind_pick.resend(r, 7, [], NOW, first=False)
+    assert e.value.code == "stale_round"
+    with pytest.raises(PickError) as e:
+        blind_pick.put_final(r, 1, [], NOW)  # the plain writes still refuse a sent round
+    assert e.value.code == "not_comparing"
+
+
+def _fail_answer_once(h: Harness, exc: Exception) -> dict[str, int]:
+    """`answer_review` of the runtime fails once (as when the write of the run fails), then works."""
+    real, calls = h.rt.answer_review, {"n": 0}
+
+    async def flaky(*a: Any, **kw: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise exc
+        return await real(*a, **kw)
+
+    h.rt.answer_review = flaky  # type: ignore[method-assign]
+    return calls
+
+
+def _answered_events(h: Harness, n: int) -> list[dict[str, Any]]:
+    return [e for e in h.events(n) if e["type"] == "review.answered"]
+
+
+def test_a_round_whose_answer_failed_once_can_be_sent_again_and_starts_the_run_once(tmp_path):
+    async def body(h, n):
+        step = questions_step(h, n)
+        ids = [x.id for x in step.review.picks.questions]
+        rec = [next(o.id for o in qi.options if o.id == qi.recommended) for qi in step.review.question_items]
+        calls = _fail_answer_once(h, OSError("disk full"))
+        picks = {"round": 1, "picks": [{"question": i, "option": o} for i, o in zip(ids, rec)]}
+        with pytest.raises(OSError):
+            await h.rt.answer_picks(n, "first", picks)  # mifal's pick is the same: sent, but the run never got it
+        assert questions_step(h, n).review.picks.state == "sent" and h.record(n).status == "waiting"
+        assert not _answered_events(h, n)
+        await h.rt.answer_picks(n, "first", picks)  # sent again
+        assert calls["n"] == 2 and len(_answered_events(h, n)) == 1
+        await h.run_to_idle()
+        assert h.record(n).status == "succeeded"
+        with pytest.raises(NotWaiting):
+            await h.rt.answer_picks(n, "first", picks)  # a third try finds the run gone on
+        assert len(_answered_events(h, n)) == 1
+
+    _engine_run(tmp_path, body)
+
+
+def test_a_final_pick_of_a_sent_round_that_failed_once_can_still_be_changed(tmp_path):
+    async def body(h, n):
+        step = questions_step(h, n)
+        ids = [x.id for x in step.review.picks.questions]
+        a, b = (next(o.id for o in qi.options if o.id != qi.recommended) for qi in step.review.question_items)
+        await h.rt.answer_picks(n, "first", {"round": 1, "picks": [{"question": ids[0], "option": a}, {"question": ids[1], "option": b}]})
+        _fail_answer_once(h, OSError("disk full"))
+        with pytest.raises(OSError):
+            await h.rt.answer_picks(n, "final", {"round": 1, "picks": []})
+        assert questions_step(h, n).review.picks.state == "sent"
+        again = await h.rt.answer_picks(n, "final", {"round": 1, "picks": [{"question": ids[0], "option": b}]})
+        assert again.picks.questions[0].final.option == b and again.picks.questions[0].first.option == a
+        await h.run_to_idle()
+        assert h.record(n).status == "succeeded" and len(_answered_events(h, n)) == 1
+
+    _engine_run(tmp_path, body)
+
+
+# ---- another mifal process runs the repo (#1570) ------------------------------------------------------------------
+
+
+def _observer(h: Harness):
+    obs = h.make_runtime("headless")
+    obs._external = object()  # type: ignore[assignment]  # behave as an observer without taking a lock
+    obs._started = True
+    return obs
+
+
+async def _owner_applies(h: Harness, task: "asyncio.Task[Any]") -> Any:
+    """The owner process takes the request the observer wrote (its scheduler stands still in tests)."""
+    from engine_stubs import wait_for
+
+    await wait_for(lambda: any(h.paths.requests_dir.glob("*.json")) or task.done(), timeout=10)
+    await h.rt._consume_requests()
+    return await asyncio.wait_for(task, 10)
+
+
+def test_an_answer_round_works_when_another_process_runs_the_repo(tmp_path):
+    async def body(h, n):
+        obs = _observer(h)
+        step = questions_step(h, n)
+        ids = [x.id for x in step.review.picks.questions]
+        a, b = (next(o.id for o in qi.options if o.id != qi.recommended) for qi in step.review.question_items)
+        first_picks = {"round": 1, "picks": [{"question": ids[0], "option": a}, {"question": ids[1], "option": b}]}
+        out = await _owner_applies(h, asyncio.create_task(obs.answer_picks(n, "first", first_picks, source="telegram")))
+        assert out.picks.state == "compare"
+        stored = questions_step(h, n).review.picks
+        assert stored.state == "compare" and stored.questions[0].first.option == a and stored.source == "telegram"
+        out = await _owner_applies(h, asyncio.create_task(obs.answer_picks(n, "final", {"round": 1, "picks": [{"question": ids[0], "option": a}]})))
+        assert out.picks.state == "sent"
+        await h.run_to_idle()
+        assert h.record(n).status == "succeeded" and len(_answered_events(h, n)) == 1
+        obs._started, obs._external = False, None
+
+    _engine_run(tmp_path, body)
+
+
+def test_a_final_answer_the_owner_applied_counts_as_applied_while_the_run_waits_for_a_slot(tmp_path):
+    async def body(h, n):
+        step = questions_step(h, n)
+        assert step.status == "waiting" and not step.review.answered_at
+        assert h.rt._picks_applied(n, step.id, None, True) is False  # sent to the owner, not yet answered
+        record = h.record(n)
+        waiting = next(s for s in record.steps if s.id == step.id)
+        waiting.review.answered_at = NOW  # what answer_review saves together with status "queued"; the step still waits
+        record.status = "queued"
+        h.rt._write_review(record, waiting)
+        save_record(h.paths, record)
+        h.rt.index.upsert(record)
+        assert h.rt._picks_applied(n, step.id, None, True) is True
+
+    _engine_run(tmp_path, body)
+
+
+def test_a_round_left_sent_and_answered_by_hand_with_other_words_is_not_measured(tmp_path):
+    async def body(h, n):
+        step = questions_step(h, n)
+        ids = [x.id for x in step.review.picks.questions]
+        a, b = (next(o.id for o in qi.options if o.id != qi.recommended) for qi in step.review.question_items)
+        await h.rt.answer_picks(n, "first", {"round": 1, "picks": [{"question": ids[0], "option": a}, {"question": ids[1], "option": b}]})
+        _fail_answer_once(h, OSError("disk full"))
+        with pytest.raises(OSError):
+            await h.rt.answer_picks(n, "final", {"round": 1, "picks": []})
+        assert questions_step(h, n).review.picks.measured is True
+        await h.rt.answer_review(n, AnswerReviewRequest(answers=["something else", "words"]))  # the plain form of the page
+        assert questions_step(h, n).review.picks.measured is False
+
+    _engine_run(tmp_path, body)
+
+
+def test_a_stale_answer_round_write_from_another_process_is_refused_at_once(tmp_path):
+    async def body(h, n):
+        obs = _observer(h)
+        ids = [x.id for x in questions_step(h, n).review.picks.questions]
+        with pytest.raises(PickError) as e:
+            await obs.answer_picks(n, "first", {"round": 5, "picks": [{"question": ids[0], "option": "x"}]})
+        assert e.value.code == "stale_round" and not list(h.paths.requests_dir.glob("*.json"))
+        obs._started, obs._external = False, None
+
+    _engine_run(tmp_path, body)
+
+
+def test_a_request_the_owner_has_not_read_yet_is_left_queued_and_the_round_is_returned(tmp_path):
+    async def body(h, n):
+        obs = _observer(h)
+        obs.observer_apply_s = 0.0  # no owner answers in this test
+        step = questions_step(h, n)
+        ids = [x.id for x in step.review.picks.questions]
+        out = await obs.answer_picks(n, "reveal", {"round": 1, "question": ids[0], "reason": None})
+        assert out.picks.questions[0].not_sure is True  # the round as it will be
+        (queued,) = list(h.paths.requests_dir.glob("*.json"))
+        assert '"answer_picks"' in queued.read_text()
+        assert questions_step(h, n).review.picks.questions[0].not_sure is False  # nothing was written here
+        await h.rt._consume_requests()  # the owner takes it later
+        assert questions_step(h, n).review.picks.questions[0].not_sure is True
+        obs._started, obs._external = False, None
 
     _engine_run(tmp_path, body)
 

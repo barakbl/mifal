@@ -55,27 +55,133 @@ def add_go_skip(value: str, pattern: str) -> str:
     return " ".join(out)
 
 
-_GOFLAGS = re.compile(r"""\bGOFLAGS=("(?:[^"\\]|\\.)*"|'[^']*'|(?:[^\s;&|()"']|"(?:[^"\\]|\\.)*"|'[^']*')*)""")
+_GOFLAGS = re.compile(r"\bGOFLAGS=")
+
+
+def _close(text: str, i: int, open_ch: str, close_ch: str) -> int | None:
+    """The index after the bracket that closes the one at `text[i - 1]` (`$(`, `${`), quotes and nested brackets understood; None when it never closes."""
+    depth = 1
+    while i < len(text):
+        c = text[i]
+        if c == "\\":
+            i += 1
+        elif c == "'":
+            j = text.find("'", i + 1)
+            if j < 0:
+                return None
+            i = j
+        elif c == '"':
+            j = _quoted_end(text, i)
+            if j is None:
+                return None
+            i = j - 1
+        elif c == open_ch:
+            depth += 1
+        elif c == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return None
+
+
+def _quoted_end(text: str, i: int) -> int | None:
+    """The index after the double-quoted string that starts at `text[i]`; None when it never closes."""
+    i += 1
+    while i < len(text):
+        c = text[i]
+        if c == "\\":
+            i += 1
+        elif c == '"':
+            return i + 1
+        elif text.startswith("$(", i):
+            j = _close(text, i + 2, "(", ")")
+            if j is None:
+                return None
+            i = j - 1
+        elif text.startswith("${", i):
+            j = _close(text, i + 2, "{", "}")
+            if j is None:
+                return None
+            i = j - 1
+        elif c == "`":
+            j = text.find("`", i + 1)
+            if j < 0:
+                return None
+            i = j
+        i += 1
+    return None
+
+
+def _value_end(text: str, i: int) -> tuple[int, bool] | None:
+    """(index after the shell word that starts at `text[i]`, whether it holds a quote that never closed). The word stops at a
+    blank, an operator or an outer `)`; `$(...)`, `${...}`, backticks and quotes are taken whole. None when a `$(`, `${` or
+    backtick never closes (the command is broken already)."""
+    while i < len(text):
+        c = text[i]
+        if c.isspace() or c in ";&|<>()":
+            break
+        if c == "\\":
+            i += 2
+            continue
+        if c == "'":
+            j = text.find("'", i + 1)
+            if j < 0:
+                return i, True
+            i = j + 1
+            continue
+        if c == '"':
+            j = _quoted_end(text, i)
+            if j is None:
+                return i, True
+            i = j
+            continue
+        if text.startswith("$(", i) or text.startswith("${", i):
+            j = _close(text, i + 2, text[i + 1], ")" if text[i + 1] == "(" else "}")
+            if j is None:
+                return None
+            i = j
+            continue
+        if c == "`":
+            j = text.find("`", i + 1)
+            if j < 0:
+                return None
+            i = j + 1
+            continue
+        i += 1
+    return min(i, len(text)), False
 
 
 def skip_in_command(command: str, pattern: str) -> str:
     """The command text with the skip added to every `GOFLAGS=` assignment in it (a test command that sets `GOFLAGS=` itself
-    overrides the environment). Unchanged when there is none."""
-    def fix(m: re.Match[str]) -> str:
-        raw = m.group(1)
-        dynamic = "$" in raw.replace("'", "") or "`" in raw
-        if raw.startswith("'") and raw.endswith("'") and len(raw) >= 2:
-            dynamic = False
-        if dynamic:
-            inner = raw[1:-1] if raw.startswith('"') and raw.endswith('"') and len(raw) >= 2 else raw
-            return 'GOFLAGS="' + inner + '"' + shlex.quote(f" -skip={pattern}")
-        try:
-            value = " ".join(shlex.split(raw)) if raw else ""
-        except ValueError:
-            return m.group(0)
-        return "GOFLAGS=" + shlex.quote(add_go_skip(value, pattern))
-
-    return _GOFLAGS.sub(fix, command)
+    overrides the environment). Unchanged when there is none, and where the value cannot be read as one shell word (a `$(`
+    that never closes). A value that holds `$(...)`, `${...}` or backticks is kept as it is and `' -skip=...'` is glued to it."""
+    out: list[str] = []
+    last = 0
+    for m in _GOFLAGS.finditer(command):
+        if m.start() < last:
+            continue
+        end = _value_end(command, m.end())
+        if end is None:
+            continue
+        stop, open_quote = end
+        raw = command[m.end():stop]
+        if open_quote:
+            continue
+        outside = re.sub(r"'[^']*'", "", raw)
+        if "$" in outside or "`" in outside:
+            new = "GOFLAGS=" + raw + shlex.quote(f" -skip={pattern}")
+        else:
+            try:
+                value = " ".join(shlex.split(raw)) if raw else ""
+            except ValueError:
+                continue
+            new = "GOFLAGS=" + shlex.quote(add_go_skip(value, pattern))
+        out.append(command[last:m.start()])
+        out.append(new)
+        last = stop
+    out.append(command[last:])
+    return "".join(out)
 
 
 # ------------------------------------------------------------------ the command of one promise
@@ -118,12 +224,27 @@ def is_go_test(segment: str) -> bool:
     return re.search(r"(^|[\s;&|(])go\s+test\b", segment) is not None
 
 
+def go_open_bracket(segment: str) -> bool:
+    """Whether the text before `go test` opens a `(` or `{` that it does not close (`(cd go; go test ./...)`): the command cannot
+    be taken apart without losing the closing bracket. `$(...)` and `${...}` before it are balanced and do not count."""
+    tokens = _tokens(segment)
+    if tokens is None:
+        return False
+    at = next((i for i in range(len(tokens) - 1) if tokens[i] == "go" and tokens[i + 1] == "test"), None)
+    if at is None:
+        return False
+    depth = 0
+    for t in tokens[:at]:
+        depth += t.count("(") - t.count(")") if _is_operator(t) else (1 if t == "{" else -1 if t == "}" else 0)
+    return depth > 0
+
+
 def go_command(segment: str, names: list[str], package: str) -> str | None:
     """From a segment with `go test`: the command for `names`, `<env prefix>go test -v -count=1 -run '<pattern>' <kept flags>
     <package>`. Flags such as `-race` and `-tags x` stay; the packages, `-run`, `-skip`, `-v`, `-count`, `-json` and everything
     from the first shell operator (`| tee log` would hide the exit code) go. None when the segment has no `go test`."""
     tokens = _tokens(segment)
-    if tokens is None:
+    if tokens is None or go_open_bracket(segment):
         return None
     at = next((i for i in range(len(tokens) - 1) if tokens[i] == "go" and tokens[i + 1] == "test"), None)
     if at is None or not names:
@@ -206,15 +327,34 @@ def _cut_at_operator(cmd: str) -> str:
     return cmd.rstrip()
 
 
-def playwright_command(segment: str, file: str, name: str | None) -> str:
-    """The Playwright command of `segment` for one file and, with a name, one test (`-g`, a regex: only its own characters are
-    escaped). `npm run e2e` gets `--` first."""
+_PW_TITLE = re.compile(r"""\b(?:test|it)(?:\.\w+)*\(\s*(['"`])((?:\\.|(?!\1)[^\\\n])*)\1""")
+
+
+def playwright_titles(text: str) -> list[str]:
+    """The titles of the `test('...')` calls of a Playwright file, once each (a regex over the string literals: a title that is
+    built from a variable is not seen)."""
+    out = [re.sub(r"\\(.)", r"\1", m.group(2)) for m in _PW_TITLE.finditer(text)]
+    return list(dict.fromkeys(out))
+
+
+def playwright_grep(name: str, titles: list[str] | None = None) -> str:
+    """The `-g` regex of one test by its whole title. Playwright joins project, file, `describe` titles, title and tags with
+    spaces and tests the regex against that: the title must end the text (only `@tags` may follow) and start it or follow a
+    space. A longer title of the file that ends with this one (`really moves a note`) is left out by a look-behind."""
+    skip = sorted({t[: -len(name)] for t in titles or [] if len(t) > len(name) and t.endswith(" " + name)})
+    behind = "".join(f"(?<!{_escape(p)})" for p in skip)
+    return f"(^| ){behind}{_escape(name)}( @\\S+)*$"
+
+
+def playwright_command(segment: str, file: str, name: str | None, titles: list[str] | None = None) -> str:
+    """The Playwright command of `segment` for one file and, with a name, one test (`-g`, a regex on the whole title, see
+    `playwright_grep`; `titles`: the titles of the file). `npm run e2e` gets `--` first."""
     cmd = _cut_at_operator(segment.strip())
     if re.search(r"\b(npm|pnpm|yarn|bun)\s+(run\s+)?\S+", cmd) and not re.search(r"\bplaywright\s+test\b", cmd):
         cmd += " --"
     cmd += f" {shlex.quote(file)}"
     if name:
-        cmd += f" -g {shlex.quote(_escape(name))}"
+        cmd += f" -g {shlex.quote(playwright_grep(name, titles))}"
     return cmd
 
 

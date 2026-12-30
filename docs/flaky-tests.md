@@ -371,7 +371,11 @@ A ticket with the `mifal:flaky-fix` marker gets a check after Run tests (`runtim
 when **one** of these is true:
 
 1. a test that the branch adds or changes fails with the source code of the merge base and passes on the branch (a failure
-   that only says the old code lacks a name, an import error or a collection error, does not count); or
+   that only says the old code lacks a name, an import error or a collection error, does not count). Only files that pytest
+   collects by their names (`test_*.py`, `*_test.py`) give test ids, never `conftest.py` or a helper, and a function with a
+   `fixture` decorator is no test. The files run one at a time with `--continue-on-collection-errors`, so one file that
+   cannot be imported on the old code does not hide the proof in another. A run that reports no test case at all is "the
+   tests could not run", never "all passed"; or
 2. the flaky test fails on the merge base with a seed (or a chaos seed), fails again with the same one, and passes three
    times with it on the branch. It tries the seeds the registry knows first, then batches of 25 seeds, with chaos rounds.
 
@@ -476,6 +480,9 @@ Three habits behind the night of 25 Dec 2026 (17 red browser tests):
   Do not take "the first card" of a column: take the card you claimed.
 - **Drop route handlers that call `route.fetch()`.** A page that polls can still be inside the handler when the test ends
   (`route.fetch: Test ended`). Such a spec adds `page.unrouteAll({ behavior: 'ignoreErrors' })` in `afterEach`.
+- **A bar above every page goes inside `AppBanners`** (`web/src/components/app-banners.tsx`). It publishes the sum of the bars as
+  `--banner-h`; pages that fill the window subtract it. A bar outside it makes them too tall and the page scrolls.
+- **`count()` in a loop needs a visible first item.** `count()` does not wait: `await expect(list.first()).toBeVisible()` before the loop.
 - **A test id the empty state repeats needs `.first()`.** `skills-import` is in the header and again in the empty state.
 
 ## What a flake costs (#383)

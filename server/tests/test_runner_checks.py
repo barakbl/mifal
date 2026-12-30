@@ -118,7 +118,7 @@ def test_timeout_kills_process_group(tmp_path: Path) -> None:
     t = time.monotonic()
     res = run(req(tmp_path, s, timeout_s=1))
     assert time.monotonic() - t < limit(10)
-    assert (res.status, res.error, res.summary) == ("fail", "timeout after 1s", "Timed out after 1s")
+    assert (res.status, res.error, res.summary, res.timed_out) == ("fail", "timeout after 1s", "Timed out after 1s", True)
     pid = int(pidfile.read_text())
     assert_gone(pid)
     assert "started" in (tmp_path / "step" / "stdout.log").read_text()

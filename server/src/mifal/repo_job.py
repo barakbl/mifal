@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import repo_review
 from .github.account import AccountRepo, GitHubAccountPort, parse_github_ref
 from .runtime.ports import GitHubError
 from .runtime.redact import default_redactor
@@ -338,6 +339,7 @@ class AddJobs:
             raise JobError("This folder already has another `origin` remote. next: remove it with git, then retry")
 
     def _step_commit(self, req: AddJobRequest, folder: Path, state: dict[str, Any]) -> None:
+        self._refuse_big_files(folder)  # #1570: GitHub refuses the push, but the first commit would be made: Retry would fail for good
         _git(folder, "add", "-A")
         staged = _git(folder, "diff", "--cached", "--quiet", check=False).returncode != 0
         has_head = _git(folder, "rev-parse", "--verify", "-q", "HEAD", check=False).returncode == 0
@@ -347,6 +349,24 @@ class AddJobs:
         if not _git(folder, "config", "user.email", check=False).stdout.strip():
             ident = ["-c", "user.name=mifal", "-c", "user.email=mifal@localhost"]
         _git(folder, *ident, "commit", "-q", "--allow-empty", "-m", "Initial commit")
+
+    @staticmethod
+    def _refuse_big_files(folder: Path) -> None:
+        """No commit while a file over 100 MB would be in it: name the files and say to ignore them. After they are in
+        `.gitignore`, Retry commits without them (a file an earlier try staged is taken out of the index first)."""
+        try:
+            repo_review.unstage_ignored_big(folder)
+            big = repo_review.big_files(folder)
+        except repo_review.ReviewError as exc:
+            raise JobError(f"{exc.message}. next: check the folder and retry") from None
+        if not big:
+            return
+        shown = ", ".join(f"{rel} ({size / (1024 * 1024):.1f} MB)" for rel, size in big[:5])
+        more = f" and {len(big) - 5} more" if len(big) > 5 else ""
+        raise JobError(
+            f"GitHub refuses files over 100 MB: {shown}{more}. next: add {'it' if len(big) == 1 else 'them'} to .gitignore, then retry",
+            409, "big_files",
+        )
 
     def _step_push(self, req: AddJobRequest, folder: Path, state: dict[str, Any]) -> None:
         _git(folder, "push", "-q", "-u", "origin", "HEAD")

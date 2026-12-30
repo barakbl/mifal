@@ -37,7 +37,7 @@ def rnd(served):  # noqa: F811
     review = StepReview(kind="questions", questions=["Which one?"], question_items=[q("q1", rec="a")])
     review.picks = blind_pick.start_round(review, NOW, random.Random(1))
     sent: list[list[str]] = []
-    state = SimpleNamespace(review=review)
+    state = SimpleNamespace(review=review, calls=[])
 
     def picks_review(number):
         if state.review.picks is None:
@@ -46,11 +46,14 @@ def rnd(served):  # noqa: F811
 
     async def answer_picks(number, op, body, *, source="ui"):
         r, now = state.review, NOW
+        state.calls.append(op)
         pairs = [(p["question"], p.get("option"), p.get("text")) for p in body.get("picks") or []]
         try:
             if op == "first":
                 if blind_pick.put_first(r, body["round"], pairs, now) == "send":
                     sent.append(blind_pick.answers(r))
+            elif op == "final" and r.picks.state == "sent":
+                sent.append(blind_pick.resend(r, body["round"], pairs, now, first=False))
             elif op == "final":
                 sent.append(blind_pick.put_final(r, body["round"], pairs, now))
             elif op == "reveal":
@@ -177,3 +180,101 @@ def test_no_round_is_a_409_with_a_reason(served):  # noqa: F811
     rt.picks_review = lambda number: (_ for _ in ()).throw(NotWaiting(12))
     s, b = call(url, "GET", "/issues/12/review/picks")
     assert s == 409 and b["reason"] == "not_waiting"
+
+
+# ---- #1570: --not-sure and the rest of `issue answer` ------------------------------------------------------------
+
+
+def test_not_sure_without_a_round_is_a_usage_error_and_posts_nothing(rnd):
+    url, state, sent = rnd
+    state.review.picks = None  # answer first is off for this question
+    res = runner.invoke(app, ["issue", "answer", "12", "--not-sure", "q1", "--url", url])
+    assert res.exit_code == 2, res.output
+    assert "--not-sure needs an answer round" in res.output and "next:" in res.output
+    assert state.calls == [] and sent == []
+
+
+@pytest.mark.parametrize("extra", [["-a", "b"], ["--final"], ["--note", "hello"]])
+def test_not_sure_with_other_answer_options_is_a_usage_error_and_posts_nothing(rnd, extra):
+    url, state, sent = rnd
+    res = runner.invoke(app, ["issue", "answer", "12", "--not-sure", "q1", *extra, "--url", url])
+    assert res.exit_code == 2 and "--not-sure cannot go with" in res.output, res.output
+    assert state.calls == [] and sent == [] and state.review.picks.questions[0].not_sure is False
+
+
+def test_not_sure_on_a_question_that_is_not_waiting_keeps_its_exit_code_and_posts_nothing(rnd):
+    url, state, _ = rnd
+    from mifal.runtime.engine import NotWaiting
+
+    def gone(number):
+        raise NotWaiting(number)
+
+    runtime = state.runtime if hasattr(state, "runtime") else None
+    assert runtime is None  # the stub keeps `picks_review` on the runtime the fixture patched: patch it again through the app
+    import mifal.api.runtime_routes as routes
+
+    original = routes._round_view
+    routes._round_view = lambda *a, **k: (_ for _ in ()).throw(routes.ApiError(409, "not waiting", "not_waiting"))
+    try:
+        res = runner.invoke(app, ["issue", "answer", "12", "--not-sure", "q1", "--url", url])
+    finally:
+        routes._round_view = original
+    assert res.exit_code == 5 and state.calls == [], res.output
+
+
+def test_dry_run_names_the_request_that_would_really_be_sent(rnd):
+    url, state, _ = rnd
+
+    def would(*argv):
+        res = runner.invoke(app, ["issue", "answer", "12", *argv, "--dry-run", "--json", "--url", url])
+        assert res.exit_code == 0, res.output
+        return json.loads(res.output)["would"][0]
+
+    assert "/review/picks/reveal" in would("--not-sure", "q1")
+    assert "/review/picks/first" in would("-a", "b")
+    assert "/review/answer" in would("-a", "b", "--final")  # a script: one step, stored as not measured
+    assert state.calls == []  # nothing was posted
+    s, _ = call(url, "POST", "/issues/12/review/picks/first", {"round": 1, "picks": [{"question": "q1", "option": "c"}]}, PAGE)
+    assert s == 200 and state.review.picks.state == "compare"
+    assert "/review/picks/final" in would("--final")  # the second screen
+    state.review.picks.state, state.calls[:] = "first", []
+    state.review.picks = None
+    assert "/review/answer" in would("-a", "b") and "/review/picks" not in would("-a", "b")
+    res = runner.invoke(app, ["issue", "answer", "12", "--not-sure", "q1", "--dry-run", "--url", url])
+    assert res.exit_code == 2 and state.calls == []  # the same usage error as the real run
+
+
+def test_dry_run_without_a_server_still_works_and_says_the_round_was_not_read(served):  # noqa: F811
+    res = runner.invoke(app, ["issue", "answer", "12", "-a", "b", "--dry-run", "--json", "--url", "http://127.0.0.1:1"])
+    assert res.exit_code == 0, res.output
+    doc = json.loads(res.output)
+    assert "/review/answer" in doc["would"][0] and "could not be read" in doc["warnings"][0]
+
+
+def test_the_cli_sends_a_sent_round_again(rnd):
+    url, state, sent = rnd
+    s, _ = call(url, "POST", "/issues/12/review/picks/first", {"round": 1, "picks": [{"question": "q1", "option": "a"}]}, PAGE)
+    assert s == 200 and state.review.picks.state == "sent" and sent == [["Label a"]]  # mifal picked the same: sent
+    res = runner.invoke(app, ["issue", "answer", "12", "--url", url])
+    assert res.exit_code == 0 and "Sent the final answers." in res.output
+    assert sent[-1] == ["Label a"] and state.calls[-1] == "final"
+    res = runner.invoke(app, ["issue", "answer", "12", "-a", "b", "--url", url])
+    assert res.exit_code == 0 and sent[-1] == ["Label b"]  # a new final pick replaces the stored one
+
+
+def test_the_route_answers_from_the_round_that_answer_picks_returns(rnd):
+    """Another process may own the repo: the reply must not depend on reading the run again."""
+    url, state, _ = rnd
+
+    def not_waiting(number):
+        raise NotWaiting(number)
+
+    import mifal.api.runtime_routes as routes
+
+    original = routes._round_view
+    routes._round_view = lambda *a, **k: (_ for _ in ()).throw(routes.ApiError(409, "not waiting", "not_waiting"))
+    try:
+        s, b = call(url, "POST", "/issues/12/review/picks/first", {"round": 1, "picks": [{"question": "q1", "option": "c"}]}, PAGE)
+    finally:
+        routes._round_view = original
+    assert s == 200 and b["state"] == "compare" and b["questions"][0]["first"]["option"] == "c"

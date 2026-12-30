@@ -542,8 +542,8 @@ args:
 options:
   -a, --answer  str, repeatable  One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop. A "text_changed" review takes new, old or stop. With answer first on, the first answer stores the owner's first picks and shows the picks; send the final ones with --final.
   --note        str              A note for the run.
-  --final                        Send the answers now. After the picks were shown: the final picks (no -a = keep the first ones). In a script: one step, stored as not measured.
-  --not-sure    str              The owner is not sure about this question (q1, q2, ...): show mifal's pick before the answer. Stored as not sure.
+  --final                        Send the answers now. After the picks were shown: the final picks (no -a = keep the first ones). When the answers were saved but the run did not get them: sends them again. In a script: one step, stored as not measured. Not with --not-sure.
+  --not-sure    str              The owner is not sure about this question (q1, q2, ...): show mifal's pick before the answer. Stored as not sure. Needs an answer round, and goes with no -a, --final or --note (exit 2).
   --reason      str              With --not-sure, what made it hard: unclear (I don't understand the question), cant_choose (I understand it, but can't choose), dont_care (it doesn't matter to me).
   --dry-run                      Print what it would do and change nothing.
   -r, --repo    str              Repo id (default: the registered repo containing the current directory).
@@ -551,8 +551,8 @@ options:
   --home        path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
   --json                         Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
 output: one text line; --json: {schema, ok, ticket, seq, status}; with an answer round (--not-sure, or first picks): the picks of mifal and the assistant as text, --json {schema, ok, round{round, state, questions[]}}
-exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)
-changes: the running server: answers the User review the run waits at; with answer first on, stores your first picks, then the final ones
+exit: 0 ok, 2 bad usage (also --not-sure with -a, --final or --note, or --not-sure on a question without an answer round), 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)
+changes: the running server: answers the User review the run waits at; with answer first on, stores your first picks, then the final ones. A round that was sent but never reached the run is sent again by running it again (no -a: the stored answers; -a: a new final pick). --dry-run reads the round (GET only) and prints the request that would really be sent
 needs: mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)
 example: mifal issue answer 42 -a "yes" --note "ok"
 ```

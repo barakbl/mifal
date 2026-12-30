@@ -168,6 +168,12 @@ def _same_slowdown(c: dict[str, Any], s: Signal) -> bool:
     return s.kind == SLOW and bool(since) and any(case.get("since") == since for case in c.get("cases") or [])
 
 
+def _same_stretch(c: dict[str, Any], s: Signal) -> bool:
+    """A standstill has one signature for ever: a cause takes a new signal only when it is the same stretch without a merge
+    (the same `first_at`), or when a ticket for the cause is open. A later stretch is a new episode."""
+    return s.kind != STANDSTILL or _open_ticket(c) or any(case.get("first_at") == s.first_at for case in c.get("cases") or [])
+
+
 def _open_ticket(c: dict[str, Any]) -> bool:
     """A ticket was opened for this cause and has not merged: the cause stays one ticket however long it is quiet."""
     return bool(c.get("ticket_no")) and not c.get("merged_at") and not c.get("outcome")
@@ -242,9 +248,10 @@ def update(engine: Engine, signals: list[Signal], now: datetime, running: set[in
             fixed = _fixed_for(causes, s.sig)
             if fixed is not None:
                 merged = when(fixed.get("merged_at"))
-                if merged is not None and (when(s.started_at) or now) <= merged:
+                began = when(s.started_at) or now
+                if merged is not None and (began < merged if s.kind == STANDSTILL else began <= merged):
                     continue  # a round that began before the fix merged ran without it
-            target = next((c for c in causes if _live(c, now) and (s.sig in (c.get("sigs") or []) or _same_slowdown(c, s))), None)
+            target = next((c for c in causes if _live(c, now) and ((s.sig in (c.get("sigs") or []) and _same_stretch(c, s)) or _same_slowdown(c, s))), None)
             if target is None:
                 target = _new_cause(s, causes, now)
                 if fixed is not None:

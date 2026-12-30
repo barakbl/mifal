@@ -85,7 +85,7 @@ def test_a_playwright_file_gets_playwright_and_a_vitest_script_cannot_run_it(tmp
     contract = UmbrellaContract.model_validate({"promises": [], "tests": [{"paths": ["web/**"], "run": "cd web && npm run build && npx playwright test"}]})
     builds, cmds = uc._command_for(contract, "web/e2e/note.spec.ts::moves a note", None, tmp_path)  # noqa: SLF001
     assert [(b.cwd, b.command) for b in builds] == [("web", "npm run build")]
-    assert (cmds[0].cwd, cmds[0].command) == ("web", "npx playwright test e2e/note.spec.ts -g 'moves a note'")
+    assert (cmds[0].cwd, cmds[0].command) == ("web", "npx playwright test e2e/note.spec.ts -g '(^| )moves a note( @\\S+)*$'")
     assert uc._command_for(UmbrellaContract(promises=[]), "web/e2e/note.spec.ts", "cd web && npm test", tmp_path)[1] == []  # noqa: SLF001
     _, via_script = uc._command_for(UmbrellaContract(promises=[]), "web/e2e/note.spec.ts", "cd web && npm run e2e", tmp_path)  # noqa: SLF001
     assert via_script[0].command == "npm run e2e -- e2e/note.spec.ts"
@@ -213,3 +213,25 @@ def test_the_contract_ticket_passes_while_a_new_go_promise_is_red(tmp_path, monk
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+def test_a_go_row_with_a_bracket_around_go_test_is_an_error_that_says_how_to_write_it(tmp_path):
+    write(tmp_path, "go/store/note_test.go", GO_TEST)
+    write(tmp_path, "go/go.mod", "module m\n")
+    row = 'tests:\n  - {paths: ["go/**"], run: "(cd go; go test ./...)"}\n'
+    contract = uc.parse(HEAD + promise("C1", "go/store/note_test.go::TestMove") + row)
+    [error] = uc.check_checks(contract, tmp_path, None)
+    assert error.startswith("contract.yaml line 2: C1: the `go test` command `(cd go; go test ./...)` can't be taken apart")
+    assert "cd go && go test ./..." in error
+    # the same row without the bracket runs
+    fixed = uc.parse(HEAD + promise("C1", "go/store/note_test.go::TestMove") + ROW)
+    assert uc.check_checks(fixed, tmp_path, None) == []
+
+
+def test_two_playwright_promises_with_titles_that_end_alike_get_different_commands(tmp_path):
+    write(tmp_path, "web/e2e/note.spec.ts", "import { test } from '@playwright/test'\ntest('moves a note', async () => {})\ntest('really moves a note', async () => {})\n")
+    write(tmp_path, "web/package.json", '{"scripts": {"e2e": "playwright test"}}')
+    contract = uc.UmbrellaContract.model_validate({"promises": [], "tests": [{"paths": ["web/**"], "run": "cd web && npx playwright test"}]})
+    _, short = uc._command_for(contract, "web/e2e/note.spec.ts::moves a note", None, tmp_path)  # noqa: SLF001
+    _, long = uc._command_for(contract, "web/e2e/note.spec.ts::really moves a note", None, tmp_path)  # noqa: SLF001
+    assert "(?<!really )moves a note" in short[0].command and "(?<!" not in long[0].command

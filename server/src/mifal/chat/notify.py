@@ -743,9 +743,30 @@ def _picks_reply(item: AttentionItem, review: Any, head: str = "") -> Reply:
     return Reply(_cut(text, MESSAGE_BUDGET), tuple((b,) for b in rows))
 
 
+async def _picks_failed(hub: Hub, ctx: Any, item: AttentionItem, number: int, exc: Exception) -> str | Reply:
+    """A tap or typed answer of an answer round that could not be written (#1570): it always gets a reply. A round that is
+    `sent` while the run still waits (the answer never reached it) has one button, "Send again"; otherwise the item keeps
+    its own buttons."""
+    if isinstance(exc, LookupError):  # NotWaiting too: it was answered, or the run moved on
+        return Reply(HANDLED)
+    if isinstance(exc, (blind_pick.PickError, ValueError)):
+        text = f"Not done: {exc}"
+    else:
+        log.warning("answer round of #%s could not be written: %s", number, exc)
+        text = f"Not sent: {exc}"
+    try:
+        sent = ctx.runtime.picks_review(number)[1].review.picks.state == "sent"
+    except (NotWaiting, LookupError):
+        return _titled(item, text)
+    if sent:
+        return Reply(_titled(item, f"{text}\nThe answer is saved but the run did not get it.").text, ((Button("Send again", f"i:{item.id}:qk"),),))
+    return await _with_buttons(hub, item, text)
+
+
 async def _answer_by_picks(hub: Hub, ctx: Any, item: AttentionItem, number: int, which: str, record: Any, step: Any) -> str | Reply:
     """The buttons of a question with an answer round: `<k>` first pick (option k in the shown order), `n` not sure, `r<k>` the
-    reason of "not sure", `k` keep mine, `s<m|a>` switch to mifal or the assistant."""
+    reason of "not sure", `k` keep mine, `s<m|a>` switch to mifal or the assistant. In a round that is `sent` while the run
+    still waits, `k` sends the stored answer again and an option button sends that option as the final pick (#1570)."""
     review = blind_pick.redact_review(step.review, True)
     rnd = review.picks
     items = list(review.question_items)
@@ -759,24 +780,32 @@ async def _answer_by_picks(hub: Hub, ctx: Any, item: AttentionItem, number: int,
             if q is None or (kind == "r" and not 0 <= k < len(blind_pick.REASONS)):
                 return "Not done: that option is no longer offered."
             body.update(question=qid, reason=blind_pick.REASONS[k] if kind == "r" else None)
-            await ctx.runtime.answer_picks(number, "reveal", body, source="telegram")
-            fresh = blind_pick.redact_review(ctx.runtime.picks_review(number)[1].review, True)
+            done = await ctx.runtime.answer_picks(number, "reveal", body, source="telegram")
+            fresh = blind_pick.redact_review(done, True)
             q = next(x for x in fresh.question_items if x.id == qid)
             text = question_shape.pick_line(q) or "mifal has no pick for this question."
             head = f"Question {j + 1} of {len(items)}: " if many else ""
             return Reply(f"{head}{text}\nNow pick your answer.", (*_pick_rows(item, q, j, many, True, kind == "n"), _answer_row(item)))
         if kind == "p" and rnd.state == "first" and j < len(items) and k < len(items[j].options):
             body["picks"] = [{"question": rnd.questions[j].id, "option": items[j].options[k].id}]
-            await ctx.runtime.answer_picks(number, "first", body, source="telegram")
+            done = await ctx.runtime.answer_picks(number, "first", body, source="telegram")
+        elif kind == "p" and rnd.state == "sent" and j < len(items) and k < len(items[j].options):
+            body["picks"] = [{"question": rnd.questions[j].id, "option": items[j].options[k].id}]
+            await ctx.runtime.answer_picks(number, "final", body, source="telegram")
+            return "Sent your final answers."
         elif which in ("k", "sm", "sa") and rnd.state == "compare":
             body["picks"] = [{"question": q, "option": o, "text": t} for q, o, t in blind_pick.final_for(review, {"k": None, "sm": "mifal", "sa": "assistant"}[which])]
             await ctx.runtime.answer_picks(number, "final", body, source="telegram")
             return "Sent your final answers."
+        elif which == "k" and rnd.state == "sent":
+            body["picks"] = []  # the stored final picks
+            await ctx.runtime.answer_picks(number, "final", body, source="telegram")
+            return "Sent your final answers."
         else:
             return "Not done: that option is no longer offered."
-    except blind_pick.PickError as exc:
-        return f"Not done: {exc}"
-    return _picks_tail(ctx, item, number)
+    except Exception as exc:  # noqa: BLE001 - a tap always gets a reply
+        return await _picks_failed(hub, ctx, item, number, exc)
+    return _picks_tail(item, done)
 
 
 def _parse_pick_token(which: str) -> tuple[str, int, int]:
@@ -804,11 +833,11 @@ def _answer_row(item: AttentionItem) -> tuple[Button, ...]:
     return (Button("✍️ Answer", f"i:{item.id}:a"),)
 
 
-def _picks_tail(ctx: Any, item: AttentionItem, number: int) -> str | Reply:
-    """After a first pick: the next question without one, else "sent" when nobody differed, else the second message with the picks."""
-    try:
-        after = blind_pick.redact_review(ctx.runtime.picks_review(number)[1].review, True)
-    except (NotWaiting, LookupError):
+def _picks_tail(item: AttentionItem, review: Any) -> str | Reply:
+    """After a first pick (`review` is the round as it ended): the next question without one, else "sent" when nobody
+    differed, else the second message with the picks."""
+    after = blind_pick.redact_review(review, True)
+    if after.picks.state == "sent":
         return "Sent your answers: mifal picked the same."
     items = list(after.question_items)
     j = _next_open(items, after.picks) if after.picks.state == "first" else None
@@ -840,12 +869,10 @@ async def _answer_text_by_picks(hub: Hub, ctx: Any, item: AttentionItem, number:
     op = "final" if rnd.state == "compare" else "first"
     body = {"round": rnd.round, "picks": [{"question": items[0 if j is None else j].id, "text": text}]}
     try:
-        await ctx.runtime.answer_picks(number, op, body, source="telegram")
-    except blind_pick.PickError as exc:
-        return f"Not done: {exc}"
-    except NotWaiting:
-        return "Not done: this question is no longer waiting."
-    return "Sent your final answers." if op == "final" else _picks_tail(ctx, item, number)
+        done = await ctx.runtime.answer_picks(number, op, body, source="telegram")
+    except Exception as exc:  # noqa: BLE001 - a typed answer always gets a reply
+        return await _picks_failed(hub, ctx, item, number, exc)
+    return "Sent your final answers." if op == "final" else _picks_tail(item, done)
 
 
 async def _answer_by_button(hub: Hub, ctx: Any, item: AttentionItem, number: int, which: str) -> str | Reply:

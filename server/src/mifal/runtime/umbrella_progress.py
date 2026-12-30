@@ -3,8 +3,12 @@ state of each ticket (docs/autonomous-umbrella.md, "The page", #1535). Reading o
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
+from sqlmodel import Session, col, select
+
+from ..db import IssueRow, RunRow
 from . import integration, never_ask, umbrella_contract, umbrella_gate, umbrella_money
 from .states import is_active
 
@@ -55,11 +59,79 @@ def fixing_text(rnd: int, opened: int, running: int) -> str:
     return head + "opening fix tickets"
 
 
+@dataclass
+class Wait:
+    """Why an umbrella waits for the owner (#1571): the Inbox item's `kind`, what changes its id (`cause`), and its text."""
+
+    kind: str  # umbrella_stuck | umbrella_turn | merge_failed | run_failed
+    cause: str
+    text: str
+
+
+def waits_for_owner(engine: Any, number: int, st: dict[str, Any]) -> Wait | None:
+    """The one place that says an umbrella waits for the owner. The Inbox (`attention._umbrella_items`) and the card on the
+    board both ask it, so they cannot disagree."""
+    from .. import merge_manager
+
+    phase = st.get("phase")
+    autonomous = st.get("autonomous") is True
+    if phase == "stuck":
+        failure = str(st.get("failure") or "").strip()
+        return Wait("umbrella_stuck", failure, f"Umbrella #{number} is stuck" + (f": {failure}" if failure else ""))
+    if not autonomous:
+        return None
+    if phase == "your_turn":
+        end = umbrella_gate.read(engine, number).get("end") or {}
+        return Wait(
+            "umbrella_turn", str(end.get("at") or ""),
+            f"Umbrella #{number} is ready for you: {end.get('summary') or 'the gate ended'}"
+            + (" (the limit was reached)" if end.get("reason") == "limit" else ""),
+        )
+    if phase == "done":
+        return None
+    lvl = umbrella_money.level(engine, number)
+    blocked = str(umbrella_contract.read(engine, number).get("blocked") or "").strip()
+    if lvl.name == "all" and lvl.limit:
+        return Wait("umbrella_stuck", f"limit{lvl.limit:g}", f"Umbrella #{number} reached its limit: ${lvl.spent:.2f} of ${lvl.limit:g}. Nothing new starts")
+    if blocked:
+        return Wait("umbrella_stuck", blocked, f"Umbrella #{number}: {blocked}")
+    if phase == "merging":
+        with Session(engine) as s:
+            issue = s.get(IssueRow, number)
+            fixes = s.exec(
+                select(RunRow).where(RunRow.ticket == str(number), col(RunRow.kind).not_in(("review", "umbrella", "verify"))).order_by(col(RunRow.seq).desc())
+            ).first()
+        if issue is not None and issue.state != "open":
+            return None
+        if fixes is not None and fixes.kind == "feedback" and fixes.feedback_kind in never_ask.MERGE_LINE_FIX and fixes.status != "succeeded":
+            if is_active(fixes.status):
+                return None  # the merge line is fixing it now
+        approved = umbrella_gate.read(engine, number).get("approved") or {}
+        after = fixes.finished_at if fixes is not None and fixes.kind == "feedback" and fixes.status == "succeeded" else None
+        why = merge_manager.gave_up(engine, number, after)
+        if why is not None:
+            return Wait("merge_failed", why, f"The final PR of umbrella #{number} could not be merged: {why}")
+        if (fixes is not None and fixes.kind == "feedback" and fixes.feedback_kind in never_ask.MERGE_LINE_FIX and fixes.status == "failed"
+                and str(fixes.created_at or "") >= str(approved.get("at") or "")):
+            return Wait("run_failed", str(fixes.seq), f"The fix run {fixes.seq} of the final PR of umbrella #{number} failed")
+    return None
+
+
+def on_hold_text(engine: Any, number: int, phase: str) -> str | None:
+    """"On hold: ..." for an open umbrella that sits in Backlog, except once it is approved or merged."""
+    if phase in ("merging", "closing", "done") or not integration.on_hold(engine, number):
+        return None
+    return "On hold: move it to Ready to go on"
+
+
 def now_text(rt: Any, number: int, st: dict[str, Any], gate: dict[str, Any], branch: str) -> str:
     """The one line: the phase and what is happening."""
     phase = str(st.get("phase") or "subs")
     rnd = int(gate.get("round") or 0)
     level = umbrella_money.level(rt.engine, number).name
+    held = on_hold_text(rt.engine, number, phase)
+    if held is not None:
+        return held
     if phase == "stuck":
         return "Stopped: " + (str(st.get("failure") or "").strip().splitlines() or ["it cannot go on"])[-1][:200]
     if phase == "your_turn":

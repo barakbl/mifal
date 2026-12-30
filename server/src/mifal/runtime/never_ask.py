@@ -378,9 +378,79 @@ async def _end_aside(rt: Any, env: Any, data: dict[str, Any], umbrella: int, rec
     save_record(rt.paths, record)
 
 
+MERGE_LINE_FIX = ("conflict", "checks")  # the feedback kinds the merge line makes for its own fix run
+
+
+def is_merge_line_run(kind: str | None, feedback_kind: str | None) -> bool:
+    """A ticket run that the merge line's outcome belongs to: its own run, or a fix run the merge line made (not a send-back, a review)."""
+    return kind == "issue" or (kind == "feedback" and feedback_kind in MERGE_LINE_FIX)
+
+
+def _cannot_merge(rt: Any, n: int, latest: Any) -> str | None:
+    """Why the PR of ticket `n` can't be merged (#1571), else None: the run succeeded and the merge line gave up on its PR (or
+    the PR was closed without merging), or the merge line's own fix run failed. None while a merge stage runs, while the
+    umbrella is on hold, when the PR is merged, and for a stop that waits for a person (`KEPT`)."""
+    from .. import merge_manager
+
+    if rt.merge_stage_active(n) or integration.on_hold(rt.engine, integration.umbrella_of_sub(rt.engine, n) or 0):
+        return None
+    pr = latest.pr
+    if pr is not None and pr.state == "merged":
+        return None
+    kind = latest.feedback.kind if latest.feedback is not None else None
+    if latest.kind in ("issue", "feedback") and latest.status == "succeeded":
+        if pr is not None and pr.state == "closed":
+            return "its PR was closed without merging"
+        return merge_manager.gave_up(rt.engine, n, latest.finished_at)
+    if latest.kind == "feedback" and kind in MERGE_LINE_FIX and latest.status == "failed" and not (latest.error is not None and latest.error.reason in KEPT):
+        why = merge_manager.gave_up(rt.engine, n, None)
+        return why or "the merge line's fix run failed: " + (latest.error.message if latest.error is not None else "no reason")
+    return None
+
+
+async def _sweep_merge(rt: Any, umbrella: int, n: int, latest: Any, reason: str) -> None:
+    """A ticket whose PR can't merge gets the same one second try as a failed run (fresh branch, stronger Coder), then it is
+    set aside with the reason."""
+    data = _load(rt.engine, umbrella)
+    aside = data["set_aside"].get(str(n))
+    if aside is not None and int(aside["seq"]) >= latest.seq:
+        return
+    env = SimpleNamespace(engine=rt.engine, paths=rt.paths, index=rt.index)
+    first = data["tries"].get(str(n))
+    if first is not None and int(first["seq"]) < latest.seq:  # the second try can't merge either
+        _put_aside(env, data, umbrella, n, latest.seq, f"its PR could not be merged: {reason}")
+        data = _load(rt.engine, umbrella)
+        data["set_aside"][str(n)]["merge"] = True
+        _save(rt.engine, umbrella, data)
+        return
+    excerpt = (rt._merge_failure_text(n) or reason)[-_EXCERPT:]  # noqa: SLF001 - read before the new run clears the merge state
+    if first is None:
+        data["tries"][str(n)] = {"seq": latest.seq, "reason": "merge_failed", "message": reason[:600], "step": "Merge", "excerpt": excerpt}
+        _save(rt.engine, umbrella, data)
+    _stronger(rt, n)
+    try:
+        await rt.retry_issue(n, "scratch", ask_replace=False, confirm_replace=True, cannot_merge=True)
+    except Exception as exc:  # noqa: BLE001 - no second run could be made: the ticket is set aside, the umbrella goes on
+        _put_aside(env, data, umbrella, n, latest.seq, f"its PR could not be merged ({reason}) and the second try could not start: {str(exc)[:200]}")
+        data = _load(rt.engine, umbrella)
+        data["set_aside"][str(n)]["merge"] = True
+        _save(rt.engine, umbrella, data)
+        return
+    log_row(env, n, "decided", f"#{n}: its PR could not be merged ({reason[:200]}). Started the second try with a stronger model.")
+
+
 async def _sweep_ticket(rt: Any, umbrella: int, n: int) -> None:
     latest = rt.index.latest_for_issue(n)
-    if latest is None or latest.kind != "issue" or latest.status != "failed":
+    if latest is None:
+        return
+    if latest.kind != "issue" or latest.status != "failed":
+        with Session(rt.engine) as s:
+            row = s.get(IssueRow, n)
+        if row is not None and row.state == "closed":
+            return
+        reason = _cannot_merge(rt, n, latest)
+        if reason is not None:
+            await _sweep_merge(rt, umbrella, n, latest, reason)
         return
     if latest.error is not None and latest.error.reason in KEPT:
         return
@@ -429,9 +499,10 @@ def brief_notes(engine: Any, ticket: int, seq: int) -> str:
     parts: list[str] = []
     first = data["tries"].get(str(ticket))
     if first is not None and int(first["seq"]) < seq:
+        what = "succeeded, but its PR could not be merged" if first.get("reason") == "merge_failed" else "failed"
         lines = [
             "## The first try failed",
-            f"Run {first['seq']} of this ticket failed, so this is the second and last try. Read why before you plan, and do "
+            f"Run {first['seq']} of this ticket {what}, so this is the second and last try. Read why before you plan, and do "
             "not do the same again.",
             f"- Reason: {first.get('reason', '')}: {first.get('message', '')}",
         ]

@@ -10,13 +10,27 @@ import type { Assumption, AssumptionAnswer } from '@/lib/api/types'
 
 const MAX_CORRECTION = 1000
 
+/** Resolves when the answer is saved, rejects when it is not (the card keeps what was typed then). */
+type AnswerFn = (id: string, body: AssumptionAnswer) => Promise<unknown>
+
 function Row({ a, editable, busy, onAnswer }: {
-  a: Assumption; editable: boolean; busy: boolean; onAnswer: (id: string, body: AssumptionAnswer) => void
+  a: Assumption; editable: boolean; busy: boolean; onAnswer: AnswerFn
 }) {
   const autoFocusOk = useAutoFocus()
   const [correcting, setCorrecting] = useState(false)
   const [text, setText] = useState('')
-  const send = (body: AssumptionAnswer) => onAnswer(a.id, body)
+  const [error, setError] = useState('')
+  // Right and Take back: the hook already shows a toast when the save fails
+  const send = (body: AssumptionAnswer) => { void onAnswer(a.id, body).catch(() => undefined) }
+  const submit = () => {
+    const correction = text.trim()
+    if (!correction) return
+    setError('')
+    onAnswer(a.id, { answer: 'correct', correction }).then(
+      () => setCorrecting(false),
+      (e: unknown) => setError(e instanceof Error && e.message ? e.message : 'The correction was not saved.'),
+    )
+  }
   return (
     <li data-testid="assumption" data-status={a.status} className="space-y-2 rounded-lg border bg-background p-3 text-sm">
       <p data-testid="assumption-text" className="break-words font-medium [overflow-wrap:anywhere]">{a.text}</p>
@@ -49,7 +63,7 @@ function Row({ a, editable, busy, onAnswer }: {
           <Button size="sm" variant="outline" className="max-md:h-11 max-md:flex-1" data-testid="assumption-right" disabled={!editable || busy} onClick={() => send({ answer: 'right' })}>
             <CheckCircle2Icon /> Right
           </Button>
-          <Button size="sm" variant="outline" className="max-md:h-11 max-md:flex-1" data-testid="assumption-correct" disabled={!editable || busy} onClick={() => { setCorrecting(true); setText('') }}>
+          <Button size="sm" variant="outline" className="max-md:h-11 max-md:flex-1" data-testid="assumption-correct" disabled={!editable || busy} onClick={() => { setCorrecting(true); setText(''); setError('') }}>
             <PencilLineIcon /> Correct it
           </Button>
         </div>
@@ -57,16 +71,21 @@ function Row({ a, editable, busy, onAnswer }: {
       {a.status === 'open' && correcting && (
         <form
           className="space-y-2"
-          onSubmit={(e) => { e.preventDefault(); if (text.trim()) { send({ answer: 'correct', correction: text.trim() }); setCorrecting(false) } }}
+          onSubmit={(e) => { e.preventDefault(); submit() }}
         >
           <Textarea
             value={text} maxLength={MAX_CORRECTION} rows={3} autoFocus={autoFocusOk} data-testid="assumption-correction"
             aria-label={`What is right instead of: ${a.text}`} placeholder="What is right instead"
             className="min-h-20 text-base md:text-sm" onChange={(e) => setText(e.target.value)}
           />
+          {error && (
+            <p role="alert" data-testid="assumption-error" className="break-words text-xs font-medium text-status-fail-text [overflow-wrap:anywhere]">
+              Not saved: {error}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" size="sm" className="max-md:h-11 max-md:flex-1" data-testid="assumption-correct-save" disabled={busy || !text.trim()}>Save as a change</Button>
-            <Button type="button" size="sm" variant="ghost" className="max-md:h-11" onClick={() => setCorrecting(false)}>Cancel</Button>
+            <Button type="button" size="sm" variant="ghost" className="max-md:h-11" onClick={() => { setCorrecting(false); setError('') }}>Cancel</Button>
           </div>
         </form>
       )}
@@ -75,7 +94,7 @@ function Row({ a, editable, busy, onAnswer }: {
 }
 
 export function AssumptionsCard({ items, editable, busy, onAnswer }: {
-  items: Assumption[]; editable: boolean; busy: boolean; onAnswer: (id: string, body: AssumptionAnswer) => void
+  items: Assumption[]; editable: boolean; busy: boolean; onAnswer: AnswerFn
 }) {
   if (items.length === 0) return null
   const open = items.filter((a) => a.status === 'open').length

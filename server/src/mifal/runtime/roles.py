@@ -91,6 +91,12 @@ def brain_search_prefix(python: str | None = None) -> str:
     return f"{shlex.quote(python or sys.executable)} -m mifal brain search"
 
 
+def agent_stop_command(python: str | None = None) -> str:
+    """The command that stops an agent's own programs (#1490), named as the brain search is: the installed `mifal` can be
+    older than this server and lack `agent stop`."""
+    return brain_search_prefix(python).removesuffix(" brain search") + " agent stop"
+
+
 def brain_search_tool(python: str | None = None) -> str:
     """The one Bash pattern that read-only roles get for the brain: exactly `<python> -m mifal brain search ...`."""
     return f"Bash({brain_search_prefix(python)}:*)"

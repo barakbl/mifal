@@ -104,7 +104,10 @@ code as the app's buttons:
 - **Handled elsewhere.** When an item has left the list for two passes in a row (a briefly unreadable source is not
   "handled"), its message is edited to "Handled: this no longer waits for you." and loses its buttons. Pressing an old
   button answers "Nothing to do: this was already handled". A refusal (merge manager off, run not waiting...) is
-  reported in plain words.
+  reported in plain words. A tap on a question with an answer round always gets a reply (#1570): a refused write says "Not done: ...",
+  any other failure "Not sent: ...". When the round was saved as sent but the run did not get it, the reply has one button,
+  **Send again** (`i:<id>:qk`); the item's own buttons stay otherwise. With another mifal process running the repo, the write goes
+  through that process (a control request) and is waited for up to 5 s.
 - **Claude usage limit (#398).** When the account's limit pauses the runs, one message goes out ("mifal paused until
   19:20: Claude usage limit"), not one per run, and one more when the limit is over ("mifal resumed"). The message has
   no buttons; the attention item belongs to the account and disappears when the limit ends.

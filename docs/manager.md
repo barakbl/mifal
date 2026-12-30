@@ -479,7 +479,11 @@ exit code 143. Four layers keep it from happening again:
   `xargs`) refuses `pkill`, `killall`, `skill`, `fuser -k`, `fkill`, `kill-port`, `kill -1`, `kill 0`, a negative number, and
   `kill` of a number that comes from a search (`$(pgrep ...)`, `lsof`, `ps`, a loop variable, backticks). `kill` of a job (`%1`),
   of `$!`, of `$(jobs -p)` and of a number of a program of the agent's own step stays allowed (`leftovers.owns_pid_for`). The
-  refusal says what to do instead.
+  refusal says what to do instead, with the same command prefix as `brief.stop_rule()` (the installed `mifal` can be older than
+  the server). After `xargs`, `timeout` and `find -exec`, only the word that is really started is a command (the first one after
+  their options, or after `-exec`): `grep -rl foo . | xargs grep -n kill` and `find . -name skill` are searches and pass, while
+  `xargs pkill`, `find . -exec pkill x {}` and `xargs sh -c 'pkill x'` stay refused. After an option the guard does not know, both
+  possible words are looked at (#1570).
 - **`mifal agent stop [NAME]`** (`cli_agent.py`) stops programs of the own step only, by the mark above and the process tree:
   SIGTERM, SIGKILL after 3 s. Never an agent (a marked process whose parent is the server), never the command's own parents.
   Without a name it lists them. `--dry-run` signals nothing; `--json` prints `{schema, ok, step, dry_run, programs, stopped}`.
@@ -539,7 +543,7 @@ check work) and the evidence (steps, files, run links).
 * A ticket whose run waits for a person gives no *new* signal; a signal that already has a card stays. A cancelled run gives none.
   Circles expire: a review circle counts only while the reviewer's *latest* round still holds the repeated finding, an empty
   Coder round is dropped once a later Coder round made a commit, and a local check's time-outs are dropped once it passed.
-* *Standstill:* signature `standstill:<last merged PR>`. *Slow check:* `slow:<job>`; the times are recorded from now on, once per
+* *Standstill:* signature `standstill:line`, the same for every standstill (the number of the last merged PR changes with each merge, so a second standstill would never match the first one's fix and "did not come back" would be true for ever; the PR stays in `extra.last_pr` for the text). A cause takes a standstill signal only in the same stretch without a merge (same `first_at`) or while a ticket for it is open; a later stretch is a new episode, and after a merged fix it is a cause that "came back". A standstill that starts at the merge of the fix counts as after it. *Slow check:* `slow:<job>`; the times are recorded from now on, once per
   base commit, in the merge pass that already reads the checks (settings key `check_times`, 30 days, at most 400 commits; no extra
   GitHub call), so `slow_check` is blind for about the first 10 days.
 

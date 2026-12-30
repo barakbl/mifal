@@ -38,6 +38,8 @@ const open = async (page: Page, size: { width: number; height: number }) => {
   await stubMap(page)
   await page.goto(rp('/knowledge?view=map'))
   await expect(page.getByTestId('map-bubble').first()).toBeVisible()
+  // the e2e server runs with the owner key off: its banner comes with its own request and moves the page
+  await expect(page.getByTestId('owner-off-banner')).toBeVisible()
 }
 const box = async (page: Page, testId: string) => (await page.getByTestId(testId).boundingBox())!
 const canvas = async (page: Page) => (await page.locator('.react-flow').boundingBox())!

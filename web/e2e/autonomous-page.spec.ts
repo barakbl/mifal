@@ -115,3 +115,45 @@ test('the start window: the choice, the checks and Start, in dark and light', as
     expect(await noHorizontalScroll(page)).toBe(true)
   })
 })
+
+// #1571: the new texts on a 390 px phone, in dark and light: "On hold", "Could not refresh. Shown as of ..", "Choose up to 30" and the
+// two chips of the card. The server side is in server/tests/test_umbrella_reaches_owner.py.
+for (const theme of ['dark', 'light'] as const) {
+  test(`on hold, a lost refresh and too many rows at 390 px (${theme}): the texts fit and nothing scrolls sideways`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.emulateMedia({ colorScheme: theme })
+    const many = {
+      ...resultOf('some_not_met'),
+      not_met: Array.from({ length: 31 }, (_, i) => ({ id: `promise:P${i}`, text: `Promise number ${i} that is not met yet`, state: 'not_met' as const, why: 'red', tried: [] as number[] })),
+    }
+    await fixture(page, 'some_not_met')
+    let lost = false
+    await page.route(`**/api/repos/alpha/umbrella/${UMBRELLA}/result`, (r) => (lost ? r.fulfill({ status: 500, json: { detail: 'error: boom' } }) : r.fulfill({ json: many })))
+    await page.goto(rp(`/runs/${UMBRELLA}/1`))
+    const boxes = page.getByTestId('row-choice')
+    await expect(boxes.first()).toBeVisible()
+    for (let i = 0; i < 31; i++) await boxes.nth(i).check()
+    await expect(page.getByTestId('bar-too-many')).toHaveText('Choose up to 30')
+    await expect(page.getByTestId('bar-main')).toBeDisabled()
+    lost = true
+    // the page asks again every 15 s: wait for that refresh (the event, not a sleep)
+    await expect(page.getByTestId('umbrella-stale')).toHaveText(/^Could not refresh\. Shown as of \d{2}:\d{2}\.$/, { timeout: 30_000 })
+    await expect(page.getByTestId('autonomous-page')).toBeVisible()
+    await expect(boxes.nth(30)).toBeChecked()
+    expect(await noHorizontalScroll(page)).toBe(true)
+    for (const id of ['umbrella-stale', 'bar-too-many']) {
+      const box = (await page.getByTestId(id).boundingBox())!
+      expect(box.x + box.width, id).toBeLessThanOrEqual(391)
+    }
+  })
+
+  test(`an umbrella on hold says so at 390 px (${theme})`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.emulateMedia({ colorScheme: theme })
+    await fixture(page, 'running')
+    await page.route(`**/api/repos/alpha/umbrella/${UMBRELLA}/result`, (r) => r.fulfill({ json: { ...resultOf('running'), on_hold: true, now: 'On hold: move it to Ready to go on' } }))
+    await page.goto(rp(`/runs/${UMBRELLA}/1`))
+    await expect(page.getByTestId('umbrella-now')).toHaveText('On hold: move it to Ready to go on')
+    expect(await noHorizontalScroll(page)).toBe(true)
+  })
+}
