@@ -48,7 +48,7 @@ class LabExperiment(BaseModel):
     looks: list[int] = []
     budget_usd: float | None = None
     #: why a paused experiment waits (#1386): the gate's code and its words; empty when it is not paused
-    pause_code: Literal["", "usage_limit", "ticket", "hours", "experiment", "budget", "no_runner", "docker"] = ""
+    pause_code: Literal["", "usage_limit", "ticket", "hours", "experiment", "budget", "no_runner", "docker", "error"] = ""
     pause_reason: str = ""
     #: #1409: the experiment does not wait for tickets (not a plan field)
     no_wait: bool = False

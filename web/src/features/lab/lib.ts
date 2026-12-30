@@ -45,7 +45,7 @@ export function chipOf(e: Pick<LabListItem, 'state' | 'pause_code'>): Chip {
   switch (e.state) {
     case 'waiting': return { label: 'Waits for you', kind: 'solid' }
     case 'running': return { label: 'Running', kind: 'tint' }
-    case 'paused': return { label: e.pause_code === 'budget' || e.pause_code === 'no_runner' ? 'Paused' : 'On hold', kind: 'dashed' }
+    case 'paused': return { label: e.pause_code === 'budget' || e.pause_code === 'no_runner' || e.pause_code === 'error' ? 'Paused' : 'On hold', kind: 'dashed' }
     case 'draft': return { label: 'Draft', kind: 'dashed' }
     case 'counted': return { label: 'Ended', kind: 'plain' }
     case 'decided': return { label: 'Decided', kind: 'plain' }
@@ -62,6 +62,7 @@ const PAUSE_LINE: Record<string, string> = {
   budget: 'Paused, the budget is not enough',
   no_runner: 'Paused, mifal cannot run this kind of experiment yet',
   docker: 'Waiting for Docker',
+  error: 'Paused after an error',
 }
 
 /** The name of a verdict as the guide gives it. `leaning` reads the server's `leans` (sent when lower is better), else the sign of `mean_difference`; it never computes one. */
@@ -305,11 +306,11 @@ function sentence(reason: string): string {
   return /[.!?]$/.test(up) ? up : `${up}.`
 }
 
-/** The pauses that end by themselves: the owner has nothing to do. The others (budget, no runner) need the owner. */
+/** The pauses that end by themselves: the owner has nothing to do. The others (budget, no runner, error) need the owner. */
 export const SELF_RESOLVING: readonly LabPauseCode[] = ['usage_limit', 'ticket', 'hours', 'experiment', 'docker']
 
 /** A pause the owner has to act on: the experiment does not go on by itself. */
-export const needsOwner = (code: LabPauseCode): boolean => code === 'budget' || code === 'no_runner'
+export const needsOwner = (code: LabPauseCode): boolean => code === 'budget' || code === 'no_runner' || code === 'error'
 
 /** The largest budget an experiment may have (limits.json); an experiment at it can only be stopped. */
 export const BUDGET_LIMIT = limits.budget_max_usd
@@ -328,6 +329,7 @@ export function pauseSentence(e: Pick<LabExperimentDetail, 'state' | 'pause_code
     case 'hours': return `${reason || "It is outside the Lab's hours."} It goes on by itself when they start.`
     case 'experiment': return `${reason || 'Another experiment has the Lab.'} Only one experiment runs at a time, so this one goes on when the Lab is free.`
     case 'docker': return `${reason || 'Docker is not running.'} Start Docker, and the experiment goes on by itself: nothing was lost and no try was used.`
+    case 'error': return `${reason || 'It failed three times in a row.'} mifal tries again every few minutes and goes on by itself when the error is gone. Stop it if it stays.`
     case 'no_runner': return 'This version of mifal has no way to run it. Update mifal, or stop the experiment.'
     case 'budget': {
       const used = e.budget ? e.budget.spent_usd + e.budget.held_usd : null

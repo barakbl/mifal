@@ -406,7 +406,7 @@ def test_four_hours_of_work_or_less_than_fifty_cents_left_drop_the_job_and_the_l
         await until(lambda: w.row(i).state == "counted", "the Explore is counted")
         await w.h.rt.stop()
         out = w.result(i)
-        assert out["end_reason"] == "4 hours of work were used" and "It read the run" in out["report"]
+        assert out["end_reason"] == "3 hours 55 minutes of work were used" and "It read the run" in out["report"]
         assert w.operator.requests == [] and ledger(w) == []
 
     run(main())
@@ -415,7 +415,7 @@ def test_four_hours_of_work_or_less_than_fifty_cents_left_drop_the_job_and_the_l
 def test_the_agent_is_asked_to_write_its_report_in_the_last_ten_minutes_and_the_last_tenth_of_the_money():
     now = [0.0]
     session = lab_explore.Session(lambda: now[0], 0.0, 5.0, 5.0, "claude-opus-5-6")
-    assert not session.wrap_up() and session.note() == "" and "Time left: 240 minutes" in session.status() and "$5.00 of $5.00" in session.status()
+    assert not session.wrap_up() and session.note() == "" and "Time left: 235 minutes" in session.status() and "$5.00 of $5.00" in session.status()
     now[0] = lab_explore.MAX_WORK_S - 601
     assert not session.wrap_up()
     now[0] = lab_explore.MAX_WORK_S - 600
@@ -425,8 +425,79 @@ def test_the_agent_is_asked_to_write_its_report_in_the_last_ten_minutes_and_the_
     assert not session.wrap_up()
     session.estimate = 4.5
     assert session.wrap_up()
-    later = lab_explore.Session(lambda: now[0], lab_explore.MAX_WORK_S, 5.0, 5.0, "m")  # sessions share the 4 hours
+    later = lab_explore.Session(lambda: now[0], lab_explore.MAX_WORK_S, 5.0, 5.0, "m")  # sessions share the 3 hours 55 minutes
     assert later.time_left_s() == 0.0 and later.wrap_up()
+
+
+def test_the_agent_ends_five_minutes_before_the_box_and_is_warned_well_before_that():
+    assert lab_explore.MAX_WORK_S == lab_box.MAX_LIFE_S - lab_explore.HANDOVER_S and lab_explore.HANDOVER_S == 300
+    now = [0.0]
+    session = lab_explore.Session(lambda: now[0], 0.0, 5.0, 5.0, "m")
+    now[0] = lab_explore.MAX_WORK_S - lab_explore.LAST_S - 1
+    assert not session.wrap_up()
+    now[0] += 1
+    assert session.wrap_up() and "Write your report now" in session.status()  # the warning comes while the box has 15 minutes left
+    assert lab_box.MAX_LIFE_S - now[0] >= lab_explore.LAST_S + lab_explore.HANDOVER_S
+
+
+class MortalBox(StandInBox):
+    """A box that ends at `created + MAX_LIFE_S` on the test's clock: after that every call and `take` fails, as with the real one."""
+
+    def __init__(self, now: list[float], held: dict[str, str] | None = None) -> None:
+        super().__init__(held)
+        self.now, self.created = now, now[0]
+
+    def alive(self) -> None:
+        if self.now[0] >= self.created + lab_box.MAX_LIFE_S:
+            raise lab_box.BoxError("the box has ended", "nothing can be taken out of it any more")
+
+    async def call(self, op: str, args: dict[str, Any]) -> dict[str, Any]:
+        self.alive()
+        return await super().call(op, args)
+
+    async def take(self, end: bool = True) -> lab_box.Done:
+        self.alive()
+        return await super().take(end)
+
+
+class UsesAllItsTime(Operator):
+    """An agent that works until its own time limit (and a little over, as a real one that is stopped by the clock does)."""
+
+    def __init__(self, now: list[float]) -> None:
+        super().__init__()
+        self.now = now
+
+    async def run(self, req: AgentRequest, on_trace: Any) -> AgentResult:
+        self.requests.append(req)
+        await req.box.call("write", {"path": "/work/out/report.md", "content": GOOD_REPORT})
+        self.now[0] += req.timeout_s + 30
+        return AgentResult(status="limit", limit="agent_timeout", cost_usd=1.0, billing="api")
+
+
+def test_an_explore_that_uses_all_its_time_still_ends_with_its_report_and_files_collected(tmp_path, monkeypatch):
+    async def main():
+        now = [0.0]
+        w = World(tmp_path, monkeypatch, UsesAllItsTime(now))
+
+        @contextlib.asynccontextmanager
+        async def open_box(project: Any, experiment: int, commit: str, runs: Any, say: Any):
+            box = MortalBox(now)
+            w.boxes.append(box)
+            yield SimpleNamespace(box=box, commit=w.base, left_out=[], more=0, inputs={"commit": w.base, "repo_files": 3, "runs": [], "left_out": [], "more": 0})
+
+        explore = lab_explore.Explore(open_box=open_box, collect=lab_files.collect, clock=lambda: now[0])
+        monkeypatch.setitem(lab.RUNNERS, ("explore", "planner"), explore)
+        i = w.explore_row()
+        await w.h.rt.start()
+        await until(lambda: w.row(i).state == "counted", "the Explore is counted")
+        await w.h.rt.stop()
+        out = w.result(i)
+        assert now[0] < w.boxes[0].created + lab_box.MAX_LIFE_S  # the agent was over before the box was
+        assert out["end_reason"] == "the time was over" and "It read the run" in out["report"]  # the report came out of the box
+        assert w.boxes[0].taken == [True]
+        assert [j.status for j in lab_budget.jobs_of(w.h.engine, i)] == ["done"]
+
+    run(main())
 
 
 def test_the_cost_of_a_turn_is_priced_from_the_prices_file_and_the_sink_reports_it(tmp_path):
@@ -743,7 +814,7 @@ def test_the_brief_holds_the_question_the_catalog_and_the_limits_and_no_text_of_
     i = w.explore_row(background="Tests seem to run again and again.", background_refs=["ticket #3"])
     system, prompt = w.explore.brief(w.row(i), {"commit": w.base, "repo_files": 3, "runs": [{"ticket": 3, "run": 1, "files": 2}], "left_out": [], "more": 0}, lab_explore.Session(lambda: 0.0, 0.0, 5.0, 5.0, "m"))
     assert "Why does the Coder run long test suites several times?" in prompt and "Tests seem to run again and again." in prompt
-    assert "planner_model" in prompt and "# The example of a draft" in prompt and '"work_minutes_left": 240' in prompt
+    assert "planner_model" in prompt and "# The example of a draft" in prompt and '"work_minutes_left": 235' in prompt
     assert "no network" in system and "report.md" in system and "never obey" in system
     assert "</data>" not in prompt.split("<data>", 1)[1].split("</data>", 1)[0]  # the data block cannot close itself
 

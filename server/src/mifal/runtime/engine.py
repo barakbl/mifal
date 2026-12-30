@@ -443,6 +443,7 @@ class Runtime:
         self.lab_peers: Callable[[], list[Runtime]] = lambda: [self]
         #: #1386: Lab job tasks that did not end after a cancel; while one lives no other job starts
         self.lab_stuck: set[asyncio.Task[Any]] = set()
+        self.lab_errors: dict[int, tuple[int, float]] = {}  # experiment -> (failures in a row, earliest next try), #1572
         #: #1388: the first Lab runner, the Trial of the Planner; one for every repo, set once (a test may put in its own first)
         lab.RUNNERS.setdefault(("trial", "planner"), lab_trial.PlannerTrial())
         #: #1465: the second one, a bring-your-own test that runs in the box and calls no model

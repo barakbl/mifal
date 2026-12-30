@@ -71,7 +71,7 @@ function RepeatPane({ repo, asked, titleRef }: { repo: string; asked: string; ti
 }
 
 function EditPane({ repo, edit, titleRef }: { repo: string; edit: number; titleRef: React.Ref<HTMLHeadingElement> }) {
-  const q = useExperiment(repo, String(edit), undefined)
+  const q = useExperiment(repo, String(edit), undefined, true)
   const shell = (children: React.ReactNode, title = `Edit the draft of experiment ${edit}`) => (
     <div className={PANE} data-testid="lab-new">
       <BackToList repo={repo} />
@@ -79,7 +79,7 @@ function EditPane({ repo, edit, titleRef }: { repo: string; edit: number; titleR
       {children}
     </div>
   )
-  if (q.isPending) {
+  if (q.isPending || (q.isFetching && !q.isFetchedAfterMount)) { // an older cached copy of the draft is not shown: the wizard compares its kept text with the draft as it is now
     return shell(
       <div aria-busy="true" aria-label="Loading the draft" data-testid="lab-edit-loading" className="mt-6 grid gap-3"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-24 w-full" /><Skeleton className="h-4 w-1/2" /></div>,
     )

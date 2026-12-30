@@ -1,0 +1,70 @@
+openapi: 3.1.0
+info:
+  title: mifal Lab pause after repeated errors
+  version: '1'
+  description: >-
+    Only an addition. pause_code gets the value error: the experiment's plan or finish failed three times in a row, and
+    pause_reason holds the error. mifal tries again every few minutes and goes on by itself. Every route that answers an
+    experiment can carry it; all other fields are as before.
+paths:
+  /api/repos/{repo}/lab/experiments:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: mifal}
+    get:
+      responses:
+        '200':
+          description: Experiments, newest first; a paused one says why
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: {type: array, items: {$ref: '#/components/schemas/Pause'}}
+              example:
+                items:
+                  - {id: 1, state: paused, pause_code: error, pause_reason: '3 tries in a row failed: disk is full'}
+                count: {counted: 0, with_difference: 0, expected_false: 0.0, text: '0 Trials counted'}
+        '404': {$ref: '#/components/responses/Error'}
+  /api/repos/{repo}/lab/experiments/{experiment_id}:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: mifal}
+      - {name: experiment_id, in: path, required: true, schema: {type: integer}, example: 1}
+    get:
+      responses:
+        '200':
+          description: One experiment with its state and pause reason
+          content:
+            application/json:
+              schema:
+                type: object
+                allOf:
+                  - {$ref: '#/components/schemas/Pause'}
+              example: {id: 1, state: paused, pause_code: error, pause_reason: '3 tries in a row failed: disk is full'}
+        '404': {$ref: '#/components/responses/Error'}
+components:
+  responses:
+    Error:
+      description: One-line refusal
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [detail]
+            properties:
+              detail: {type: string}
+          example: {detail: 'error: no such experiment. next: mifal lab list'}
+  schemas:
+    PauseCode:
+      description: Why the experiment waits; empty when it is not paused
+      enum: ['', usage_limit, ticket, hours, experiment, budget, no_runner, docker, error]
+    Pause:
+      type: object
+      required: [id, state, pause_code, pause_reason]
+      properties:
+        id: {type: integer}
+        state: {type: string}
+        pause_code: {$ref: '#/components/schemas/PauseCode'}
+        pause_reason: {type: string}

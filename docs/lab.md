@@ -188,6 +188,11 @@ tickets, so it shares their usage limit, and it gives way. The answer is no when
 | `experiment` | another experiment has a job in flight, or is `running` and was approved earlier, in any repo (a paused or stopped one does not block the others, so two approved experiments cannot wait for each other) |
 | `budget` | the money left cannot cover the next job's maximum (see "Budget") |
 
+One more code is not a gate answer (#1572): `error`. An error in the plan or the finish of one experiment (a git or disk error, a broken runner) is caught for
+that experiment alone, so the others go on. It is tried again after 30 seconds; after **three failures in a row** it is `paused` with the code `error` and
+the error as the reason (`3 tries in a row failed: ...`, redacted). A paused `error` experiment is tried again every 5 minutes and goes on by itself when
+the error is gone; stop it if it stays. An error that passes by itself within three tries pauses nothing. Contract: `docs/api/1572-lab-error-pause/openapi.yaml`.
+
 A ticket that only waits (for its blocker, for the owner, for a merge, or for CI or its turn in the merge stage) does not count, and neither does the queue of a paused
 repo: otherwise one waiting ticket would stop the Lab for days. "Could start now" is the scheduler's own rule, in one method that both
 use, so the two cannot disagree. A ticket's explore run is named as such.
@@ -688,7 +693,8 @@ experiment ends. The ticket rows and the plans below are `null` or refused (409)
   written on the page from `pause_code`: `usage_limit`, `ticket`, `hours` and `experiment` say why and that it goes on by itself ("You do not have to do
   anything."); the chip reads "On hold" and the list row names the reason. `budget` says that this experiment's own budget is not enough (there is no daily
   budget), with the money used and the most the next plan may cost; it never shows the server's text, which names commands. `no_runner` says this version of
-  mifal cannot run it: update mifal or stop it. Neither of those two says the owner has nothing to do; their chip reads "Paused".
+  mifal cannot run it: update mifal or stop it. `error` (#1572) says it failed three times in a row, shows the reason and that mifal tries again every few
+  minutes and goes on by itself when the error is gone (stop it if it stays). None of these three says the owner has nothing to do; their chip reads "Paused".
 - **A larger budget.** A budget pause below the $100 maximum has "New version with a larger budget" (a replication: "New replication with a larger
   budget"). It calls `POST /{id}/new-version` (a replication: `POST` create with `{replicates, budget_usd}`), then opens `/lab/new?edit=ID` at "Size and limit".
   It saves a draft and spends nothing; this experiment stays paused. When the list already has the newer version, the box links to it ("Open the new draft")
@@ -1058,12 +1064,12 @@ limit of a Trial (`lab_explore.py`, runner `("explore", "planner")`).
 
 ### How it ends
 
-After **4 hours of work** (time spent waiting for the usage limit, the gate or a restart does not count), when **the budget is used**, when
+After **3 hours 55 minutes of work** (the box lives 4 hours, and the last 5 minutes are for handing over: the agent ends before the box does; time spent waiting for the usage limit, the gate or a restart does not count), when **the budget is used**, when
 **the agent is done**, on **Stop**, or when it runs out of turns or crashes. In the last 10 minutes and the last 10 % of the money, every answer
 of a tool carries "write your report now". What was collected is kept in every case: the results of the box are read at the end, and every 60
 seconds while it works, so a killed mifal loses little. A usage limit or a restart of mifal gives the job back; the next session opens a new box,
 puts the files collected so far under `/work/out` and goes on with the time and money that are left. What a killed session had spent is booked at
-its estimate (the turns' usage at the prices of `models.json`) before the job runs again. Under $0.50 left, or the 4 hours used: the Explore
+its estimate (the turns' usage at the prices of `models.json`) before the job runs again. Under $0.50 left, or the 3 hours 55 minutes used: the Explore
 ends with what it collected. An Explore needs a budget of at least $1. A session that fails before the agent runs (Docker, the image) books
 nothing. If the agent crashes, what it had written is still read out of the box.
 
@@ -1116,7 +1122,7 @@ the toggle on, and old tickets in the repo's runs.
    ```
 
    `mifal lab new --file explore.yaml`, then `mifal lab edit ID --submit`.
-2. Approve it yourself (`mifal lab approve ID`, or `--no-wait` to let it run beside tickets). It runs for as long as the budget and 4 hours
+2. Approve it yourself (`mifal lab approve ID`, or `--no-wait` to let it run beside tickets). It runs for as long as the budget and 3 hours 55 minutes
    allow; `mifal lab show ID` says what it is doing, and `mifal lab stop ID --reason ...` ends it and keeps what it collected.
 3. Read `mifal lab show ID`: **the first line**, how it ended, the report with its marks "not found in the files", the drafts, what it asked for,
    the patch (`--patch`). Open the cited files for a few numbers yourself.

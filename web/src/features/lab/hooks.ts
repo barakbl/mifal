@@ -35,12 +35,14 @@ export function useLabBlocks(repo: string, enabled = true) {
  * for the estimate, so it is read once, and again when the list says the experiment changed (`listUpdated` is newer than the read).
  * No retry on a 404: there is no such experiment.
  */
-export function useExperiment(repo: string, id: string, listUpdated: string | undefined) {
+/** `fresh`: read it again at mount even when a copy is cached (the wizard must not start from an older draft, #1572). */
+export function useExperiment(repo: string, id: string, listUpdated: string | undefined, fresh = false) {
   const numeric = /^\d+$/.test(id)
   const q = useQuery({
     queryKey: qk.labExperiment(repo, Number(id)),
     queryFn: () => api.getLabExperiment(repo, Number(id)),
     enabled: numeric,
+    ...(fresh ? { refetchOnMount: 'always' as const } : {}),
     retry: (n, e) => !(e instanceof HttpError && e.status === 404) && !isFeatureOff(e) && n < 2,
     refetchInterval: (query) => (query.state.data?.state === 'running' || query.state.data?.state === 'paused' ? 30_000 : false),
   })

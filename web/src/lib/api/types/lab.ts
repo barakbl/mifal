@@ -3,7 +3,7 @@
 
 export type LabState = 'draft' | 'waiting' | 'running' | 'paused' | 'counted' | 'decided' | 'stopped'
 export type LabVerdict = 'clear' | 'leaning' | 'no_difference_seen' | 'worse' | 'not_proven'
-export type LabPauseCode = '' | 'usage_limit' | 'ticket' | 'hours' | 'experiment' | 'budget' | 'no_runner' | 'docker'
+export type LabPauseCode = '' | 'usage_limit' | 'ticket' | 'hours' | 'experiment' | 'budget' | 'no_runner' | 'docker' | 'error'
 
 /** Counts only, for a running or paused Trial of the Planner; null for every other experiment. */
 /** `to_come` is the tickets that still count and are not done: a reserve ticket that replaced a left-out one is in it. */

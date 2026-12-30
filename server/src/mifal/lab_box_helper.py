@@ -25,6 +25,7 @@ WRITE_BYTES = 5 * 1024 * 1024
 OUT = "out"  # the one folder the agent puts its results in (under /work)
 PACK_FILES, PACK_BYTES = 200, 50 * 1024 * 1024
 PACK_ENTRIES, PACK_DEPTH, PACK_NAMES = 5000, 10, 5000
+BARE_LF = re.compile(r"(?<!\r)\n")
 
 
 def cut(text, limit=OUTPUT_CHARS):
@@ -42,8 +43,9 @@ def resolve(path):
     return os.path.normpath(os.path.join(WORK, path))
 
 
-def read_text(path, limit=FILE_BYTES):
-    """A regular file only (no /dev/zero, no pipe): opened without waiting, checked after opening."""
+def read_bytes(path, limit=FILE_BYTES):
+    """The first `limit` bytes of a regular file and whether there was more (no /dev/zero, no pipe): opened without waiting,
+    checked after opening."""
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -56,7 +58,13 @@ def read_text(path, limit=FILE_BYTES):
             data += chunk
     finally:
         os.close(fd)
-    return data[:limit].decode("utf-8", "replace"), len(data) > limit
+    return data[:limit], len(data) > limit
+
+
+def read_text(path, limit=FILE_BYTES):
+    """`read_bytes` as text (bytes that are not UTF-8 are replaced) and whether the file was longer than `limit`."""
+    data, clipped = read_bytes(path, limit)
+    return data.decode("utf-8", "replace"), clipped
 
 
 # ---- processes ----
@@ -220,15 +228,26 @@ def op_edit(req):
     old, new = req.get("old"), req.get("new")
     if not isinstance(old, str) or not old or not isinstance(new, str):
         raise ValueError("old must be a non-empty text and new a text")
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
+    data, clipped = read_bytes(path, FILE_BYTES)
+    if clipped:
+        raise ValueError(f"{path} is over {FILE_BYTES} bytes: it is too big to edit")
+    try:
+        text = data.decode("utf-8")  # no newline translation: every byte outside the replaced text stays as it is
+    except UnicodeDecodeError:
+        raise ValueError(f"{path} is not UTF-8 text") from None
+    crlf = "\r\n" in text
     n = text.count(old)
+    if n == 0 and crlf:
+        old = BARE_LF.sub("\r\n", old)  # the agent wrote LF; the file has CRLF
+        n = text.count(old)
     if n == 0:
         raise ValueError(f"the text to replace is not in {path}")
     if n > 1 and not req.get("all"):
         raise ValueError(f"the text to replace is in {path} {n} times: make it longer so it matches once, or set all")
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(text.replace(old, new))
+    if "\r\n" in old or ("\n" not in old and crlf):
+        new = BARE_LF.sub("\r\n", new)  # the replaced lines keep the file's endings
+    with open(path, "wb") as fh:
+        fh.write(text.replace(old, new).encode("utf-8"))
     return {"output": f"replaced {n} time{'s' if n != 1 else ''} in {path}"}
 
 
