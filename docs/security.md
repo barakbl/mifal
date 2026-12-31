@@ -160,7 +160,9 @@ accepted. The cost is the round trip, and it grows with the opens, not with the 
 *Limits.* Counting needs a wall that works (Linux 6.7 or newer for the ports), also in `report`. In `report` a counted command
 cannot gain privileges (`no_new_privs`): `sudo`, `su` and rootless Podman do not start there (`on` has this already). A program that
 needs a seccomp listener of its own gets `EBUSY`. Calls made through `io_uring` and 32-bit programs are not counted (they are still
-blocked with `on`). Only x86_64 and aarch64 are counted.
+blocked with `on`). Only x86_64 and aarch64 are counted. A program that looks at a file before it opens it (`cat` of the Rust
+coreutils, which Ubuntu 26.04 ships) finds nothing in a folder that `on` hides, and never opens it: `on` counts no try for it,
+while `report` (the file is there) counts the open. The read is blocked all the same; only the number differs for such programs.
 
 **Where a `report` count is shown.** A step: its run page. A deploy: the deploy job log, and a verify run's deploy step summary. The
 merge stage, the tests of a stack rebase, an umbrella pass (once per new text) and a design check: one `info` event on the run.

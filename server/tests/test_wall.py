@@ -582,7 +582,9 @@ def test_report_counts_the_same_tries_that_on_blocks(tmp_path, scene, standin):
             subprocess.run(w.argv(["/bin/bash", "-c", f'exec 3<>/dev/tcp/{host}/{standin.port}; read -r l <&3; echo "$l"']), capture_output=True, text=True, timeout=60, env=env)
             for host in hosts
         ]
-        runs.append(subprocess.run(w.argv(["/bin/cat", key]), capture_output=True, text=True, timeout=60, env=env))
+        # bash opens the file itself. Not `cat`: on Ubuntu 26.04 (uutils) `cat` looks at the file first, finds nothing in the hidden
+        # folder of `on` and never opens it, so only `report` has a try to count (docs/security.md, "Limits")
+        runs.append(subprocess.run(w.argv(["/bin/bash", "-c", 'read -r l < "$0"; echo "$l"', key]), capture_output=True, text=True, timeout=60, env=env))
         results[mode] = [r.stdout for r in runs]
         shown[mode] = [f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}" for r in runs]
     # one try for each connection that was made (`report` blocks nothing, so a connection that got the greeting was made) and one read:
