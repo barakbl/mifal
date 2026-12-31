@@ -23,6 +23,15 @@ test('the header nav stays reachable on a phone with 44 px targets', async ({ pa
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
 })
 
+test('a feature picture keeps its place free before it loads, so a header link lands on its section', async ({ page }) => {
+  await page.route('**/img/*.png', () => {}) // the pictures never arrive
+  await page.goto(PAGE, { waitUntil: 'domcontentloaded' })
+  const shots = page.locator('.feature-shot img')
+  const heights = await shots.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))
+  expect(heights.length).toBeGreaterThan(0)
+  expect(Math.min(...heights)).toBeGreaterThan(100)
+})
+
 test('the lightbox moves with buttons, arrow keys and swipe', async ({ page }) => {
   await page.goto(PAGE)
   const links = page.locator('a.shot')

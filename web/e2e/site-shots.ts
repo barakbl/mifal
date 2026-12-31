@@ -9,7 +9,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { chromium, type BrowserContext, type Page } from '@playwright/test'
-import { FAKE_AGENT_RULES, seedBrain, setupExtras, shootExtras, type Demo } from './site-extras.ts'
+import { FAKE_AGENT_RULES, moveTicket, seedBrain, setupExtras, shootExtras, type Demo } from './site-extras.ts'
+import { shootProof } from './site-proof.ts'
 
 const OUT = path.resolve(process.argv[2] ?? '../public/img')
 const WEB_DIST = path.resolve(process.cwd(), 'dist')
@@ -39,7 +40,9 @@ const ISSUES: [string, string, string[]][] = [
   ['Keyboard navigation for the grid', 'Arrow keys move focus between cards, Enter opens one.', ['accessibility', 'ui']],
   ['Show the build time in the footer', 'Display when the app was built.', ['ui']],
 ]
-const AUTHORS = ['maya', 'noam', 'dana', 'sam']
+/** The demo's owner, who wrote every ticket but one: a card says so when somebody else wrote its ticket (docs/security.md). */
+const OWNER = 'maya'
+const OTHER_AUTHOR: Record<number, string> = { 12: 'sam' }
 
 function git(cwd: string, ...args: string[]) {
   execFileSync('git', args, {
@@ -90,11 +93,11 @@ function seed() {
     const ts = new Date(t + i * 5 * 3600 * 1000).toISOString()
     return {
       number: i + 1, title, body, state: 'open', url: `https://github.com/${slug}/issues/${i + 1}`,
-      author: AUTHORS[i % AUTHORS.length], labels, assignees: [], comments_count: 0, created_at: ts, updated_at: ts, comments: [],
+      author: OTHER_AUTHOR[i + 1] ?? OWNER, labels, assignees: [], comments_count: 0, created_at: ts, updated_at: ts, comments: [],
     }
   })
   const state = {
-    repo: { owner: GH.owner, name: GH.name, default_branch: 'main', viewer_login: 'mifal-bot', url: `https://github.com/${slug}` },
+    repo: { owner: GH.owner, name: GH.name, default_branch: 'main', viewer_login: OWNER, url: `https://github.com/${slug}` },
     issues, labels: {}, prs: [], reviews: {}, review_comments: {}, next_id: 1000, calls: [], blocked_by: {},
   }
   const fg = path.join(REPO_DIR, '.mifal', 'runtime', 'fake-github.json')
@@ -133,7 +136,7 @@ async function startServer(port: number): Promise<ChildProcess> {
   const child = spawn('uv', ['run', 'mifal', 'ui', '--home', HOME, '--no-open', '--port', String(port)], {
     cwd: SERVER, stdio: 'ignore', detached: true,
     env: {
-      ...process.env, MIFAL_WEB_DIST: WEB_DIST, MIFAL_FAKE: '1', MIFAL_HOME: HOME, MIFAL_FAKE_AGENT: AGENT, MIFAL_POLL_INTERVAL_S: '1',
+      ...process.env, MIFAL_WEB_DIST: WEB_DIST, MIFAL_FAKE: '1', MIFAL_OWNER_KEY: 'off', MIFAL_HOME: HOME, MIFAL_FAKE_AGENT: AGENT, MIFAL_POLL_INTERVAL_S: '1',
       MIFAL_CLAUDE_DIR: path.join(ROOT, 'claude'), MIFAL_BRAIN_DIR: BRAIN_DIR,
     },
   })
@@ -159,10 +162,6 @@ async function main() {
   let server: ChildProcess | undefined
   try {
     server = await startServer(port)
-    const post = async (p: string, data: unknown) => {
-      const res = await fetch(`${api}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(data) })
-      if (!res.ok) throw new Error(`POST ${p}: ${res.status} ${await res.text()}`)
-    }
     // the default cap is two runs at a time: raise it so five runs show as running at once
     const settings = (await (await fetch(`${base}/api/settings`)).json()) as Record<string, unknown>
     const put = await fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ ...settings, max_concurrent_total: 5 }) })
@@ -184,16 +183,16 @@ async function main() {
     // the tickets nobody starts wait in the board's Backlog (a new issue is untriaged until a board claims it)
     for (const n of [9, 10, 11, 12]) {
       await until(`#${n} in the Backlog`, async () => {
-        await post(`/issues/${n}/move`, { to: 'backlog', workflow: 'default' })
+        await moveTicket(base, REPO, n, { to: 'backlog', workflow: 'default' })
         return (await board()).cards.some((c) => c.number === n)
       }, 60_000)
     }
     // #4 and #5 run to the end; only then do the others start (the concurrency cap)
-    for (const n of [4, 5]) await post(`/issues/${n}/move`, { to: 'ready', workflow: 'default' })
+    for (const n of [4, 5]) await moveTicket(base, REPO, n, { to: 'ready', workflow: 'default' })
     await until('the first demo runs to finish', () => settled([4, 5], false), 120_000).catch(async (e) => { throw new Error(`${e.message}: ${await summary()}`) })
-    for (const n of [1, 2, 3, 7, 8]) await post(`/issues/${n}/move`, { to: 'ready', workflow: 'default' })
+    for (const n of [1, 2, 3, 7, 8]) await moveTicket(base, REPO, n, { to: 'ready', workflow: 'default' })
     await until('the demo runs to start', () => settled([1, 2, 3, 7, 8], true), 120_000).catch(async (e) => { throw new Error(`${e.message}: ${await summary()}`) })
-    await post('/issues/6/move', { to: 'ready', workflow: 'default' }) // all five slots are taken: #6 waits, queued
+    await moveTicket(base, REPO, 6, { to: 'ready', workflow: 'default' }) // all five slots are taken: #6 waits, queued
 
     const browser = await chromium.launch()
     try {
@@ -222,7 +221,7 @@ async function main() {
       await page.goto(base + BOARD)
       await page.getByTestId('card-1').waitFor({ state: 'visible', timeout: 30_000 })
       await settle(page)
-      await page.evaluate(() => { document.documentElement.style.zoom = '0.62' })
+      await zoomOut(page, 0.62)
       await settle(page)
       await save(page, 'og', '', { x: 0, y: 0, width: 1200, height: 630 })
       await ctx.close()
@@ -241,6 +240,7 @@ async function main() {
           await quiet(ctx)
           const page = await ctx.newPage()
           await shootExtras(page, demo, scheme, daily, save, settle)
+          await shootProof(page, demo, scheme, save, settle)
         } finally {
           await ctx.close()
         }
@@ -250,14 +250,16 @@ async function main() {
     }
   } finally {
     stopServer(server)
-    fs.rmSync(ROOT, { recursive: true, force: true })
+    fs.rmSync(ROOT, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }) // the server may still be writing its last files
   }
 }
 
-/** No update banner (it names this checkout's branch) and no "verify this repo" hint: neither says anything about mifal. */
+/** No update banner (it names this checkout's branch), no "verify this repo" hint and no "owner key is off" banner (only this demo
+ *  server runs without it): none of them says anything about mifal. */
 async function quiet(ctx: BrowserContext) {
   await ctx.addInitScript(`localStorage.setItem('mifal:verify-banner-dismissed:${REPO}', '1'); localStorage.setItem('mifal.design.tour', 'done')`)
   await ctx.route('**/api/update', (route) => route.fulfill({ json: { status: 'current' } }))
+  await ctx.route('**/api/owner', (route) => route.fulfill({ json: { state: 'connected', via: 'browser', local_url: '' } }))
 }
 
 async function settle(page: Page) {
@@ -266,8 +268,20 @@ async function settle(page: Page) {
   await new Promise((r) => setTimeout(r, 400)) // let layout animations end
 }
 
-/** The board columns end at 70% of the viewport height once zoomed out: crop the empty page under them. */
-const BOARD_CROP = { x: 0, y: 0, width: 1440, height: Math.round(0.7 * 900) + 12 }
+/** Shrink the page, but not its header: the header's menu measures itself to decide what fits, and a CSS zoom confuses it. */
+async function zoomOut(page: Page, to: number) {
+  await page.evaluate((z) => {
+    document.documentElement.style.zoom = String(z)
+    document.querySelector<HTMLElement>('header')!.style.zoom = String(1 / z)
+  }, to)
+  await settle(page)
+}
+
+/** The board's columns end well above the bottom once zoomed out: crop the empty page under them. */
+async function boardCrop(page: Page) {
+  const bottom = await page.locator('[data-testid^="column-"]').evaluateAll((els) => Math.max(...els.map((el) => el.getBoundingClientRect().bottom)))
+  return { x: 0, y: 0, width: 1440, height: Math.min(900, Math.round(bottom) + 16) }
+}
 
 async function save(page: Page, name: string, scheme: string, clip?: { x: number; y: number; width: number; height: number }) {
   const text = await page.locator('body').innerText()
@@ -286,10 +300,10 @@ async function shootDesktop(page: Page, base: string, scheme: string) {
     await settle(page)
   }
   // the board is wide: 70% shows every column
-  const fit = () => page.evaluate(() => { document.documentElement.style.zoom = '0.7' })
+  const fit = () => zoomOut(page, 0.7)
   await go(BOARD, '[data-testid="card-1"]')
   await fit()
-  await save(page, 'board', scheme, BOARD_CROP)
+  await save(page, 'board', scheme, await boardCrop(page))
 
   await page.getByTestId('card-1').click()
   await page.waitForURL(/\/runs\//, { timeout: 15_000 }).catch(() => {})
@@ -309,7 +323,7 @@ async function shootDesktop(page: Page, base: string, scheme: string) {
   await page.getByTestId('merge-queue-strip').waitFor({ state: 'visible', timeout: 30_000 })
   await fit()
   await settle(page)
-  await save(page, 'merge', scheme, BOARD_CROP)
+  await save(page, 'merge', scheme, await boardCrop(page))
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 
   await go('/dashboard', 'main')

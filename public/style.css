@@ -172,7 +172,7 @@ h2 { margin: 0.4rem 0 0; font-size: clamp(1.8rem, 4.4vw, 2.75rem); line-height: 
 .split .lede { margin-block-start: 0; }
 .feature-shot { margin: 0; position: sticky; inset-block-start: 5rem; }
 @media (max-width: 60rem) { .feature-shot { position: static; } }
-.feature-shot .shot img { aspect-ratio: auto; object-fit: contain; }
+.feature-shot .shot img { height: auto; object-fit: contain; } /* no aspect-ratio here: the width and height attributes keep the place free until the picture loads */
 .feature-shot figcaption { margin-block-start: 0.6rem; color: var(--muted-foreground); font-size: 0.88rem; }
 
 .stages { counter-reset: st; list-style: none; margin: 0; padding: 0; display: grid; gap: 1.1rem; }

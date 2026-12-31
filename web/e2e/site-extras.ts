@@ -21,8 +21,8 @@ export interface Demo {
   until: <T>(what: string, fn: () => Promise<T | false | null | undefined>, timeoutMs?: number) => Promise<T>
 }
 
-type Save = (page: Page, name: string, scheme: string, clip?: { x: number; y: number; width: number; height: number }) => Promise<void>
-type Settle = (page: Page) => Promise<void>
+export type Save = (page: Page, name: string, scheme: string, clip?: { x: number; y: number; width: number; height: number }) => Promise<void>
+export type Settle = (page: Page) => Promise<void>
 
 // past the fake GitHub's first pull request numbers (PRs and issues share one sequence on GitHub)
 export const DESIGN_ISSUE = 18
@@ -257,6 +257,19 @@ async function ok(d: Demo, method: string, url: string, data?: unknown): Promise
   if (!res.ok) throw new Error(`${method} ${url}: ${res.status} ${await res.text()}`)
   return res.status === 204 ? null : res.json()
 }
+/** Move a ticket on its board. The demo's authors are not the account mifal runs as, so the server first asks the owner to read the
+ *  text (409 `author_confirm`, docs/security.md); the answer is the one the UI sends after the owner's OK. */
+export async function moveTicket(base: string, repo: string, n: number, to: { to: string; workflow: string }): Promise<void> {
+  const move = (body: unknown) => fetch(`${base}/api/repos/${repo}/issues/${n}/move`, {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body),
+  })
+  let res = await move(to)
+  if (res.status === 409) {
+    const asked = (await res.clone().json()) as { code?: string; tickets?: { number: number; text_sha: string }[] }
+    if (asked.code === 'author_confirm') res = await move({ ...to, ok_texts: Object.fromEntries((asked.tickets ?? []).map((t) => [t.number, t.text_sha])) })
+  }
+  if (!res.ok) throw new Error(`move #${n}: ${res.status} ${await res.text()}`)
+}
 const getJson = async <T,>(d: Demo, url: string): Promise<T> => (await ok(d, 'GET', url)) as T
 
 /** The Ideas board: one-line ideas from every channel, a few grown into briefs, one already a ticket. */
@@ -315,9 +328,9 @@ export async function setupExtras(d: Demo): Promise<{ daily: number }> {
   addIssue(d, DESIGN_ISSUE, 'Design the orbit detail page', 'One page per orbit: status, owner, recent runs and webhooks, with an edit form.', ['design'], 'dana')
   await ok(d, 'POST', '/workflows', { id: 'design', name: 'Feature design', description: 'Design a feature before it is built', type: 'design', source: 'template' })
   await d.until('the design workflow to be active', async () => (await call(d, 'PUT', '/workflows/design/active', { version: 1 })).ok, 30_000)
-  await d.until(`#${DESIGN_ISSUE} to move into the design workflow`, async () => (await call(d, 'POST', `/issues/${DESIGN_ISSUE}/move`, { to: 'ready', workflow: 'design' })).ok, 60_000)
+  await d.until(`#${DESIGN_ISSUE} to move into the design workflow`, async () => moveTicket(d.base, d.repo, DESIGN_ISSUE, { to: 'ready', workflow: 'design' }).then(() => true, () => false), 60_000)
   // the failing ticket: its run fails at the Coder and the manager proposes what to do
-  await ok(d, 'POST', `/issues/${FAILING_ISSUE}/move`, { to: 'ready', workflow: 'default' })
+  await moveTicket(d.base, d.repo, FAILING_ISSUE, { to: 'ready', workflow: 'default' })
 
   await d.until('the design run to park at the studio', async () => {
     const res = await call(d, 'GET', `/issues/${DESIGN_ISSUE}/design`)
