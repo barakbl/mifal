@@ -127,12 +127,27 @@ async def load(ex: "RunExecutor", role: str) -> Lane | None:
     if role == "coder" and git is not None:
         head = await ex._head_before("coder")  # noqa: SLF001
         broken = False
+        ahead: list[tuple[str, str]] = []
+        if head is not None and r.base_sha and hasattr(git, "commits_ahead"):
+            ahead = await ex._git(git.commits_ahead, r.base_sha, head, ex.worktree)  # noqa: SLF001
+        number = r.issue.number if r.issue is not None else 0
+        prev_commit: str | None = None
         for ls in steps:
             if broken and ls.status != "pending":
                 steps[ls.n - 1] = _fresh(ls)
             elif ls.status == "succeeded" and ls.commit and head is not None:
                 if not await ex._git(git.is_ancestor, ls.commit, head, ex.worktree):  # noqa: SLF001
-                    steps[ls.n - 1], broken = _fresh(ls), True
+                    # a rebase gives the commit a new SHA but keeps its subject: that is not lost work
+                    prefix = f"mifal(#{number}): Step {ls.n} of {len(parts)}:"
+                    found = next((sha for sha, subject in ahead if subject.startswith(prefix)), None)
+                    if found is None:
+                        steps[ls.n - 1], broken = _fresh(ls), True
+                    else:
+                        ls.commit = found
+                        if ls.before is not None and not await ex._git(git.is_ancestor, ls.before, head, ex.worktree):  # noqa: SLF001
+                            ls.before = prev_commit or r.base_sha
+                if not broken:
+                    prev_commit = ls.commit
             elif ls.status != "succeeded" and ls.before and head is not None:
                 if not await ex._git(git.is_ancestor, ls.before, head, ex.worktree):  # noqa: SLF001
                     ls.before = None  # a session that started on history that is gone
@@ -150,7 +165,10 @@ def carry(paths: Any, old: Any, new: Any, *, clear_step: bool) -> None:
     after the Coder step that built them is gone) forgets which Coder step it was."""
     if not old.lane_steps:
         return
-    new.lane_steps = [s.model_copy(deep=True, update={"step": None} if clear_step else {}) for s in old.lane_steps]
+    kept = {x.id for x in new.steps}  # a Coder step copied into the new run keeps its lane steps
+    new.lane_steps = [
+        s.model_copy(deep=True, update={"step": None} if clear_step and s.step not in kept else {}) for s in old.lane_steps
+    ]
     src, dst = paths.run_dir(old.ticket, old.seq) / LANE_DIR, paths.run_dir(new.ticket, new.seq) / LANE_DIR
     if src.is_dir():
         shutil.copytree(src, dst, dirs_exist_ok=True)
@@ -287,6 +305,8 @@ async def run_steps(ex: "RunExecutor", step: "StepRecord", lane: Lane, ctx: "Bri
     for ls in r.lane_steps:
         if ls.status == "succeeded":
             continue
+        if ls.session_done:
+            ls.step = step.id  # only the commit is left, but this Coder step is the one that shows it
         if ex.env.update_waiting is not None and ex.env.update_waiting():
             raise RunFailure("time_update", "Paused for a mifal update; it continues after the restart", step.id)
         part = lane.parts[ls.n - 1]

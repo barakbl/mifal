@@ -123,6 +123,44 @@ def test_the_reviewers_have_the_text_commit_and_handover_of_every_step(tmp_path)
     run(main())
 
 
+def test_a_rebased_branch_keeps_its_finished_steps_and_a_resume_shows_them_on_the_new_run(tmp_path):
+    async def main():
+        h, n = await started(tmp_path, responses=rules(beta={"error": "boom"}))
+        await h.run_to_idle()
+        old = {s.n: s.commit for s in h.record(n).lane_steps}
+        ref = f"mifal/issue-{n}"
+        subject = sh("git", "log", "-1", "--format=%s", ref, cwd=h.root)
+        tree = sh("git", "rev-parse", f"{ref}^{{tree}}", cwd=h.root)
+        parent = sh("git", "rev-parse", f"{ref}^", cwd=h.root)
+        moved = sh("git", "commit-tree", tree, "-p", parent, "-m", subject, "-m", "rebased", cwd=h.root)  # same subject, new SHA
+        assert moved != old[1]
+        sh("git", "update-ref", f"refs/heads/{ref}", moved, cwd=h.root)
+        h.agents._rules = rules()
+        before = len(coder_prompts(h))
+        await h.rt.retry_issue(n, "resume")
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        later = coder_prompts(h)[before:]
+        assert len(later) == 2 and "BUILD-BETA" in later[0]  # step 1 was not built again
+        assert rec.lane_steps[0].commit == moved
+        ids = {s.id for s in rec.steps}
+        assert all(s.step is None or s.step in ids for s in rec.lane_steps) and rec.lane_steps[2].step in ids
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_carry_keeps_the_coder_step_that_was_copied_into_the_new_run():
+    from types import SimpleNamespace as NS
+
+    old = NS(ticket="1", seq=1, lane_steps=[LaneStep(n=1, title="a", step="03-coder"), LaneStep(n=2, title="b", step="09-coder")])
+    new = NS(ticket="1", seq=2, lane_steps=[], steps=[NS(id="03-coder")])
+    paths = NS(run_dir=lambda t, q: Path("/nonexistent") / str(q))
+    ul.carry(paths, old, new, clear_step=True)
+    assert [s.step for s in new.lane_steps] == ["03-coder", None]
+
+
 def test_a_failed_step_is_resumed_at_that_step_and_the_finished_commits_stay(tmp_path):
     async def main():
         h, n = await started(tmp_path, responses=rules(beta={"error": "boom"}))
