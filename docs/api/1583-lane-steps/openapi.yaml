@@ -1,0 +1,99 @@
+openapi: 3.1.0
+info:
+  title: The steps of a lane on a run
+  version: '1'
+  description: >-
+    Only an addition. The record of a run has the optional list lane_steps: the steps the Coder builds one by one in the ticket
+    of a lane. It is empty for every other ticket.
+paths:
+  /api/repos/{repo}/runs/{ticket}/{seq}:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: app}
+      - {name: ticket, in: path, required: true, schema: {type: string}, example: '123'}
+      - {name: seq, in: path, required: true, schema: {type: integer, minimum: 1}, example: 1}
+    get:
+      summary: One run, now with the steps of its lane
+      responses:
+        '200':
+          description: The run (only the fields this change is about; the others stay as they are)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunDetail'}
+              example:
+                record:
+                  ticket: '123'
+                  seq: 1
+                  status: running
+                  lane_steps:
+                    - n: 1
+                      title: Post page
+                      status: succeeded
+                      step: 03-coder
+                      before: 2e6bb12c1b32075a67b35c7cdf05f0a0cc06fed4
+                      commit: 0600dbc0f1a2b3c4d5e6f708192a3b4c5d6e7f80
+                      session_done: true
+                      summary: Built the post page
+                      handoff: null
+                      started_at: '2026-12-31T10:00:00+00:00'
+                      finished_at: '2026-12-31T10:20:00+00:00'
+                      duration_ms: 1200000
+                      cost_usd: 2.4
+                    - n: 2
+                      title: 'Move a note (#72)'
+                      status: running
+                      step: 03-coder
+                      before: 0600dbc0f1a2b3c4d5e6f708192a3b4c5d6e7f80
+                      commit: null
+                      session_done: false
+                      summary: ''
+                      handoff: null
+                      started_at: '2026-12-31T10:20:05+00:00'
+                      finished_at: null
+                      duration_ms: null
+                      cost_usd: 0
+        '404':
+          description: The repo or the run does not exist
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: run 123/1 not found}
+components:
+  schemas:
+    RunDetail:
+      type: object
+      required: [record]
+      properties:
+        record: {$ref: '#/components/schemas/RunRecord'}
+    RunRecord:
+      type: object
+      required: [ticket, seq, status]
+      properties:
+        ticket: {type: string}
+        seq: {type: integer, minimum: 1}
+        status: {type: string}
+        lane_steps:
+          type: array
+          description: The steps of the lane in order; empty when the ticket is not a lane
+          items: {$ref: '#/components/schemas/LaneStep'}
+    LaneStep:
+      type: object
+      required: [n, title, status]
+      properties:
+        n: {type: integer, minimum: 1, description: The place of the step in the lane}
+        title: {type: string}
+        status: {type: string, description: 'The same values as the status of a run step, for example pending, running, interrupted, failed or succeeded'}
+        step: {type: [string, 'null'], description: The id of the Coder step whose session built it}
+        before: {type: [string, 'null'], description: HEAD before the first session of the step}
+        commit: {type: [string, 'null'], description: The commit of the step; null while it is not done or when it changed nothing}
+        session_done: {type: boolean, description: The session ended well; only the commit may be left}
+        summary: {type: string}
+        handoff: {type: [object, 'null'], description: The handover of the session (the same shape as on a Coder step)}
+        started_at: {type: [string, 'null']}
+        finished_at: {type: [string, 'null']}
+        duration_ms: {type: [integer, 'null'], minimum: 0}
+        cost_usd: {type: number, minimum: 0}
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {}

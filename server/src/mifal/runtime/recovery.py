@@ -31,6 +31,9 @@ def _elapsed_ms(started: str | None, finished: str) -> int | None:
 def interrupt_running_steps(paths: RuntimePaths, record: RunRecord) -> int:
     """Mark the record's running steps `interrupted` and put their activations back on the frontier."""
     n = 0
+    for ls in record.lane_steps:  # #1583: a lane's step that was running goes on from where it is
+        if ls.status == "running":
+            ls.status = "interrupted"
     for step in sorted(record.steps, key=lambda s: s.index, reverse=True):
         if step.status != "running":
             continue

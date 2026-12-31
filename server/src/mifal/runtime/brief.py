@@ -160,6 +160,8 @@ class BriefContext:
     unfinished_tests: bool = False
     #: #1527 (coder steps): the promises and locked files of a ticket of an autonomous umbrella, and how to ask for a change; #1529 (reviewer steps): the three questions of its contract ticket
     umbrella_contract_section: str = ""
+    #: #1583: the steps of a lane's ticket (all steps and their state; the handovers; for a session: what the lane did so far)
+    lane_section: str = ""
     #: issue #218 (coder steps): the workflow has a `test` check after the Coder, which runs the full suite
     test_after_coder: bool = False
     #: issue #206 (planner steps): the other mifal tickets in flight (open PRs and active runs), newest first
@@ -2091,6 +2093,7 @@ def build_brief(ctx: BriefContext) -> Brief:
     issue_src = f"issue #{ctx.issue.number}" if ctx.issue is not None else "runtime"
     head_t = [
         ("issue", "Issue and comments", issue_src, _issue_section(ctx.issue, ctx.run.discarded)),
+        ("lane", "The steps of this lane", "runtime", ctx.lane_section),
         ("issue_changed", "Issue changed during the run", "runtime", _issue_changed_section(ctx.issue_change)),
         ("unfinished_tests", "Earlier round ended before its tests finished", "runtime",
          UNFINISHED_TESTS_BRIEF if ctx.unfinished_tests and ctx.role == "coder" else ""),
@@ -2183,6 +2186,7 @@ def build_brief(ctx: BriefContext) -> Brief:
     shortened = 0
     prompt = assemble(full)
     limit = prompt_limit(REVIEWER_MAX_PROMPT_BYTES if ctx.role == "reviewer" else MAX_PROMPT_BYTES, ctx.issue)
+    limit += len(ctx.lane_section.encode("utf-8"))  # #1583: the lane's section never pushes out the plan
     while len(prompt.encode("utf-8")) > limit and shortened < len(progress):
         full[shortened] = progress[shortened][1]  # drop the oldest detail first
         shortened += 1

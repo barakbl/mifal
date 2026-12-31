@@ -5,7 +5,7 @@ import { STEP_META } from '@/features/editor/lib/node-meta'
 import { StatusDot, StatusIcon, STATUS_META } from '@/components/run-status'
 import { Badge } from '@/components/ui/badge'
 import { useStepProgress } from '@/lib/api/stepProgress'
-import type { CoderTip, ModelChange, DecisionChange, PrRef, ResearchAgentRecord, RunDetail, StepProgressData, StepRecord, PlannerBoostRecord, TipEffortRecord, TipModelRecord } from '@/lib/api/types'
+import type { CoderTip, LaneStep, ModelChange, DecisionChange, PrRef, ResearchAgentRecord, RunDetail, StepProgressData, StepRecord, PlannerBoostRecord, TipEffortRecord, TipModelRecord } from '@/lib/api/types'
 import { elapsedMs, formatCost, formatTokenSummary, totalTokens, formatDuration, useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CheckSourceChip, FailureCategoryBadge } from './CheckInfo'
@@ -16,6 +16,7 @@ import { BaselineWait } from './BaselineWait'
 import { StepProgress } from './StepProgress'
 import { SetupRow } from './SetupRow'
 import { StepDetailPanel } from './StepDetailPanel'
+import { LaneSteps } from './LaneSteps'
 import { ShallowBadge, VerdictChip } from './VerdictView'
 
 const TRACK = '@2xl:grid-cols-[minmax(0,1fr)_15rem]'
@@ -129,6 +130,8 @@ interface RowProps {
   estimateMs: number | null
   /** #303: the live state of this step from the run detail (the event stream keeps it fresh) */
   progressSeed?: StepProgressData | null
+  /** #1583: the steps of the lane, shown under the row of the Coder step that built them */
+  laneSteps?: LaneStep[]
 }
 
 /** The progress block of a running test check: counts from the event stream, the time bar when there are none. */
@@ -137,7 +140,7 @@ export function LiveStepProgress({ ticket, seq, step, now, estimateMs, seed }: {
   return <StepProgress label={step.node_name} startedAt={step.started_at} now={now} estimateMs={estimateMs} progress={progress} />
 }
 
-const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, ticket, seq, pr, base, decisionChanges, coderTip, coderRan, tipEffort, tipModel, plannerBoost, modelChanges, estimateMs, progressSeed }: RowProps) {
+const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, ticket, seq, pr, base, decisionChanges, coderTip, coderRan, tipEffort, tipModel, plannerBoost, modelChanges, estimateMs, progressSeed, laneSteps }: RowProps) {
   const { step } = row
   const meta = STEP_META[step.node_type]
   const Icon = meta.icon
@@ -240,9 +243,18 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
           </div>
         )}
       </div>
+      <LaneSteps steps={laneSteps} />
     </li>
   )
 })
+
+/** #1583: the newest step that a lane step names: the lane's steps are drawn under it. */
+function laneRowOf(steps: StepRecord[], lane: LaneStep[] | undefined): string | null {
+  const ids = new Set((lane ?? []).map((s) => s.step).filter((x): x is string => !!x))
+  let best: StepRecord | null = null
+  for (const s of steps) if (ids.has(s.id) && (best === null || s.index > best.index)) best = s
+  return best?.id ?? null
+}
 
 interface TimelineProps {
   detail: RunDetail
@@ -273,6 +285,7 @@ export function Timeline({ detail, expanded, onToggle }: TimelineProps) {
     return out
   }, [tl.rows])
 
+  const laneRow = laneRowOf(r.steps, r.lane_steps)
   if (r.steps.length === 0 && !r.setup) return <p className="py-8 text-center text-sm text-muted-foreground">No steps yet.</p>
 
   const renderRow = (row: TimelineRow) => (
@@ -296,6 +309,7 @@ export function Timeline({ detail, expanded, onToggle }: TimelineProps) {
       modelChanges={r.model_changes}
       estimateMs={detail.step_estimates?.[row.step.node_id] ?? null}
       progressSeed={detail.step_progress?.[row.step.id] ?? null}
+      laneSteps={row.step.id === laneRow ? r.lane_steps : undefined}
     />
   )
   return (

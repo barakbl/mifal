@@ -95,6 +95,7 @@ from ..workflows import (
     node_label,
 )
 from .baseline import BaselineService
+from . import umbrella_lanes
 from .build import build_ports
 from .bus import Bus
 from .daily import DailyService
@@ -1091,6 +1092,11 @@ class Runtime:
             record.feedback = resume.feedback
             if any(s.role == "planner" for s in plan.copied):  # #1382: the Planner's group goes on with its plan
                 record.planner_boost = resume.planner_boost
+            umbrella_lanes.carry(self.paths, resume, record, clear_step=True)  # #1583: the lane's finished steps and handovers
+        elif kind in ("feedback", "review") and ticket.isdigit():
+            newer = self.index.latest_for_issue(int(ticket))  # #1583: the lane's steps, for the fix round's brief
+            if newer is not None and newer.lane_steps:
+                umbrella_lanes.carry(self.paths, newer, record, clear_step=False)
         if kind in ("issue", "feedback", "review") and ticket.isdigit() and (resume is not None or kind != "issue"):
             # a rerun of a stacked ticket stays stacked (the blocker's branch is its base) until it is retargeted
             prev = resume or self.index.latest_for_issue(int(ticket))

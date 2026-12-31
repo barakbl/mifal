@@ -217,7 +217,9 @@ from .ports import (
 )
 from . import (
     autonomous_steps, contract_runners, in_flight, inspector, integration, never_ask, review_panel, stopped_step, umbrella_contract,
+    umbrella_lanes,
 )
+from ..schemas.lane_steps import LaneStep
 from ..risk_diff import effective as risk_effective
 from .in_flight import overlap_line  # noqa: F401 - re-exported: the plan and the PR body use it
 from . import kept_approval
@@ -3456,7 +3458,7 @@ class RunExecutor(StepTimeMixin):
         disallowed: list[str] | None = None, retry_note: str = REPAIR_NOTE, invalid_message: str | None = None,
         depth: Callable[[int], ReviewDepth] | None = None, brain_shown: BrainShown | None = None,
         caps: tuple[int, int, float] | None = None, follow_up: bool = False, second_ask: bool = True,
-        resume: str | None = None, prompt_file: str | None = None,
+        resume: str | None = None, prompt_file: str | None = None, own_time: bool = False,
     ) -> tuple[AgentResult, Any | None]:
         """Run the agent (with one repair retry when a structured result is required but invalid).
 
@@ -3474,14 +3476,17 @@ class RunExecutor(StepTimeMixin):
         `caps` = (max turns, timeout seconds, budget USD): upper bounds under the run's own limits.
 
         `resume` (#1474) continues an earlier session of the step and sends `brief.prompt` as it is (the session holds the
-        rest); `prompt_file` names the file the prompt is written to (default: the first prompt, or the follow-up one)."""
+        rest); `prompt_file` names the file the prompt is written to (default: the first prompt, or the follow-up one).
+
+        `own_time` (#1583): a follow-up call that has the step's time limit and its watch, as a first call has (a later session
+        of a lane's Coder step: it continues the trace and has the full limit)."""
         r = self.record
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         max_turns, timeout_s = step_limits(meta, r.limits)
         cap_budget = float("inf")
         if caps is not None:
             max_turns, timeout_s, cap_budget = min(max_turns, caps[0]), min(timeout_s, caps[1]), caps[2]
-        timed = self._time_begin(step, timeout_s) if agent is None and caps is None and not follow_up else None  # #1405
+        timed = self._time_begin(step, timeout_s) if agent is None and caps is None and (not follow_up or own_time) else None  # #1405
         if timed is not None:
             timeout_s = timed.limit_s
         brief = with_time_limit(brief, time_limit_text(role, timeout_s, self._stopped_before.get(step.id)))  # #1392
@@ -4177,6 +4182,7 @@ class RunExecutor(StepTimeMixin):
             reason, findings = self._with_open_findings(step, reason, findings)
             reason, findings = self._without_plan_findings(reason, findings)
         planner = role == "planner"
+        lane = await umbrella_lanes.load(self, role) if role in ("planner", "coder", "reviewer") else None  # #1583
         options, research_left, max_research = self._planner_options(node) if planner else (None, 0, 10)
         plan_path = self.paths.step_dir(r.ticket, r.seq, step.id) / PLAN_MD if planner else None
         review_diff = await self._review_diff() if role == "reviewer" else ""
@@ -4229,6 +4235,7 @@ class RunExecutor(StepTimeMixin):
             tip_rules=[x.text for x in tip_rules], project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             issue_change=self._step_change.pop(step.id, ""), unfinished_tests=self._earlier_unfinished(step, role),
+            lane_section=self._lane_section(role, lane),
             findings=findings, feedback=self._feedback_brief(),
             umbrella_contract_section=(
                 await asyncio.to_thread(umbrella_contract.brief_section, env.engine, int(r.ticket)) if role == "coder" and r.ticket.isdigit()
@@ -4279,11 +4286,25 @@ class RunExecutor(StepTimeMixin):
         else:
             parse = _parse_planner
         head_before = await self._head_before(role)
-        result, parsed = await self._call_agent(
-            step, brief=brief, role=role, meta=meta, cwd=self.worktree, schema=schema, parse=parse,
-            tools=tools, disallowed=denied_tools_for(role, allow_curl=curl, web=web),
-            brain_shown=self._brain_shown(brain_ctx, failure_notes), **extra,
-        )
+        lane_ran = lane is not None and lane.applies
+        if lane_ran:  # #1583: a fresh session and a commit for each step of the lane
+            assert lane is not None
+
+            async def session(c: BriefContext, k: int) -> tuple[AgentResult, Any | None]:
+                later = {"follow_up": True, "own_time": True, "prompt_file": f"prompt-{k + 1}.md", "brain_shown": None} if k else {
+                    "brain_shown": self._brain_shown(brain_ctx, failure_notes)}
+                return await self._call_agent(
+                    step, brief=build_brief(c), role=role, meta=meta, cwd=self.worktree, schema=schema, parse=parse,
+                    tools=tools, disallowed=denied_tools_for(role, allow_curl=curl, web=web), **later, **extra,
+                )
+
+            result, parsed = await umbrella_lanes.run_steps(self, step, lane, brief_ctx, session), None
+        else:
+            result, parsed = await self._call_agent(
+                step, brief=brief, role=role, meta=meta, cwd=self.worktree, schema=schema, parse=parse,
+                tools=tools, disallowed=denied_tools_for(role, allow_curl=curl, web=web),
+                brain_shown=self._brain_shown(brain_ctx, failure_notes), **extra,
+            )
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         outcome: Outcome = "done"
         if reviewer and review_diff and phone_audit_mod.is_ui_reviewer(node.agent):
@@ -4341,11 +4362,12 @@ class RunExecutor(StepTimeMixin):
             )
         else:
             self.redactor.write_text(step_dir / OUTPUT_MD, result.text)
-            step.summary = first_line_summary(result.text)
+            step.summary = f"{len(self.record.lane_steps)} steps built" if lane_ran else first_line_summary(result.text)
             if result.unfinished_tests:  # #1329
                 step.summary = f"{step.summary} · {UNFINISHED_TESTS_SUMMARY}"
             if role == "coder":
-                step.handoff = parse_handoff(result.text)  # never raises: a broken block stays plain text
+                if not lane_ran:  # a lane's handover is the one the loop merged
+                    step.handoff = parse_handoff(result.text)  # never raises: a broken block stays plain text
                 if self._issue is not None and flaky.is_fix_ticket(self._issue.title, self._issue.body):  # #1518
                     step.flaky_cause = flaky.clean_cause(flaky.parse_cause(result.text), self.redactor.text)
                 await asyncio.to_thread(  # every round: a stub the Coder dropped is removed
@@ -4355,9 +4377,10 @@ class RunExecutor(StepTimeMixin):
                 await stubs_mod.validate_declared(self.env, env.ports.github, r.ticket, r.seq)  # issue #651
         step.files.output = OUTPUT_MD
         if is_write_role(role):
-            if role == "coder":
+            if role == "coder" and not lane_ran:
                 await self._require_conflicts_resolved(step)
-            await self._commit_step(step, step_dir, head_before)
+            if not lane_ran:  # a lane's steps were committed one by one
+                await self._commit_step(step, step_dir, head_before)
             if role == "coder":
                 await self._refresh_where_to_look()
             git, base = env.ports.git, r.base_sha
@@ -4369,6 +4392,16 @@ class RunExecutor(StepTimeMixin):
                 step.summary = step.summary or "No changes"
                 outcome = "no_changes"
         return outcome
+
+    def _lane_section(self, role: str, lane: "umbrella_lanes.Lane | None") -> str:
+        """#1583: the brief's section about the steps of a lane's ticket (a Coder session gets its own, built per session)."""
+        if lane is None:
+            return ""
+        if role == "planner":
+            return umbrella_lanes.section([LaneStep(n=p.n, title=p.title) for p in lane.parts], self.run_dir, "planner")
+        if role == "coder" and lane.applies:
+            return ""
+        return umbrella_lanes.section(lane.steps, self.run_dir, role)
 
     async def _pictures_seen(
         self, verdict: VerdictOutput, step: StepRecord, brief_ctx: BriefContext, brief: Brief, *, role: str, meta: Any,
@@ -5014,11 +5047,15 @@ class RunExecutor(StepTimeMixin):
         except GitError:
             return None
 
-    def _commit_message(self, step: StepRecord) -> str:
-        """The ticket's title as the subject; the step, and for a Coder the round, in the body."""
+    def _commit_message(self, step: StepRecord, lane_step: tuple[int, int, str] | None = None) -> str:
+        """The ticket's title as the subject; the step, and for a Coder the round, in the body. A lane's step (#1583) names
+        itself in the subject."""
         issue = self.record.issue
         assert issue is not None
         detail = f"{step.node_name}, step {step.index:02d}"
+        if lane_step is not None:
+            total, n, title = lane_step
+            return branch_commit_message(issue.number, f"Step {n} of {total}: {title}", detail)
         if step.role == "coder":
             earlier = sum(1 for s in self.record.steps if s.role == "coder" and s.commit and s.index < step.index)
             detail += f" (round {earlier + 1}{': review fixes' if earlier else ''})"
@@ -5066,10 +5103,15 @@ class RunExecutor(StepTimeMixin):
             step.summary = f"{step.summary} · {note}" if step.summary else note
             self._event("info", note, step=step.id, files=back)
 
-    async def _commit_step(self, step: StepRecord, step_dir: Path, before: str | None = None) -> None:
+    async def _commit_step(
+        self, step: StepRecord, step_dir: Path, before: str | None = None, *,
+        lane_step: tuple[int, int, str] | None = None, diff_from: str | None = None,
+    ) -> None:
+        """Commit the worktree. A lane's step (#1583: `(steps, n, title)`) is named in the title, and its `diff.patch` is the
+        whole round so far, from `diff_from` (HEAD before the first step)."""
         git = self.env.ports.git
         assert git is not None and self.record.issue is not None
-        msg = self._commit_message(step)
+        msg = self._commit_message(step, lane_step)
         await self._put_contract_back(step, step_dir)
         sha = await self._git(git.commit_all, self.worktree, msg)
         self._diff_snap = None  # HEAD moved (or the agent committed on its own): read it again
@@ -5093,7 +5135,9 @@ class RunExecutor(StepTimeMixin):
         if self.record.base_sha:
             self._diff_snap = _DiffSnap(self.record.base_sha, head=after)  # we know where HEAD is
         step.commit = after
-        if own and before is not None:
+        if diff_from is not None:
+            patch = await self._git(git.diff_patch, self.worktree, diff_from, after)
+        elif own and before is not None:
             patch = await self._git(git.diff_patch, self.worktree, before, after)
         else:
             patch = await self._git(git.show_patch, self.worktree, after)

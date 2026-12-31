@@ -18,6 +18,11 @@ from ..schemas.umbrella_contract import NewTicket, UmbrellaContract
 LANE_MARK = "<!-- mifal:lane -->"
 
 
+def part_mark(n: int) -> str:
+    """#1583: the line before the heading of step `n` in a lane's ticket; the Coder's loop reads the steps by it."""
+    return f"<!-- mifal:lane-part {n} -->"
+
+
 class Step(NamedTuple):
     lane: str  # the lane's key
     ticket: int | None  # the lane's ticket, None while it is not opened (or the steps are not decided yet)
