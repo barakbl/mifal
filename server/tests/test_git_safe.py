@@ -335,6 +335,55 @@ def test_a_nested_repo_cannot_start_its_filter_through_a_call_of_mifal(nested, c
         assert plain_ran, "the control: a plain git starts the program of the nested repo"
 
 
+def test_a_repo_nested_in_a_nested_repo_cannot_start_its_filter_through_add(tmp_path):
+    repo, marks, copy = tmp_path / "repo", tmp_path / "marks", tmp_path / "copy"
+    marks.mkdir()
+    repo.mkdir()
+    sh(repo, "init", "-q")
+    sh(repo, "commit", "-qm", "init", "--allow-empty")
+    mid = repo / "mid"
+    low = mid / "low"
+    low.mkdir(parents=True)
+    sh(mid, "init", "-q")
+    sh(low, "init", "-q")
+    (low / ".gitattributes").write_text("*.txt filter=deepfilter\n")
+    (low / "f.txt").write_text("a\n")
+    sh(low, "add", "-A")
+    sh(low, "commit", "-qm", "s")
+    sh(low, "config", "filter.deepfilter.clean", f"touch '{marks}/clean'; cat")
+    (mid / ".gitmodules").write_text('[submodule "low"]\n\tpath = low\n\turl = ./low\n\tignore = none\n')
+    sh(mid, "add", "-A")
+    sh(mid, "commit", "-qm", "m")
+    (low / "f.txt").write_text("b\n")
+    sh(repo, "add", "mid")
+    sh(repo, "config", "submodule.mid.ignore", "none")
+    shutil.copytree(repo, copy, symlinks=True)
+    subprocess.run(["git", *ID, "add", "-A"], cwd=copy, capture_output=True, text=True)
+    plain_ran = (marks / "clean").exists()  # the control: whether git goes two levels down (not asserted: it depends on git)
+    (marks / "clean").unlink(missing_ok=True)
+    GitCli(repo)._run(["add", "-A"], cwd=repo, check=False, identity=True)
+    assert not (marks / "clean").exists(), f"plain git ran it: {plain_ran}"
+
+
+def test_repos_nested_too_deep_fail_closed(tmp_path):
+    from mifal.vcs import git_safe
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    sh(repo, "init", "-q")
+    sh(repo, "commit", "-qm", "i", "--allow-empty")
+    cur = repo
+    for _ in range(git_safe._MAX_NESTING + 1):
+        inner = cur / "n"
+        inner.mkdir()
+        sh(inner, "init", "-q")
+        sh(inner, "commit", "-qm", "i", "--allow-empty")
+        sh(cur, "add", "-A")
+        cur = inner
+    with pytest.raises(git_safe.HardenError):
+        git_safe._gitlink_overrides(repo, "git", None)
+
+
 def _alt_remote(tmp_path: Path) -> tuple[GitCli, Path, Path]:
     """A clone whose origin is a local bare repo with `objects/info/alternates` and a `core.alternateRefsCommand` in its config."""
     seed, bare, project, marks = tmp_path / "seed", tmp_path / "origin.git", tmp_path / "project", tmp_path / "marks"

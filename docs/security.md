@@ -142,7 +142,7 @@ run `git`, all through `vcs/git_safe.py`) puts these in front of the subcommand 
   (it wins over `submodule.<name>.ignore`), `fetch`, `pull` and `push` get `--no-recurse-submodules`. Uncommitted edits inside
   a nested repo do not count as dirt for mifal (a moved gitlink commit does). `git add` of a changed
   gitlink starts `git status` in the nested repo and git has no option to stop that, so for `add` the program settings of every
-  nested repo in the index are replaced too (the child process inherits `-c`).
+  nested repo in the index are replaced too (the child process inherits `-c`), also those nested inside a nested repo, down to 4 levels; deeper makes the call fail.
 
 **A new worktree is made in two steps** (`git_safe.add_worktree`, every place that makes one uses it; a test fails for a new
 `worktree add` outside it). A conditional include (`includeIf.onbranch:`, `includeIf.gitdir:`) can match only inside the new

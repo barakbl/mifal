@@ -121,7 +121,10 @@ def _overrides(rows: list[tuple[str, str, str, str]]) -> list[str]:
     return out
 
 
-def _gitlink_overrides(base: Path, git: str, env: dict[str, str] | None) -> list[str]:
+_MAX_NESTING = 4
+
+
+def _gitlink_overrides(base: Path, git: str, env: dict[str, str] | None, depth: int = 1) -> list[str]:
     """`git add` of a changed gitlink starts `git status` in the nested repo, and no option stops it. That child inherits the
     `-c` settings, which win over the nested repo's files: so the program settings of every nested repo are replaced too (#1601)."""
     try:
@@ -137,7 +140,10 @@ def _gitlink_overrides(base: Path, git: str, env: dict[str, str] | None) -> list
     for entry in done.stdout.decode("utf-8", "replace").split("\0"):
         meta, _, name = entry.partition("\t")
         if meta.startswith("160000 ") and (base / name / ".git").exists():
+            if depth >= _MAX_NESTING:
+                raise HardenError("repositories are nested too deep to read their settings")
             out += _overrides(_read(base / name, git, env))
+            out += _gitlink_overrides(base / name, git, env, depth + 1)
     return out
 
 
