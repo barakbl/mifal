@@ -7,7 +7,7 @@ import asyncio
 from engine_stubs import Harness
 
 # Measured with the default workflow (planner, coder, lint, tests, seven reviewers, deliver) on 3 Dec 2026, plus margin.
-MAX_GIT_PROCESSES = 58  # +2: the not-done gate lists the changed files of a "Fix ..." ticket (#710)
+MAX_GIT_PROCESSES = 59  # +2: the not-done gate lists the changed files of a "Fix ..." ticket (#710); +1: a new worktree is two calls (#1601)
 # +10: the Planner and the Coder step each read the real worktree (rev-parse, add, write-tree, two diffs: #1392)
 # +4: the End step commits leftovers, reads HEAD and looks for a merged blocker's carried commits before the PR opens (#1489)
 

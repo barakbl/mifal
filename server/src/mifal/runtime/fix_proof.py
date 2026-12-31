@@ -273,7 +273,7 @@ class Prover:
         self.work.parent.mkdir(parents=True, exist_ok=True)
         if self.work.exists():
             await asyncio.to_thread(self._remove)
-        await asyncio.to_thread(git, self.repo, "worktree", "add", "--detach", str(self.work), self.base_sha)
+        await asyncio.to_thread(git_safe.add_worktree, git, self.repo, self.work, self.base_sha, ["--detach"])
         if self.install:
             if await self.runner(self.install, self.work, child_environ(self.env), min(self.left(), 300.0)) != 0:
                 raise RuntimeError("the install of the merge base failed")

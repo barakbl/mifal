@@ -136,8 +136,23 @@ run `git`, all through `vcs/git_safe.py`) puts these in front of the subcommand 
   `merge.*.driver`, `gpg.*.program`, `remote.*.vcs`, and others (the list is in `git_safe._PROGRAM`);
 - `remote.<name>.uploadpack` and `receivepack` are read first-one-wins, so for them `fetch`, `pull`, `ls-remote` and `push` get
   `--upload-pack` / `--receive-pack`; for a remote that is a folder on this computer the other repository's hooks are switched off
-  the same way (`-c` does not reach a local remote);
-- `diff`, `show` and `log` get `--no-ext-diff`.
+  the same way, and `core.alternateRefsCommand` is switched off there (`-c` does not reach a local remote; a plain push ran it);
+- `diff`, `show` and `log` get `--no-ext-diff`;
+- git never goes into a nested repo or a submodule: `submodule.recurse=false`, `status` and `diff` get `--ignore-submodules=dirty`
+  (it wins over `submodule.<name>.ignore`), `fetch`, `pull` and `push` get `--no-recurse-submodules`. Uncommitted edits inside
+  a nested repo do not count as dirt for mifal (a moved gitlink commit does). `git add` of a changed
+  gitlink starts `git status` in the nested repo and git has no option to stop that, so for `add` the program settings of every
+  nested repo in the index are replaced too (the child process inherits `-c`), also those nested inside a nested repo, down to 4 levels; deeper makes the call fail.
+
+**A new worktree is made in two steps** (`git_safe.add_worktree`, every place that makes one uses it; a test fails for a new
+`worktree add` outside it). A conditional include (`includeIf.onbranch:`, `includeIf.gitdir:`) can match only inside the new
+worktree, where mifal has not read the settings yet, and `git worktree add` starts a second git process there to write the files:
+a program planted in `.git/config` would run outside the wall. So mifal runs `git worktree add --no-checkout` and then a hardened
+`git reset --hard` **inside the new worktree**, which reads the settings where they apply. If the second step fails, the
+half-made worktree is removed and the caller gets the same kind of error as for a failed `worktree add`. If mifal itself stops
+between the steps, a `mifal-unfinished` file in the worktree's git folder marks it, and the next `ensure_worktree`, `ensure_pending`
+or brain migration removes the empty folder and makes it again (the branch stays).
+`rebase`, `merge` and `checkout` stay in the same folder and read the settings on the branch they start on, so they have no such gap.
 
 The settings are read with one `git config --list` per call and never kept, so a
 setting that a program writes (also in an included file that did not exist before) shows up on the next call. If they cannot be read, the git call fails. A hook that the owner wants

@@ -415,8 +415,9 @@ def code_tree(repo_root: Path, sha: str, dest: Path) -> Path:
     if dest.exists():
         drop_code_tree(repo_root, dest)
     try:
-        proc = git_safe.run(
-            ["git", "worktree", "add", "--detach", str(dest), sha], cwd=repo_root, capture_output=True, text=True, timeout=120, check=False,
+        proc = git_safe.add_worktree(
+            lambda cwd, *a: git_safe.run(["git", *a], cwd=cwd, capture_output=True, text=True, timeout=120, check=False),
+            repo_root, dest, sha, ["--detach"],
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise BrainError(f"cannot check out the base branch: {exc}") from exc
