@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>mifal: a factory for AI workflows on your GitHub issues</title>
-  <meta name="description" content="mifal (מפעל, factory) runs AI workflows on your GitHub issues: Claude agents plan, design, code and review, checks validate the work, and a merge line lands it. A Design Studio, a board manager and a brain that learns your repo. Local and open source.">
+  <meta name="description" content="mifal (מפעל, factory) runs AI workflows on your GitHub issues: Claude agents plan, design, code and review, checks validate the work, and a merge line lands it. Big work runs without questions until the end. A Design Studio, a board manager, a brain that learns your repo and a Lab that tests changes with numbers. Local and open source.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#fcfcfd" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f1013" media="(prefers-color-scheme: dark)">
@@ -44,6 +44,9 @@
       <symbol id="i-spec" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/></symbol>
       <symbol id="i-net" viewBox="0 0 24 24"><path d="M3 6c3 2 6 2 9 0s6-2 9 0M3 12c3 2 6 2 9 0s6-2 9 0M3 18c3 2 6 2 9 0s6-2 9 0M7 4v16M12 4v16M17 4v16"/></symbol>
       <symbol id="i-toggle" viewBox="0 0 24 24"><rect x="2.5" y="7" width="19" height="10" rx="5"/><circle cx="16.5" cy="12" r="3"/></symbol>
+      <symbol id="i-doubt" viewBox="0 0 24 24"><path d="M12 2.5l9.5 9.5-9.5 9.5L2.5 12z"/><path d="M9.8 9.6a2.3 2.3 0 1 1 3.4 2c-.8.5-1.2.9-1.2 1.8M12 16.2v.1"/></symbol>
+      <symbol id="i-lab" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6.2L4.6 18.4A1.8 1.8 0 0 0 6.2 21h11.6a1.8 1.8 0 0 0 1.6-2.6L14 9.2V3M7.2 15h9.6"/></symbol>
+      <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5M16.5 7l3 3M14 9.5l2 2"/></symbol>
       <symbol id="i-gh" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.7.4-1.1.6-1.4-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.8v2.7c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
     </defs>
   </svg>
@@ -136,13 +139,13 @@
         <div class="stats-card">
           <p class="stats-lead">mifal builds mifal. Its own repo, run by itself since 22 Nov 2026:</p>
           <dl class="stats">
-            <div><dt>tickets shipped</dt><dd>433</dd></div>
-            <div><dt>pull requests merged</dt><dd>466</dd></div>
-            <div><dt>median cost per ticket</dt><dd>$3.44</dd></div>
-            <div><dt>median run, plan to PR</dt><dd>25 min</dd></div>
-            <div><dt>approved by every reviewer in round 1</dt><dd>57%</dd></div>
+            <div><dt>tickets shipped</dt><dd>710</dd></div>
+            <div><dt>pull requests merged</dt><dd>768</dd></div>
+            <div><dt>median cost per ticket</dt><dd>$3.63</dd></div>
+            <div><dt>median run, plan to PR</dt><dd>27 min</dd></div>
+            <div><dt>approved by every reviewer in round 1</dt><dd>51%</dd></div>
           </dl>
-          <p class="stats-note">Counted from the run records on 16 Dec 2026. A ticket is shipped when its run succeeded; cost is the agents' API cost of every run of that ticket.</p>
+          <p class="stats-note">Counted from the run records on 31 Dec 2026. A ticket is shipped when its run succeeded; cost is the agents' API cost of every run of that ticket.</p>
         </div>
       </div>
     </div>
@@ -211,7 +214,7 @@
             <a class="shot" href="img/studio-light.png" data-title="The Design Studio">
               <picture>
                 <source srcset="img/studio-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="img/studio-light.png" alt="The Design Studio for a demo ticket: the step bar from Brief to Finish, two built options shown as live demo previews, a Dense table and Cards and drawer, the Before Finish checklist and the chat panel" width="1440" height="1110" loading="lazy" decoding="async">
+                <img src="img/studio-light.png" alt="The Design Studio for a demo ticket: the step bar from Brief to Finish, two built options shown as live demo previews, a Dense table and Cards and drawer, the Before Finish checklist and the chat panel" width="1440" height="1125" loading="lazy" decoding="async">
               </picture>
             </a>
             <figcaption>Options built from one brief as live demos, the step bar and what is left before Finish.</figcaption>
@@ -244,12 +247,12 @@
           <article>
             <span class="ico" aria-hidden="true"><svg><use href="#i-shield"/></svg></span>
             <h3>The board manager</h3>
-            <p>An agent that watches every board: a step stuck too long, a run that failed, a merge that could not land, a question nobody answered. It reads the run, says what it thinks went wrong, and offers a few fixes with one recommended: retry, send back to the Coder with a note, rebase, park, wait. You choose how much it may do alone, per kind of action; whatever it does can be undone, and every decision is in its log with its reasons and cost. Low confidence goes to a stronger model, or to you.</p>
+            <p>An agent that watches every board: a step stuck too long, a run that failed, a merge that could not land, a question nobody answered. It reads the run, says what it thinks went wrong, and offers a few fixes with one recommended: retry, send back to the Coder with a note, rebase, park, wait. You choose how much it may do alone, per kind of action; whatever it does can be undone, and every decision is in its log with its reasons and cost. Low confidence goes to a stronger model, or to you. When several tickets are stuck for the same reason, it shows one cause, drafts the ticket that fixes it, and watches for two weeks that it stays fixed.</p>
             <figure class="feature-shot">
               <a class="shot" href="img/manager-light.png" data-title="The board manager">
                 <picture>
                   <source srcset="img/manager-dark.png" media="(prefers-color-scheme: dark)">
-                  <img src="img/manager-light.png" alt="The Inbox with two board manager findings: a run that failed on a Node upgrade, with its diagnosis and three options, Start again from scratch recommended, and a design waiting for a pick" width="1440" height="862" loading="lazy" decoding="async">
+                  <img src="img/manager-light.png" alt="The Inbox with two board manager findings: a run that failed on a Node upgrade, with its diagnosis and three options, Start again from scratch recommended, and a design waiting for a pick" width="1440" height="900" loading="lazy" decoding="async">
                 </picture>
               </a>
               <figcaption>What went wrong, why, and the options, one recommended. It shows in your Inbox.</figcaption>
@@ -273,13 +276,53 @@
       </div>
     </section>
 
+    <section id="autonomous" aria-labelledby="autonomous-h">
+      <div class="wrap">
+        <p class="kicker">Autonomous umbrellas</p>
+        <h2 id="autonomous-h">Start big work in the evening. Decide once, at the end.</h2>
+        <p class="lede">A feature that needs ten tickets usually means ten rounds of questions. An autonomous umbrella takes a goal and a dollar limit, and asks you nothing until it has a result. It is new, and switched off until you turn it on.</p>
+        <div class="split">
+          <ol class="stages">
+            <li><h3>Contract</h3><p>The first ticket writes down what must be true at the end, as promises with a test for each, and opens the tickets that are missing, with an estimate. From then on the contract is locked: a Coder can ask for a change, but not make one.</p></li>
+            <li><h3>Work</h3><p>Tickets run side by side into one shared branch, each with only the tests its change needs. No run waits for a person. mifal takes the safe default and writes it to a log. A ticket that fails gets a second try with a stronger model, then it is set aside so the others can go on.</p></li>
+            <li><h3>Gate</h3><p>All the tests, every promise, the reviewers and CI run on the whole branch. What is red becomes fix tickets, and the gate checks again. A check that could not run is never counted as passed.</p></li>
+            <li><h3>Your turn</h3><p>One page shows what is met, what only you can judge, what was decided without you and what it cost. Approve and merge, or tick what to fix. Nothing reaches <code>main</code> before that.</p></li>
+          </ol>
+          <figure class="feature-shot">
+            <a class="shot" href="img/autonomous-light.png" data-title="An autonomous umbrella">
+              <picture>
+                <source srcset="img/autonomous-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/autonomous-light.png" alt="The result page of a demo umbrella: everything the gate checked is green, 22 of 24 promises met and two that only the owner can check, one change in the contract, $47 used of a $100 limit, six merged tickets with estimate and cost, and the Approve and merge button" width="1440" height="1214" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption>The end of an umbrella: the result, what is left for you and one button.</figcaption>
+          </figure>
+        </div>
+        <div class="term" role="group" aria-label="An example contract">
+          <p class="term-title">docs/contract/40/contract.yaml, in the shared branch</p>
+<pre tabindex="0"><span class="k">promises</span>:
+  - <span class="k">id</span>: C1
+    <span class="k">text</span>: <span class="s">An orbit can be moved to another folder</span>
+    <span class="k">kind</span>: new                                 <span class="c"># red at the start, green at the end</span>
+    <span class="k">check</span>: tests/test_move_orbit.py           <span class="c"># mifal runs it, never an agent</span>
+  - <span class="k">id</span>: C2
+    <span class="k">text</span>: <span class="s">The orbit list still loads without folders</span>
+    <span class="k">kind</span>: stays                               <span class="c"># works today, and must keep working</span>
+    <span class="k">check</span>: tests/test_orbit_list.py
+  - <span class="k">id</span>: C3
+    <span class="k">text</span>: <span class="s">The Move button is easy to find</span>
+    <span class="k">check</span>: <span class="s">"person: open any orbit and look for it"</span>  <span class="c"># for you, at the end</span></pre>
+        </div>
+      </div>
+    </section>
+
     <section id="brain" aria-labelledby="brain-h">
       <div class="wrap">
         <p class="kicker">The brain</p>
         <h2 id="brain-h">Every run leaves the next one smarter</h2>
         <div class="split">
           <div class="prose">
-            <p class="lede">When an agent trips on something (a test that needs a flag, a module with a line cap, a convention nobody wrote down) a librarian turns it into a note: a gotcha, a convention, a decision, with the evidence and the runs it came from. You approve the change as one diff before it is saved.</p>
+            <p class="lede">When an agent trips on something (a test that needs a flag, a module with a line cap, a convention nobody wrote down) a librarian turns it into a note: a gotcha, a convention, a decision, with the evidence and the runs it came from. You approve the change as one diff before it is saved, or let a judge check each note against the code and ask you only about the ones it is not sure of.</p>
             <ul class="ticks">
               <li>A failing check pulls in the notes that match its error, so the Coder sees the fix before it guesses.</li>
               <li>Planners, reviewers and chat search the brain; Claude Code can too, through the <code>mifal-brain</code> plugin.</li>
@@ -297,6 +340,58 @@
             <figcaption>A repo's brain: clusters by type, links, health and usage.</figcaption>
           </figure>
         </div>
+      </div>
+    </section>
+
+    <section id="proof" aria-labelledby="proof-h">
+      <div class="wrap">
+        <p class="kicker">Doubt and proof</p>
+        <h2 id="proof-h">It questions its own work, then tests the answer</h2>
+        <p class="lede">A factory that only looks at the next ticket never finds out what it wastes. One agent looks back at finished work, and a lab tells a real improvement from a lucky week.</p>
+        <div class="duo">
+          <article>
+            <span class="ico" aria-hidden="true"><svg><use href="#i-doubt"/></svg></span>
+            <h3>The Challenger</h3>
+            <p>An agent that reads finished runs, brain notes, your setup and your own habits, and asks an uncomfortable question about them: does this step earn its cost, is this note still true? Every card shows its evidence, what the problem costs a week and how the card itself may be wrong.</p>
+            <ul class="ticks">
+              <li><strong>Evidence or nothing.</strong> A card needs three cases or one expensive one, and code checks that its references exist. Fact checks run in a throwaway copy of the repo.</li>
+              <li><strong>It proposes, you decide.</strong> A ticket draft or a setting to change, with one click to accept. It never opens a ticket by itself and never touches a run in progress.</li>
+              <li><strong>It checks afterwards.</strong> An applied change is measured, and the card closes as worked, did not work or not proven.</li>
+              <li><strong>Small fixes, with an Undo.</strong> It may do small, safe things alone, like retiring a brain note that is no longer true: at most five a week, and each can be undone.</li>
+              <li><strong>A weekly cap.</strong> $25 by default. Its rules run without a model and cost nothing.</li>
+            </ul>
+            <figure class="feature-shot">
+              <a class="shot" href="img/challenger-light.png" data-title="The Challenger">
+                <picture>
+                  <source srcset="img/challenger-dark.png" media="(prefers-color-scheme: dark)">
+                  <img src="img/challenger-light.png" alt="The Challenger's board for a demo repo with five columns, New, Testing, Your call, Applied and Closed: each card asks a question about runs, the brain, the setup or the owner, with its evidence and its cost a week" width="1440" height="1000" loading="lazy" decoding="async">
+                </picture>
+              </a>
+              <figcaption>Questions about finished work, with evidence and a price.</figcaption>
+            </figure>
+          </article>
+          <article>
+            <span class="ico" aria-hidden="true"><svg><use href="#i-lab"/></svg></span>
+            <h3>The Lab</h3>
+            <p>Would another model, more effort or shorter instructions make better plans? The Lab replays your old tickets with both settings, side by side, and counts. It works like a real experiment: a hypothesis, one change, one main measure, and a plan that is locked once you approve it.</p>
+            <ul class="ticks">
+              <li><strong>A verdict, not a feeling.</strong> Clear, leaning, no difference, worse or not proven. Code decides, never an agent, and it says how many results chance alone would give.</li>
+              <li><strong>Ask in plain words.</strong> <code>mifal lab ask</code> turns a question into a plan, or says why it can't be tested. You can bring a test of your own too: two commands and a script that scores them.</li>
+              <li><strong>Explore, in a sealed box.</strong> An agent works freely inside a Docker container with no network and no access to your machine, and hands over a report and ideas for tests.</li>
+              <li><strong>Your money, your order.</strong> Every experiment has a budget you approve, and real tickets go first.</li>
+            </ul>
+            <figure class="feature-shot">
+              <a class="shot" href="img/lab-light.png" data-title="The Lab">
+                <picture>
+                  <source srcset="img/lab-dark.png" media="(prefers-color-scheme: dark)">
+                  <img src="img/lab-light.png" alt="A finished experiment in the Lab with invented numbers: the question, plan, approval and run steps, the verdict Clear difference with its range chart, and a table comparing medium and high effort" width="1440" height="1194" loading="lazy" decoding="async">
+                </picture>
+              </a>
+              <figcaption>A finished experiment. The numbers are invented for the demo.</figcaption>
+            </figure>
+          </article>
+        </div>
+        <p class="lede">The Challenger and the Lab are new too, and switched off until you turn them on from the Toggles page.</p>
       </div>
     </section>
 
@@ -372,15 +467,16 @@
         <li><span class="ico" aria-hidden="true"><svg><use href="#i-board"/></svg></span><h3>A board per workflow</h3><p>Drag an issue from Backlog to Ready and it is claimed by that workflow. Click a card for the timeline, traces, diffs and verdicts.</p></li>
         <li><span class="ico" aria-hidden="true"><svg><use href="#i-merge"/></svg></span><h3>The merge stage</h3><p>Ready PRs wait in a merge queue and land one at a time: rebase, tests, CI, merge. Two PRs never race.</p></li>
         <li><span class="ico" aria-hidden="true"><svg><use href="#i-ci"/></svg></span><h3>Local tests and CI</h3><p>Checks run on your machine first. The CI step pushes the branch, waits for the GitHub checks and sends a red run back to the Coder.</p></li>
-        <li><span class="ico" aria-hidden="true"><svg><use href="#i-brain"/></svg></span><h3>The brain</h3><p>What earlier runs learned about your repo is kept as notes: gotchas, conventions, decisions. You approve each change before it is saved.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-brain"/></svg></span><h3>The brain</h3><p>What earlier runs learned about your repo is kept as notes: gotchas, conventions, decisions. You approve each change, or a judge does and asks you when it is not sure.</p></li>
         <li><span class="ico" aria-hidden="true"><svg><use href="#i-repos"/></svg></span><h3>Multi-repo</h3><p>One UI and one engine for every local repo you register. Each repo keeps its own workflows and state in <code>.mifal/</code>.</p></li>
-        <li><span class="ico" aria-hidden="true"><svg><use href="#i-dash"/></svg></span><h3>Dashboard and attention list</h3><p>Every ticket and run across your repos on one timeline, and one list of everything that waits for you.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-dash"/></svg></span><h3>Dashboard and attention list</h3><p>Every ticket and run across your repos on one timeline, and one list of everything that waits for you. Each question says where things stand, and what you get and give up with every answer.</p></li>
         <li><span class="ico" aria-hidden="true"><svg><use href="#i-chat"/></svg></span><h3>Telegram chat</h3><p>Drive mifal from your phone: see what needs you, answer a review question, approve, retry or cancel.</p></li>
         <li><span class="ico" aria-hidden="true"><svg><use href="#i-skills"/></svg></span><h3>Skills</h3><p>A library of skills agents can use. Import from GitHub or this machine, pin a snapshot, update with a diff and roll back.</p></li>
-        <li><span class="ico" aria-hidden="true"><svg><use href="#i-prod"/></svg></span><h3>Production verify</h3><p>After a merge, run your own deploy script and verify the change in production. The setup stays local and agents cannot read it.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-prod"/></svg></span><h3>Deploy and verify</h3><p>One button ships everything that is merged, with your own script and one smoke test. An older version never replaces a newer one, and a failed deploy offers a rollback. Agents cannot read the setup.</p></li>
         <li><span class="ico" aria-hidden="true"><svg><use href="#i-spec"/></svg></span><h3>Spec review</h3><p>A reviewer that judges nothing but the ask: one row per requirement or acceptance criterion, met, partial or missing, each with evidence (<code>file:line</code>, a test, a screenshot).</p></li>
-        <li><span class="ico" aria-hidden="true"><svg><use href="#i-palette"/></svg></span><h3>Umbrellas</h3><p>Big work splits into sub-tickets with blockers. A sub-ticket can stack on its blocker's PR, or the whole umbrella can run as one on an integration branch and land in a single PR.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-palette"/></svg></span><h3>Umbrellas</h3><p>Big work splits into sub-tickets with blockers. A sub-ticket can stack on its blocker's PR, or the whole umbrella can run as one on an integration branch and land in a single PR, even <a href="#autonomous">with no questions until the end</a>.</p></li>
         <li><span class="ico" aria-hidden="true"><svg><use href="#i-map"/></svg></span><h3>Risk and autonomy</h3><p>The Planner rates each ticket; rules on the diff can only raise it. Per board and per ticket you set how far mifal goes alone: what merges by itself and what waits for your mark.</p></li>
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-key"/></svg></span><h3>Only you pass the gates</h3><p>Starting a ticket, answering, approving and merging need your owner key, and agents are refused. A ticket somebody else wrote waits for your OK, and asks again when its text changes.</p></li>
         </ul>
       </div>
     </section>
@@ -391,7 +487,7 @@
         <h2 id="hood-h">Boring where it matters</h2>
         <p class="lede">An engine you can reason about: files you can read, steps you can replay, nothing that merges by luck.</p>
         <ul class="hood">
-          <li><h3>One worktree per run</h3><p>Every run gets its own git worktree and branch. Runs never share a checkout, and a crash leaves the worktree to resume from.</p></li>
+          <li><h3>One worktree per run</h3><p>Every run gets its own git worktree and branch, and every step its own ports and temp folder. Runs never share a checkout, and a crash leaves the worktree to resume from.</p></li>
           <li><h3>Run files are the truth</h3><p><code>.mifal/runtime/&lt;ticket&gt;/runs/&lt;n&gt;/run.json</code> holds every step, prompt, output, cost and verdict. The database is only an index, rebuilt from them.</p></li>
           <li><h3>Immutable workflow versions</h3><p>Publishing a graph makes a new version. A run keeps the version it started on, so a change never moves a run mid-flight.</p></li>
           <li><h3>A merge line per base branch</h3><p>One PR at a time: rebase onto the base, run the tests that matter, wait for CI, merge. A conflict goes to a resolver agent with both sides.</p></li>
@@ -415,7 +511,11 @@
 
 <span class="c"># where the time went, and what merged</span>
 <span class="p">$</span> mifal report time --last 20
-<span class="p">$</span> mifal merged -n 10</pre>
+<span class="p">$</span> mifal merged -n 10
+
+<span class="c"># ask the Lab, and ship everything that is merged</span>
+<span class="p">$</span> mifal lab ask "Does high effort help the Planner name the right files?"
+<span class="p">$</span> mifal deploy merged</pre>
         </div>
       </div>
     </section>
@@ -432,7 +532,7 @@
             <a class="shot" href="img/board-light.png" data-title="Board with runs in progress">
               <picture>
                 <source srcset="img/board-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="img/board-light.png" alt="Desktop board: tickets running in the Planner and Coder columns, one queued in Ready and four waiting in Backlog" width="1440" height="642" loading="lazy" decoding="async">
+                <img src="img/board-light.png" alt="Desktop board: tickets running in the Planner and Coder columns, one queued in Ready and four waiting in Backlog" width="1440" height="635" loading="lazy" decoding="async">
               </picture>
             </a>
             <figcaption><strong>Board with runs in progress</strong>Two tickets in the Planner step, three in the Coder step, one queued and the rest waiting in Backlog. One column per workflow node.</figcaption>
@@ -465,7 +565,7 @@
             <a class="shot" href="img/merge-light.png" data-title="The merge line">
               <picture>
                 <source srcset="img/merge-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="img/merge-light.png" alt="The board with a merge queue strip above the columns listing three tickets: one waiting for CI, two queued behind it" width="1440" height="642" loading="lazy" decoding="async">
+                <img src="img/merge-light.png" alt="The board with a merge queue strip above the columns listing three tickets: one waiting for CI, two queued behind it" width="1440" height="635" loading="lazy" decoding="async">
               </picture>
             </a>
             <figcaption><strong>The merge line</strong>Finished PRs wait their turn. The strip above the board shows who is merging now and who is next.</figcaption>
@@ -509,7 +609,7 @@
             <a class="shot" href="img/studio-light.png" data-title="The Design Studio">
               <picture>
                 <source srcset="img/studio-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="img/studio-light.png" alt="The Design Studio for a demo ticket: the step bar from Brief to Finish, two built options shown as live demo previews, a Dense table and Cards and drawer, the Before Finish checklist and the chat panel" width="1440" height="1110" loading="lazy" decoding="async">
+                <img src="img/studio-light.png" alt="The Design Studio for a demo ticket: the step bar from Brief to Finish, two built options shown as live demo previews, a Dense table and Cards and drawer, the Before Finish checklist and the chat panel" width="1440" height="1125" loading="lazy" decoding="async">
               </picture>
             </a>
             <figcaption><strong>The Design Studio</strong>Options built from one brief, side by side, with what is left before Finish.</figcaption>
@@ -531,7 +631,7 @@
             <a class="shot" href="img/manager-light.png" data-title="The board manager">
               <picture>
                 <source srcset="img/manager-dark.png" media="(prefers-color-scheme: dark)">
-                <img src="img/manager-light.png" alt="The Inbox with two board manager findings: a run that failed on a Node upgrade, with its diagnosis and three options, Start again from scratch recommended, and a design waiting for a pick" width="1440" height="862" loading="lazy" decoding="async">
+                <img src="img/manager-light.png" alt="The Inbox with two board manager findings: a run that failed on a Node upgrade, with its diagnosis and three options, Start again from scratch recommended, and a design waiting for a pick" width="1440" height="900" loading="lazy" decoding="async">
               </picture>
             </a>
             <figcaption><strong>The board manager</strong>A stuck or failed run, diagnosed, with a recommended fix you can apply or undo.</figcaption>
@@ -570,6 +670,39 @@
             <figcaption><strong>Feature toggles</strong>Toggles across your services, with testers, history and cleanup.</figcaption>
           </figure>
         </li>
+        <li class="slide" data-title="An autonomous umbrella" aria-roledescription="slide" aria-label="An autonomous umbrella">
+          <figure>
+            <a class="shot" href="img/autonomous-light.png" data-title="An autonomous umbrella">
+              <picture>
+                <source srcset="img/autonomous-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/autonomous-light.png" alt="The result page of a demo umbrella: 22 of 24 promises met, two for the owner to check, $47 of a $100 limit, six merged tickets and the Approve and merge button" width="1440" height="1214" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>An autonomous umbrella</strong>Big work that asked nothing on the way: the result, the money and one decision.</figcaption>
+          </figure>
+        </li>
+        <li class="slide" data-title="The Challenger" aria-roledescription="slide" aria-label="The Challenger">
+          <figure>
+            <a class="shot" href="img/challenger-light.png" data-title="The Challenger">
+              <picture>
+                <source srcset="img/challenger-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/challenger-light.png" alt="The Challenger's board for a demo repo: questions about runs, the brain, the setup and the owner in five columns, each with its evidence and cost a week" width="1440" height="1000" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>The Challenger</strong>Doubts about finished work, each with its evidence and what it costs.</figcaption>
+          </figure>
+        </li>
+        <li class="slide" data-title="The Lab" aria-roledescription="slide" aria-label="The Lab">
+          <figure>
+            <a class="shot" href="img/lab-light.png" data-title="The Lab">
+              <picture>
+                <source srcset="img/lab-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/lab-light.png" alt="A finished experiment in the Lab with invented numbers: the verdict Clear difference with its range chart and a table comparing two efforts" width="1440" height="1194" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>The Lab</strong>Two settings on the same old tickets, and a verdict. Invented numbers.</figcaption>
+          </figure>
+        </li>
         <li class="slide phone" data-title="The board on a phone" aria-roledescription="slide" aria-label="The board on a phone">
           <figure>
             <a class="shot" href="img/board-phone-light.png" data-title="The board on a phone">
@@ -584,7 +717,7 @@
         </ul>
         <div class="carousel-nav" hidden>
           <button class="btn carousel-prev" type="button" aria-label="Show the previous screenshot">‹</button>
-          <span class="count" aria-live="polite">1 / 14</span>
+          <span class="count" aria-live="polite">1 / 17</span>
           <button class="btn carousel-next" type="button" aria-label="Show the next screenshot">›</button>
         </div>
         </div>

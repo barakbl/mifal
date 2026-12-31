@@ -10,7 +10,7 @@ https://mifal.app/ (see Hosting).
 
 | File | What |
 |---|---|
-| `index.html` | the page: hero with a carousel of videos (each caption shows the title; the longer text sits behind a native `<details>` "More" control; the idea-to-page film, then the CLI + UI film) and numbers from mifal's own runs, how it works (inline SVG), triage, Design Studio, how mifal redesigned its own studio, board manager and daily, the brain, safety net and feature toggles, features, under the hood with terminal examples, a screenshot carousel, install, footer. The numbers are counted by hand from `.mifal/runtime/*/runs/*/run.json` and dated on the page: recount them when you refresh it |
+| `index.html` | the page: hero with a carousel of videos (each caption shows the title; the longer text sits behind a native `<details>` "More" control; the idea-to-page film, then the CLI + UI film) and numbers from mifal's own runs, how it works (inline SVG), triage, Design Studio, how mifal redesigned its own studio, board manager and daily, autonomous umbrellas (with an example contract), the brain, the Challenger and the Lab, safety net and feature toggles, features, under the hood with terminal examples, a screenshot carousel, install, footer. The numbers are counted by hand from `.mifal/runtime/*/runs/*/run.json` and dated on the page: recount them when you refresh it |
 | `style.css` | tokens copied from `web/src/index.css` (oklch palette, the indigo accent, radius), light and dark through `prefers-color-scheme`, logical properties so it is RTL-safe |
 | `site.js` | the copy buttons, the two carousels (previous and next, an "n / N" counter, the arrow keys, named chips for the screenshots), the video (plays muted once in view, a pause button) and the lightbox (a native `<dialog>`); without JS the code is selectable, each carousel is a row that scrolls and snaps, each screenshot links to its image and the play button opens the film |
 | `video/<film>-<theme>-poster.jpg` | the posters of the two films (`idea-to-page`, `cli-ui`), light and dark: each video's first paint, and the first film's is part of the page's. The films themselves are not here: they stream from a second Pages repo, and the page keeps the poster when it cannot reach them (see The CLI + UI video) |
@@ -21,7 +21,7 @@ https://mifal.app/ (see Hosting).
 | `agents/concepts.md` | the model (repos, boards, workflows, tickets and runs, triage, User reviews, merge line, umbrellas, brain, toggles) with the CLI command for each |
 | `agents/troubleshooting.md` | one section per `doctor` check id (`#<id>`) and per common error: symptom, cause, fix |
 | `agents/cli.md` | **generated** by `mifal help --all --markdown`; never edit by hand (see below) |
-| `img/*.png` | the screenshots: `<name>-light.png` and `<name>-dark.png` for `board`, `run`, `editor`, `merge`, `dashboard`, `brainmap` (the Knowledge map, grouped by note type), `studio` (the design studio's Build step), `manager` (a board manager proposal in the Inbox), `daily` (a finished daily), `toggles` (the Toggles page), `triage` (one ticket's triage screen with Haiku's suggestion), `net` (a safety net mid-run) and `board-phone` (390 px), plus `og.png` (the Open Graph image). Generated, do not edit by hand |
+| `img/*.png` | the screenshots: `<name>-light.png` and `<name>-dark.png` for `board`, `run`, `editor`, `merge`, `dashboard`, `brainmap` (the Knowledge map, grouped by note type), `studio` (the design studio's Build step), `manager` (a board manager proposal in the Inbox), `daily` (a finished daily), `toggles` (the Toggles page), `triage` (one ticket's triage screen with Haiku's suggestion), `net` (a safety net mid-run), `autonomous` (an autonomous umbrella on its owner's turn), `challenger` (the Challenger's board), `lab` (a finished experiment with its verdict) and `board-phone` (390 px), plus `og.png` (the Open Graph image). Generated, do not edit by hand |
 
 The page shows the light or dark image that matches the visitor's theme (`<picture>` with a `prefers-color-scheme`
 source). The install commands are the ones in the README's Install and Use it blocks;
@@ -64,8 +64,11 @@ usage records, the Ideas board (eight invented ideas from every capture channel,
 to do (scripted in the fake agent), and a daily. Drawn over mocked answers in the browser: the two studio demos (the
 fake designer writes a bare page), the daily's texts (the fake agents say one fixed sentence), the inbox (the failed run's proposal first, and one of the three identical "PR waits for review" ones), the Triage page (fake mode stores no board suggestions), the
 Toggles page (its API proxies to a live service) and the safety net (a real net needs real coverage tools). The
-studio, toggles and net shots are as tall as their page (up to 1400 px). Everything on screen comes from the seed in
-`site-shots.ts` and `site-extras.ts`; change the seed there, not the images. Rerunning refreshes every image, so it can run from the
+studio, toggles and net shots are as tall as their page (up to 1400 px). The third set (`site-proof.ts`, the umbrella's texts in
+`site-proof-umbrella.ts`) is the autonomous umbrella, the Challenger and the Lab: each needs weeks of real runs to have something
+to show, so the browser answers their APIs with invented records, and the page says that the Lab's numbers are invented. The demo
+server runs with `MIFAL_OWNER_KEY=off` (a throwaway home), and its banner about that is left out of the shots. Everything on screen
+comes from the seed in `site-shots.ts`, `site-extras.ts` and `site-proof.ts`; change the seed there, not the images. Rerunning refreshes every image, so it can run from the
 `release` workflow later.
 
 ## The idea-to-page video
