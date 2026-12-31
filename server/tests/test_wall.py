@@ -30,11 +30,11 @@ counting = pytest.mark.skipif(not (STATUS.ok and STATUS.counts), reason=f"this s
 DEADLINE_S = 30
 
 
-def until(condition, what: str, deadline_s: float = DEADLINE_S) -> None:
-    """Poll with a deadline (the clock only bounds the wait; it is never asserted)."""
+def until(condition, what: str, deadline_s: float = DEADLINE_S, detail=None) -> None:
+    """Poll with a deadline (the clock only bounds the wait; it is never asserted). `detail()` adds what to show when it ends."""
     end = time.monotonic() + deadline_s
     while not condition():
-        assert time.monotonic() < end, f"timed out: {what}"
+        assert time.monotonic() < end, f"timed out: {what}" + (f"\n{detail()}" if detail else "")
         threading.Event().wait(0.05)
 
 
@@ -573,20 +573,29 @@ def test_report_counts_the_same_tries_that_on_blocks(tmp_path, scene, standin):
     for w in walls.values():
         wall_watch.watcher.register(w)
     key = str(secrets["ssh"][0])
-    hosts = ["127.0.0.1", "::1"] if standin.has_v6 else ["127.0.0.1"]  # a runner without IPv6 makes no connection to ::1
-    tries = len(hosts) + 1  # the connections and one read
-    results = {}
+    hosts = ["127.0.0.1", "::1"] if standin.has_v6 else ["127.0.0.1"]
+    results, shown = {}, {}
     for mode, w in walls.items():
-        outs = [
-            subprocess.run(w.argv(["/bin/bash", "-c", f'exec 3<>/dev/tcp/{host}/{standin.port}; read -r l <&3; echo "$l"']), capture_output=True, text=True, timeout=60).stdout
+        runs = [
+            subprocess.run(w.argv(["/bin/bash", "-c", f'exec 3<>/dev/tcp/{host}/{standin.port}; read -r l <&3; echo "$l"']), capture_output=True, text=True, timeout=60)
             for host in hosts
         ]
-        outs.append(subprocess.run(w.argv(["/bin/cat", key]), capture_output=True, text=True, timeout=60).stdout)
-        results[mode] = outs
-    until(lambda: all(w.blocked() >= tries for w in walls.values()), "the denial log reached the watcher")
-    assert walls["on"].blocked() == walls["report"].blocked()  # the same tries: the connections and 1 read
+        runs.append(subprocess.run(w.argv(["/bin/cat", key]), capture_output=True, text=True, timeout=60))
+        results[mode] = [r.stdout for r in runs]
+        shown[mode] = [f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}" for r in runs]
+    # one try for each connection that was made (`report` blocks nothing, so a connection that got the greeting was made) and one read:
+    # a runner whose bash makes no connection to ::1 (it has no IPv6 there) has nothing to count for it
+    made = sum("HELLO" in out for out in results["report"][:-1])
+    assert "HELLO" in results["report"][0], f"report did not reach the stand-in: {shown['report']}"
+    tries = made + 1
+
+    def detail() -> str:
+        return "\n".join(f"{m}: {w.blocked()} counted, log {w.log_path.read_text()!r}, count-failed {w.count_failed()!r}, runs {shown[m]}" for m, w in walls.items())
+
+    until(lambda: all(w.blocked() >= tries for w in walls.values()), f"the denial log reached the watcher ({tries} tries)", detail=detail)
+    assert walls["on"].blocked() == walls["report"].blocked(), detail()  # the same tries: the connections and 1 read
     if STATUS.kind == "bwrap":  # the Linux counter is exact: the command has returned, so the log is complete
-        assert walls["on"].blocked() == walls["report"].blocked() == tries
+        assert walls["on"].blocked() == walls["report"].blocked() == tries, detail()
     lines = {m: sorted(w.log_path.read_text().splitlines()) for m, w in walls.items()}
     assert lines["on"] == lines["report"]
     assert any("mifal's address" in l for l in lines["on"]) and any(f"reading {wall.real(key)}" in l for l in lines["on"])

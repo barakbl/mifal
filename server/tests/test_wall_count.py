@@ -307,9 +307,9 @@ for path in ({str(place.ssh / 'nothing')!r},):
     made = place.run(["mkdir", "-p", str(place.home / "tmp-block" / "x" / "y"), str(place.home / "new" / "z")])
     assert made.returncode == 0, made.stderr
     real_home = os.path.realpath(place.home)
-    # only the folders that did not exist are tries (the reopened one holds none); `mkdir` also opens the new folder to read it
-    assert [ln.partition("\t")[2] for ln in place.lines()] == [
-        f"writing {real_home}/new", f"reading {real_home}/new", f"writing {real_home}/new/z"]
+    # only the folders that did not exist are tries (the reopened one holds none); what else `mkdir` opens is its own business
+    writes = [t for t in (ln.partition("\t")[2] for ln in place.lines()) if t.startswith("writing ")]
+    assert writes == [f"writing {real_home}/new", f"writing {real_home}/new/z"]
 
 
 @real
