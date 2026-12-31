@@ -75,6 +75,20 @@ def follows(flags: int) -> bool:
     return not (flags & os.O_NOFOLLOW or flags & (os.O_CREAT | os.O_EXCL) == (os.O_CREAT | os.O_EXCL))
 
 
+#: a file for the watcher's notes about every call it looks at (a test sets it to see why a try was or was not counted)
+DEBUG_ENV = "MIFAL_WALL_COUNT_DEBUG"
+
+
+def trace(text: str) -> None:
+    path = os.environ.get(DEBUG_ENV)
+    if path:
+        try:
+            with open(path, "a", encoding="utf-8", errors="replace") as f:
+                f.write(text.replace("\n", " | ") + "\n")
+        except OSError:
+            pass  # a note that cannot be written is no reason to disturb the command
+
+
 # ---- the filter ----------------------------------------------------------------------------------------------------------
 
 AUDIT_ARCH = {"x86_64": 0xC000003E, "aarch64": 0xC00000B7}
@@ -295,10 +309,13 @@ class Watch:
             found = self.first_closed([self.resolve(pid, read, signed32(a[0]), a[1], False),
                                        self.resolve(pid, read, signed32(a[2]), a[3], False)])
         if found is None or flags & os.O_PATH:
+            if found is None:
+                trace(f"pid {pid} {name}: no path could be read")
             return None
         if name in ("open", "creat", "openat", "openat2"):
             write = opens_for_write(flags)
         path, existed = found
+        trace(f"pid {pid} {name} {path!r} existed={existed} write={write} closed={any(inside(path, c) for c in self.closed)}")
         if (name in ("mkdir", "mkdirat") and existed) or (name in ("unlink", "unlinkat", "rmdir") and not existed):
             return None  # `mkdir -p` on a folder that is there, or a delete of nothing: the kernel only says EEXIST / ENOENT
         if not judge(path, write, self.closed, self.reopen, self.reopen_read, exists=lambda _p: existed):
@@ -382,9 +399,12 @@ def serve_one(listener: int, watch: Watch, out: int) -> None:
             except OSError:
                 line = None  # the program is gone and its number may belong to another one now
             if line is not None and from_launcher(pid):
+                trace(f"pid {pid} {line!r} is bwrap's own work")
                 line = None
-    except Exception:  # noqa: BLE001 - a call the watcher cannot read is not counted, and it is never refused
+    except Exception as exc:  # noqa: BLE001 - a call the watcher cannot read is not counted, and it is never refused
         line = None
+        trace(f"pid {pid} nr {nr} could not be read: {type(exc).__name__}: {exc}")
+    trace(f"pid {pid} answered {line!r}")
     if line is not None:
         try:
             os.write(out, f"tried\t{line}\n".encode("utf-8", "surrogateescape"))

@@ -22,7 +22,7 @@ from types import SimpleNamespace
 import pytest
 from engine_stubs import Harness
 
-from mifal.runtime import port_blocks, wall, wall_watch
+from mifal.runtime import port_blocks, wall, wall_count, wall_watch
 
 STATUS = wall.check()
 real = pytest.mark.skipif(not STATUS.ok, reason=f"no wall on this system: {STATUS.detail}")
@@ -575,12 +575,14 @@ def test_report_counts_the_same_tries_that_on_blocks(tmp_path, scene, standin):
     key = str(secrets["ssh"][0])
     hosts = ["127.0.0.1", "::1"] if standin.has_v6 else ["127.0.0.1"]
     results, shown = {}, {}
+    notes = {m: tmp_path / f"count-notes-{m}.log" for m in walls}  # what the Linux counter saw of each call (only read when the test fails)
     for mode, w in walls.items():
+        env = {**os.environ, wall_count.DEBUG_ENV: str(notes[mode])}
         runs = [
-            subprocess.run(w.argv(["/bin/bash", "-c", f'exec 3<>/dev/tcp/{host}/{standin.port}; read -r l <&3; echo "$l"']), capture_output=True, text=True, timeout=60)
+            subprocess.run(w.argv(["/bin/bash", "-c", f'exec 3<>/dev/tcp/{host}/{standin.port}; read -r l <&3; echo "$l"']), capture_output=True, text=True, timeout=60, env=env)
             for host in hosts
         ]
-        runs.append(subprocess.run(w.argv(["/bin/cat", key]), capture_output=True, text=True, timeout=60))
+        runs.append(subprocess.run(w.argv(["/bin/cat", key]), capture_output=True, text=True, timeout=60, env=env))
         results[mode] = [r.stdout for r in runs]
         shown[mode] = [f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}" for r in runs]
     # one try for each connection that was made (`report` blocks nothing, so a connection that got the greeting was made) and one read:
@@ -589,8 +591,15 @@ def test_report_counts_the_same_tries_that_on_blocks(tmp_path, scene, standin):
     assert "HELLO" in results["report"][0], f"report did not reach the stand-in: {shown['report']}"
     tries = made + 1
 
+    def seen(mode: str) -> str:
+        """The counter's notes that matter: the calls about the key, and every call it could not read."""
+        if not notes[mode].exists():
+            return "no notes"
+        keep = [l for l in notes[mode].read_text().splitlines() if "id_test" in l or "could not" in l or "no path" in l or "bwrap" in l or "answered '" in l]
+        return " // ".join(keep[-10:])
+
     def detail() -> str:
-        return "\n".join(f"{m}: {w.blocked()} counted, log {w.log_path.read_text()!r}, count-failed {w.count_failed()!r}, runs {shown[m]}" for m, w in walls.items())
+        return "\n".join(f"{m}: {w.blocked()} counted, log {w.log_path.read_text()!r}, count-failed {w.count_failed()!r}, runs {shown[m]}, notes {seen(m)}" for m, w in reversed(walls.items()))  # `on` last: a cut message keeps its end
 
     until(lambda: all(w.blocked() >= tries for w in walls.values()), f"the denial log reached the watcher ({tries} tries)", detail=detail)
     assert walls["on"].blocked() == walls["report"].blocked(), detail()  # the same tries: the connections and 1 read
