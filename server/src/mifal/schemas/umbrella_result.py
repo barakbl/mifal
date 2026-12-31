@@ -67,7 +67,7 @@ class ResultTicket(BaseModel):
     number: int
     title: str = ""
     state: str = ""
-    #: what it is doing now: running, merging, merge_failed, waiting or ""
+    #: what it is doing now: running, merging, merge_failed, waiting, in_lane (a step of a lane) or ""
     doing: str = ""
     run_seq: int | None = None
     estimate_usd: float = 0.0

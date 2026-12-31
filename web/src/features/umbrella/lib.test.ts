@@ -39,6 +39,8 @@ describe('ticketLook', () => {
     expect(ticketLook({ state: 'open', doing: 'running' }).label).toBe('Running')
     expect(ticketLook({ state: 'open', doing: 'merging' }).label).toBe('In the merge line')
     expect(ticketLook({ state: 'merged', doing: '' }).label).toBe('Merged')
+    expect(ticketLook({ state: 'open', doing: 'in_lane' }).label).toBe('In a lane')
+    expect(ticketLook({ state: 'closed', doing: 'in_lane' }).label).toBe('Closed')
   })
 })
 

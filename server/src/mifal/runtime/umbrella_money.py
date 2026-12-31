@@ -22,7 +22,7 @@ from sqlmodel import Session, col, select
 
 from .. import challenger_cost
 from ..db import RunRow, SettingRow
-from . import integration, umbrella_contract
+from . import integration, lane_units, umbrella_contract
 from .runindex import now_iso
 from .states import is_active
 
@@ -159,9 +159,34 @@ def typical(engine: Any) -> tuple[float, str]:
     return FALLBACK_USD, "no typical cost yet, so a default"
 
 
-def first_estimate(engine: Any, contract: Any, opened: dict[str, int], ticket: int, title: str) -> tuple[float, str]:
-    """The contract's number with its reason, else the typical cost."""
+def _lane_estimate(engine: Any, contract: Any, steps: list[str | int]) -> tuple[float, str]:
+    """#1582: a lane costs what its steps cost: each step's own number (a row's `estimate_usd`, the contract's `estimates` row),
+    else the typical cost. The reason names each step."""
+    rows = {r.key: r for r in contract.new_tickets}
+    given = {e.ticket: e for e in contract.estimates}
+    usual: tuple[float, str] | None = None
+    total, parts = 0.0, []
+    for step in steps:
+        row = rows.get(step) if isinstance(step, str) else None
+        usd = row.estimate_usd if row is not None and row.estimate_usd else None
+        if usd is None and isinstance(step, int) and step in given:
+            usd = given[step].usd
+        if usd is None:
+            usual = usual or typical(engine)
+            usd = usual[0]
+        total += usd
+        parts.append(f"{step if isinstance(step, str) else f'#{step}'} {_usd(usd)}")
+    return total, f"{len(steps)} step{'s' if len(steps) != 1 else ''}: " + ", ".join(parts)
+
+
+def first_estimate(
+    engine: Any, contract: Any, opened: dict[str, int], ticket: int, title: str, lanes: dict[str, list[str | int]] | None = None,
+) -> tuple[float, str]:
+    """The contract's number with its reason, else the typical cost. A lane's ticket (`lanes` is the saved steps) costs the sum."""
     if contract is not None:
+        for ln in contract.lanes if lanes else []:
+            if opened.get(ln.key) == ticket and lanes.get(ln.key):  # type: ignore[union-attr]
+                return _lane_estimate(engine, contract, lanes[ln.key])  # type: ignore[index]
         for e in contract.estimates:
             if e.ticket == ticket:
                 return e.usd, e.why
@@ -228,11 +253,13 @@ def pass_(rt: Any, umbrella: int) -> None:
     if contract is None:
         return  # no contract yet: no estimate to read, and no ticket that is not the first
     opened = cdata.get("opened") if isinstance(cdata.get("opened"), dict) else {}
+    lanes = cdata.get("lanes") if isinstance(cdata.get("lanes"), dict) else None
+    held = lane_units.held_steps(cdata)  # #1582: a step has no run; its lane's ticket carries its estimate
     est = estimates_of(engine, umbrella)
-    work = [n for n in integration.sub_numbers(engine, umbrella) if n != contract_ticket]
+    work = [n for n in integration.sub_numbers(engine, umbrella) if n != contract_ticket and n not in held]
     for n in work:
         if n not in est:
-            usd, why = first_estimate(engine, contract, opened, n, _title_of(rt, n))
+            usd, why = first_estimate(engine, contract, opened, n, _title_of(rt, n), lanes)
             if not _add_estimate(rt, umbrella, n, usd, why):
                 return
             est[n] = [{"usd": usd}]
@@ -245,7 +272,11 @@ def pass_(rt: Any, umbrella: int) -> None:
                 est[n].append({"usd": round(over, 2)})
     if cdata.get("opened_done") and not any(n.get("id") == "start" for n in read(engine, umbrella).get("notes", [])):
         total = lvl.spent + sum(estimate_total(est.get(n, [])) for n in work)
-        text = f"{len(work)} ticket{'s' if len(work) != 1 else ''}, about {_usd(total)}, limit {_usd(limit or 0)}, {len(contract.promises)} promise{'s' if len(contract.promises) != 1 else ''}"
+        n_lanes = sum(1 for ln in contract.lanes if opened.get(ln.key) in work)
+        n_tickets = len(work) - n_lanes
+        what = (f"{n_lanes} lane{'s' if n_lanes != 1 else ''}" + (f" and {n_tickets} ticket{'s' if n_tickets != 1 else ''}" if n_tickets else "")
+                if n_lanes else f"{len(work)} ticket{'s' if len(work) != 1 else ''}")
+        text = f"{what}, about {_usd(total)}, limit {_usd(limit or 0)}, {len(contract.promises)} promise{'s' if len(contract.promises) != 1 else ''}"
         try:
             autonomous.log_event(rt, umbrella, "start", text, usd=total)
         except LookupError:
@@ -264,8 +295,11 @@ def left(rt: Any, umbrella: int, branch: str) -> str:
     lvl = level(rt.engine, umbrella)
     fix = {int(x) for x in read(rt.engine, umbrella).get("fix", []) if isinstance(x, int)}
     contract_ticket = integration.state(rt.engine, umbrella).get("contract_ticket")
+    steps = lane_units.held_steps(umbrella_contract.read(rt.engine, umbrella))  # #1582: a step has no run of its own
     held = False
     for n in integration.sub_numbers(rt.engine, umbrella):
+        if n in steps:
+            continue
         with Session(rt.engine) as s:
             row = s.get(IssueRow, n)
         if row is not None and row.state == "closed":
@@ -302,6 +336,8 @@ class Gate:
     def __init__(self, rt: Any, rows: dict[int, Any]) -> None:
         self.rt, self.rows = rt, rows
         self._levels: dict[int, tuple[Level, set[int], int | None] | None] = {}
+        #: per umbrella, once per pass (#1582): the steps of its lanes, and whether the contract ticket merged but nothing is decided yet
+        self._lanes: dict[int, tuple[set[int], bool]] = {}
 
     def _umbrella(self, ticket: int) -> int | None:
         row = self.rows.get(ticket)
@@ -323,8 +359,24 @@ class Gate:
                 self._levels[umbrella] = (lvl, fix, ct if isinstance(ct, int) else None)
         return self._levels[umbrella]
 
+    def _steps(self, umbrella: int, contract_ticket: int | None) -> tuple[set[int], bool]:
+        """The steps of the lanes, and True in the gap after the contract ticket merged and before the contract is locked: any
+        ticket may be a step then, so none starts."""
+        if umbrella not in self._lanes:
+            engine = self.rt.engine
+            if lane_units.umbrella_over(engine, umbrella):  # nothing waits for a lane any more: a left-over step may start
+                self._lanes[umbrella] = (set(), False)
+                return self._lanes[umbrella]
+            data = umbrella_contract.read(engine, umbrella)
+            gap = False
+            if isinstance(contract_ticket, int) and not data.get("lock") and not data.get("blocked") and not data.get("opened_done"):
+                branch = str(integration.state(engine, umbrella).get("branch") or integration.branch_name(umbrella))
+                gap = integration.merged_into_branch(self.rt.index, contract_ticket, branch)
+            self._lanes[umbrella] = (lane_units.held_steps(data), gap)
+        return self._lanes[umbrella]
+
     def holds(self, record: Any) -> bool:
-        """True when this queued run must not start now because of the umbrella's limit."""
+        """True when this queued run must not start now because of the umbrella's limit, or because its ticket is a step of a lane."""
         if record.kind == "verify" or record.status != "queued" or record.started_at or not record.ticket.isdigit():
             return False
         ticket = int(record.ticket)
@@ -333,6 +385,10 @@ class Gate:
         if got is None:
             return False
         lvl, fix, contract_ticket = got
+        if record.kind == "issue" and umbrella is not None and ticket != umbrella and ticket != contract_ticket:
+            steps, gap = self._steps(umbrella, contract_ticket)
+            if ticket in steps or gap:  # #1582: no limit row: it is not the money that holds it
+                return True
         if lvl.name == "all":
             held = True
         elif lvl.name == "work":

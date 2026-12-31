@@ -26,7 +26,7 @@ from ..schemas.common import MAX_NEW_ISSUE_TITLE
 from ..schemas.umbrella_contract import (
     ContractRequest, Lane, NewTicket, Promise, PromiseResult, TestRule, TicketEstimate, UmbrellaContract,
 )
-from . import contract_runners, integration, targeted_tests
+from . import contract_runners, integration, lane_units, targeted_tests
 from .checks_runner import run_shell
 from .where_to_look import _clean, covers
 
@@ -423,6 +423,9 @@ def check_rules(contract: UmbrellaContract, ticket_numbers: list[int]) -> list[s
         for b in ln.blocked_by:
             if isinstance(b, int) and b not in ticket_numbers:
                 errors.append(f"contract.yaml line {ln.line}: lane {ln.key} is blocked by #{b}, which is not a ticket of this umbrella")
+    for u in lane_units.cycles(contract):  # #1582: a lane waits for a ticket that waits for one of its own steps
+        errors.append(f"contract.yaml line {u.line}: lane {u.key} waits for itself: a ticket it waits for (or one of its steps waits for) "
+                      "is blocked by a step of the same lane. Change a blocked_by")
     for e in contract.estimates:
         if e.ticket not in ticket_numbers:
             errors.append(f"contract.yaml line {e.line}: the estimate names #{e.ticket}, which is not a ticket of this umbrella")
@@ -813,7 +816,27 @@ def contract_of(data: dict[str, Any]) -> UmbrellaContract | None:
                 for p in contract.promises:
                     if p.id in nt.promises and number not in p.tickets:
                         p.tickets.append(number)
+    _lane_tickets(contract, data)
     return contract
+
+
+def _lane_tickets(contract: UmbrellaContract, data: dict[str, Any]) -> None:
+    """#1582: a step of a lane has no ticket of its own. A promise that names an existing step, or a new row that is a step,
+    names the lane's ticket instead (once it is opened), so that every reader of `tickets` follows the lane."""
+    opened, saved = data.get("opened"), data.get("lanes")
+    if not (isinstance(opened, dict) and isinstance(saved, dict)):
+        return
+    rows = {r.key: r for r in contract.new_tickets}
+    for ln in contract.lanes:
+        number, taken = opened.get(ln.key), saved.get(ln.key)
+        if not isinstance(number, int) or not isinstance(taken, list):
+            continue
+        covered = {pid for s in taken if isinstance(s, str) and s in rows for pid in rows[s].promises}
+        for p in contract.promises:
+            kept = [t for t in p.tickets if t not in taken]
+            if (len(kept) != len(p.tickets) or p.id in covered) and number not in kept:
+                kept.append(number)
+            p.tickets = kept
 
 
 # ------------------------------------------------------------------ the lock

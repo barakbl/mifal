@@ -22,7 +22,7 @@ from ..schemas import MoveIssueRequest
 from ..workflows import claim_label
 from .labels import NO_STACK
 from .ports import GhSubIssue, GitHub
-from . import inspector, integration
+from . import inspector, integration, lane_units
 from . import stubs as stubs_mod
 from .status_comment import UMBRELLA_MARKER, UMBRELLA_SUMMARY_MARKER
 
@@ -167,7 +167,7 @@ def _queueable(rt: Runtime, number: int, workflow_id: str) -> bool:
         latest = None
     if latest is not None and (is_active(latest.status) or latest.status == "succeeded"):
         return False
-    return True
+    return lane_units.step_in(rt.engine, number) is None  # #1582: a step of a lane is built by the lane's ticket
 
 
 # ------------------------------------------------------------------ sync pass

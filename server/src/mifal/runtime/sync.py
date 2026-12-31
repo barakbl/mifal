@@ -22,7 +22,7 @@ from ..settings import load_repo_settings, load_settings
 from ..util import atomic_write
 from ..workflows import WorkflowNotFound, claim_label, claimed_workflow
 from .finding_outcomes import sync_follow_up_outcomes
-from . import net_intake
+from . import lane_units, net_intake
 from .label_requests import ClaimRequest, LabelReconciler, claim_ids
 from .labels import required_labels, trigger_label
 from .nodes import claim_issue, may_auto_take, node_claim_state
@@ -648,6 +648,8 @@ class Syncer:
             latest = await asyncio.to_thread(self.rt.index.latest_for_issue, issue.number)
             if latest is not None and is_active(latest.status):
                 continue
+            if await asyncio.to_thread(lane_units.step_in, self.rt.engine, issue.number) is not None:
+                continue  # #1582: a step of a lane never starts by itself, also with a start label put on by hand
             if node:
                 owner = node_claim_state(issue.labels, node)
                 if owner == "other":

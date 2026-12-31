@@ -105,6 +105,7 @@ export function ticketLook(t: Pick<ResultTicket, 'state' | 'doing'>): TicketLook
   if (t.state === 'merged') return { label: 'Merged', tone: 'ok' }
   if (t.state === 'set_aside') return { label: 'Set aside', tone: 'aside' }
   if (t.state === 'closed') return { label: 'Closed', tone: 'idle' }
+  if (t.doing === 'in_lane') return { label: 'In a lane', tone: 'idle' }
   if (t.doing === 'running') return { label: 'Running', tone: 'active' }
   if (t.doing === 'merging') return { label: 'In the merge line', tone: 'active' }
   if (t.doing === 'merge_failed') return { label: 'Merge failed', tone: 'fail' }

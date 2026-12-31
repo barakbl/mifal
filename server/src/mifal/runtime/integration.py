@@ -254,7 +254,12 @@ def sub_unblocked(engine: Any, index: Any, ticket: int, blocked_by: list[int]) -
     parent = umbrella_of_sub(engine, ticket)
     if parent is None or not blocked_by:
         return False
-    return all(merged_into_branch(index, n, branch_name(parent)) or never_ask.is_set_aside(engine, n) for n in blocked_by)
+    from . import lane_units  # late: it imports this module
+
+    return all(
+        merged_into_branch(index, n, branch_name(parent)) or never_ask.is_set_aside(engine, n) or lane_units.lane_settled(engine, index, parent, n)
+        for n in blocked_by  # #1582: a step counts as done when its lane is merged or set aside
+    )
 
 
 # ------------------------------------------------------------------ the branch
@@ -506,6 +511,12 @@ async def _advance(rt: Runtime, number: int) -> str:
             umbrella_money.pass_(rt, number)  # #1529: the estimates, the overruns and the notes
         except Exception:  # noqa: BLE001 - bookkeeping: the next pass repeats it
             log.warning("umbrella %s: the money pass failed", number, exc_info=True)
+        from . import umbrella_tickets  # late: it imports this module
+
+        try:
+            await umbrella_tickets.close_steps(rt, number, branch)  # #1582: the given tickets of a merged lane close
+        except Exception:  # noqa: BLE001 - bookkeeping: the next pass repeats it
+            log.warning("umbrella %s: closing the steps of a lane failed", number, exc_info=True)
     if phase == "subs":
         phase = await _phase_subs(rt, number, st, branch)
     if phase == "pr":
@@ -546,7 +557,12 @@ async def _open_subs(rt: Runtime, number: int) -> list[int]:
     gh = rt.ports.github
     assert gh is not None
     subs = await asyncio.to_thread(gh.list_sub_issues, number)
-    return [s.number for s in subs if s.state == "open"]
+    held: set[int] = set()
+    if state(rt.engine, number).get("autonomous") is True:
+        from . import lane_units, umbrella_contract  # late: they import this module
+
+        held = lane_units.held_steps(umbrella_contract.read(rt.engine, number))  # #1582: a step has no run, the umbrella does not wait for it
+    return [s.number for s in subs if s.state == "open" and s.number not in held]
 
 
 async def _phase_subs(rt: Runtime, number: int, st: dict[str, Any], branch: str) -> str:

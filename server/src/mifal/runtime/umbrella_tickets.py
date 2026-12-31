@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any
 
 from sqlmodel import Session
@@ -19,10 +20,14 @@ from sqlmodel import Session
 from ..db import IssueRow
 from ..schemas import MoveIssueRequest
 from ..schemas.umbrella_contract import NewTicket
-from . import integration, origin, umbrella_contract
+from . import integration, lane_units, origin, umbrella_contract
 from .ports import GitHubError
 
 log = logging.getLogger("mifal.runtime")
+
+LANE_MARK = lane_units.LANE_MARK
+MAX_LANE_BODY = 60_000  # GitHub refuses a body over 65,536 characters
+_HIDDEN = re.compile(r"<!--\s*mifal:.*?-->", re.S)
 
 
 def ticket_marker(umbrella: int, key: str) -> str:
@@ -76,6 +81,7 @@ def _blocked(rt: Any, umbrella: int, errors: list[str]) -> None:
     except LookupError:
         return
     umbrella_contract.update(rt.engine, umbrella, lambda d: d.__setitem__("blocked", text))
+    _wake(rt)
 
 
 def _create(rt: Any, gh: Any, umbrella: int, nt: NewTicket, labels: list[str], viewer: str | None) -> int:
@@ -117,18 +123,28 @@ async def open_missing(rt: Any, umbrella: int) -> bool:
         _blocked(rt, umbrella, errors)
         return False
     workflow = _workflow(rt, umbrella)
-    if workflow is None and contract.new_tickets:
+    if workflow is None and (contract.new_tickets or contract.lanes):
         _blocked(rt, umbrella, ["the umbrella is on no board yet"])
         return False
     meta = next((m for m in rt.active_workflows() if m.id == workflow), None)
     labels = list(meta.filter_labels) if meta is not None else []
     viewer = await asyncio.to_thread(ticket_ok.cached_viewer, rt)
+    taken = data.get("lanes") if isinstance(data.get("lanes"), dict) else None
+    if contract.lanes and taken is None:  # #1582: which given tickets join a lane is decided once, before the first ticket opens
+        taken = await _decide_taken(rt, gh, umbrella, contract, viewer)
+        if taken is None:
+            return False
+        data = umbrella_contract.read(rt.engine, umbrella)
+        contract = umbrella_contract.contract_of(data) or contract
+    lane_keys = {ln.key for ln in contract.lanes}
     have_subs = {s.number for s in subs}
     opened: dict[str, int] = dict(data.get("opened") or {})
-    for nt in order(contract.new_tickets):
+    for nt in order(lane_units.lane_units(contract, taken)):
         number = opened.get(nt.key)
         if not isinstance(number, int):
             try:
+                if nt.key in lane_keys:
+                    nt = nt.model_copy(update={"text": await _lane_text(rt, gh, umbrella, contract, nt.key, taken or {})})
                 number = await asyncio.to_thread(_create, rt, gh, umbrella, nt, labels, viewer)
             except GitHubError as exc:
                 log.info("umbrella %s: could not open %s: %s", umbrella, nt.key, exc)
@@ -142,6 +158,8 @@ async def open_missing(rt: Any, umbrella: int) -> bool:
         try:
             await _link(rt, gh, umbrella, nt, number, opened, have_subs)
             await _place(rt, umbrella, number, workflow)
+            if nt.key in lane_keys and workflow is not None:
+                await _hold_steps(rt, [x for x in (taken or {}).get(nt.key, []) if isinstance(x, int)], workflow)
         except GitHubError as exc:
             log.info("umbrella %s: could not link #%s: %s", umbrella, number, exc)
             return False
@@ -149,8 +167,16 @@ async def open_missing(rt: Any, umbrella: int) -> bool:
             log.warning("umbrella %s: could not put #%s on the board", umbrella, number, exc_info=True)
             return False
     umbrella_contract.update(rt.engine, umbrella, lambda d: (d.__setitem__("opened_done", True), d.pop("blocked", None)))
+    _wake(rt)
     rt.bus.board()
     return True
+
+
+def _wake(rt: Any) -> None:
+    """The scheduler looks again (what was held in the gap may start now). A stub runtime has no event."""
+    wake = getattr(rt, "_wake", None)
+    if wake is not None:
+        wake.set()
 
 
 async def _link(rt: Any, gh: Any, umbrella: int, nt: NewTicket, number: int, opened: dict[str, int], have_subs: set[int]) -> None:
@@ -189,6 +215,198 @@ async def _place(rt: Any, umbrella: int, number: int, workflow: str | None) -> N
         return
     with origin.acting("owner", "owner"):
         await rt.move_issue(number, MoveIssueRequest(to="ready", workflow=workflow))
+
+
+# ------------------------------------------------------------------ lanes (#1582)
+
+
+def _runs_of(rt: Any, number: int) -> list[Any]:
+    """The runs of an ordinary ticket (not review, verify or umbrella runs), newest first."""
+    try:
+        rows = rt.index.list(str(number))
+    except IndexError:
+        return []
+    return [r for r in rows if r.kind not in ("review", "verify", "umbrella")]
+
+
+def _why_not_taken(rt: Any, number: int, detail: Any, viewer: str | None) -> str | None:
+    """Why a given ticket is not taken into a lane, or None when it is. It goes on by itself when it has a run that started, or is
+    closed; and it is left alone when another author wrote it and the owner never said OK to its text."""
+    from .. import ticket_ok
+
+    with Session(rt.engine) as s:
+        row = s.get(IssueRow, number)
+    if (row is not None and row.state == "closed") or detail.state == "closed":
+        return "it is closed"
+    for run in _runs_of(rt, number):  # every run, not only the latest: an earlier one may have a PR that a newer queued one hides
+        if run.started_at or run.pr is not None:
+            return "it already has a run. It goes on by itself"
+    if ticket_ok.is_other_author(detail.author, viewer) and ticket_ok.get(rt.engine, number) is None:
+        return "it was written by someone else and has no OK from you. It goes on by itself"
+    return None
+
+
+async def _decide_taken(rt: Any, gh: Any, umbrella: int, contract: Any, viewer: str | None) -> dict[str, list[str | int]] | None:
+    """Which steps of each lane are taken, saved once (`lanes`). None when GitHub cannot say yet (the next pass tries again)."""
+    from .. import autonomous
+
+    given = [s for ln in contract.lanes for s in ln.steps if isinstance(s, int)]
+    if given and viewer is None:
+        return None
+    left: dict[int, tuple[str, str]] = {}
+    for ln in contract.lanes:
+        for s in ln.steps:
+            if not isinstance(s, int):
+                continue
+            try:
+                detail = await asyncio.to_thread(gh.get_issue, s)
+            except GitHubError as exc:
+                log.info("umbrella %s: could not read #%s: %s", umbrella, s, exc)
+                return None
+            if (why := _why_not_taken(rt, s, detail, viewer)) is not None:
+                left[s] = (ln.key, why)
+    taken: dict[str, list[str | int]] = {ln.key: [s for s in ln.steps if s not in left] for ln in contract.lanes}
+    got = umbrella_contract.update(rt.engine, umbrella, lambda d: d.setdefault("lanes", taken))
+    if got is taken:  # first to save: say what was left out, once
+        for n, (key, why) in left.items():
+            try:
+                autonomous.log_event(rt, umbrella, "decided", f"#{n} is not taken into lane {key}: {why}", ticket=n)
+            except LookupError:
+                pass
+    return got
+
+
+def _clean_text(text: str) -> str:
+    """A step's text without mifal's hidden markers: one inside the ticket of a lane would turn it into something else."""
+    return _HIDDEN.sub("", text or "").strip()
+
+
+def _fit(texts: list[str], budget: int) -> list[bool]:
+    """Cut the longest texts to a common length so that all fit in `budget` (in place). Returns which were cut."""
+    cut = [False] * len(texts)
+    if sum(len(t) for t in texts) <= budget:
+        return cut
+    lo, hi = 0, max(len(t) for t in texts)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if sum(min(len(t), mid) for t in texts) <= budget:
+            lo = mid
+        else:
+            hi = mid - 1
+    for i, t in enumerate(texts):
+        if len(t) > lo:
+            texts[i], cut[i] = t[:lo].rstrip(), True
+    return cut
+
+
+async def _lane_text(rt: Any, gh: Any, umbrella: int, contract: Any, key: str, taken: dict[str, list[str | int]]) -> str:
+    """The body of a lane's ticket: the steps in order, each with its title and full text, then the files the lane owns."""
+    from .. import ticket_ok
+
+    lane = next(ln for ln in contract.lanes if ln.key == key)
+    rows = {r.key: r for r in contract.new_tickets}
+    steps = [s for s in (taken.get(key) or []) if s in lane.steps]
+    titles: list[str] = []
+    texts: list[str] = []
+    where: list[str] = []
+    for s in steps:
+        if isinstance(s, str):
+            row = rows[s]
+            titles.append(row.title)
+            texts.append(_clean_text(row.text))
+            where.append(f"the contract file `{umbrella_contract.contract_path(umbrella)}`")
+        else:
+            detail = ticket_ok.pinned(rt.engine, await asyncio.to_thread(gh.get_issue, s))
+            titles.append(f"{detail.title} (#{s})")
+            texts.append(_clean_text(detail.body or ""))
+            where.append(f"#{s}")
+    owns = "\n".join(f"- `{p}`" for p in lane.owns)
+    head = (
+        f"{LANE_MARK}\nThis ticket is one lane of the autonomous umbrella #{umbrella}: {len(steps)} step{'s' if len(steps) != 1 else ''} "
+        "that change the same files, built one after the other in this one ticket, in the order below.\n\n"
+    )
+    tail = f"\n\n## Files this lane owns\n\n{owns}"
+    fixed = len(head) + len(tail) + sum(len(f"## Step {i} of {len(steps)}: {t}\n\n\n\n") + 120 for i, t in enumerate(titles, 1)) + 2000
+    cut = _fit(texts, max(MAX_LANE_BODY - fixed, 1000))
+    parts = []
+    for i, (title, text, was_cut) in enumerate(zip(titles, texts, cut), 1):
+        more = f"\n\n[Cut here: the rest is in {where[i - 1]}.]" if was_cut else ""
+        parts.append(f"## Step {i} of {len(steps)}: {title}\n\n{text}{more}")
+    return head + "\n\n".join(parts) + tail
+
+
+async def _hold_steps(rt: Any, steps: list[int], workflow: str) -> None:
+    """A given ticket that is a step goes to the Backlog (its queued run, which never started, is cancelled): the lane's ticket
+    builds it. Safe to repeat."""
+    for n in steps:
+        with Session(rt.engine) as s:
+            row = s.get(IssueRow, n)
+        if row is not None and row.state == "closed":
+            continue
+        await rt.claim_issue(n, workflow)
+
+
+def lane_done(rt: Any, lane: int, branch: str) -> bool:
+    """The lane's ticket is in the shared branch, or it was closed after a run that succeeded ("nothing to change")."""
+    if integration.merged_into_branch(rt.index, lane, branch):
+        return True
+    with Session(rt.engine) as s:
+        row = s.get(IssueRow, lane)
+    if row is None or row.state != "closed":
+        return False
+    try:
+        latest = rt.index.latest_for_issue(lane)
+    except IndexError:
+        return False
+    return latest is not None and latest.status == "succeeded"
+
+
+async def close_steps(rt: Any, umbrella: int, branch: str) -> None:
+    """The given tickets of a lane close, each with one comment that names the lane, once the lane is done. A lane that was set
+    aside, or closed by a person with no run that succeeded, leaves them open. Safe to repeat."""
+    gh = rt.ports.github
+    data = umbrella_contract.read(rt.engine, umbrella)
+    saved, opened = data.get("lanes"), data.get("opened")
+    if gh is None or not isinstance(saved, dict) or not isinstance(opened, dict):
+        return
+    closed = {x for x in data.get("closed_steps", []) if isinstance(x, int)} if isinstance(data.get("closed_steps"), list) else set()
+    done = False
+    for key, steps in saved.items():
+        lane = opened.get(key)
+        if not isinstance(lane, int) or not isinstance(steps, list) or not lane_done(rt, lane, branch):
+            continue
+        for n in (x for x in steps if isinstance(x, int) and x not in closed):  # a step a person reopened is not closed again
+            with Session(rt.engine) as s:
+                row = s.get(IssueRow, n)
+            if row is not None and row.state == "closed":
+                continue
+            try:
+                detail = await asyncio.to_thread(gh.get_issue, n)
+                if detail.state != "closed":
+                    marker = lane_step_marker(umbrella, n)
+                    # a comment that is there already (the close failed after it): close without a second one
+                    said = any(marker in (c.body or "") for c in detail.comments)
+                    comment = None if said else (f"{marker}\nBuilt by lane #{lane} of the autonomous umbrella #{umbrella}, "
+                                                 f"which is merged into `{branch}`. Closing this ticket.")
+                    async with rt.issue_guard(n):
+                        await asyncio.to_thread(gh.close_issue, n, comment, "completed")
+            except GitHubError as exc:
+                log.info("umbrella %s: could not close #%s of lane #%s: %s", umbrella, n, lane, exc)
+                continue
+            umbrella_contract.update(rt.engine, umbrella, lambda d, n=n: d.setdefault("closed_steps", []).append(n) if n not in d.get("closed_steps", []) else None)
+            with Session(rt.engine) as s:
+                row = s.get(IssueRow, n)
+                if row is not None:
+                    row.state = "closed"
+                    s.add(row)
+                    s.commit()
+            done = True
+    if done:
+        rt.bus.board()
+
+
+def lane_step_marker(umbrella: int, ticket: int) -> str:
+    return f"<!-- mifal:lane-step {umbrella} {ticket} -->"
 
 
 async def open_plain(rt: Any, umbrella: int, marker: str, title: str, body: str) -> int:

@@ -102,7 +102,7 @@ export function useBoardActions(workflow: string, askReplace?: (facts: ReplaceFa
           if (col && was === col.id) toast.error(`#${n} is no longer in the line. Nothing was moved.`)
           else toast.error(`#${n} changed${col ? ` (now ${col.title})` : ''}. Nothing was moved.`)
           void qc.invalidateQueries({ queryKey: key })
-        } else if (reason === 'run_active' || reason === 'not_in_ready' || reason === 'not_failed' || reason === 'in_turn' || reason === 'above_turn' || reason === 'above_base' || reason === 'below_stacked') {
+        } else if (reason === 'run_active' || reason === 'not_in_ready' || reason === 'not_failed' || reason === 'in_lane' || reason === 'in_turn' || reason === 'above_turn' || reason === 'above_base' || reason === 'below_stacked') {
           toast.error(e instanceof Error ? e.message : failTitle)
           void qc.invalidateQueries({ queryKey: key })
         } else if (reason === 'workflow_inactive') {

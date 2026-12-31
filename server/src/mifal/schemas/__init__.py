@@ -8,6 +8,7 @@ at the same place.
 from .ticket_ok import WrittenBy as WrittenBy
 from .autonomous import AutonomousStart as AutonomousStart
 from .board import CardAutonomous as CardAutonomous
+from .board import CardLane as CardLane
 from .autonomous import StartChecks as StartChecks
 from .autonomous import AutonomousStartRequest as AutonomousStartRequest
 from .autonomous import CheckId as CheckId

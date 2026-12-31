@@ -9,7 +9,7 @@ from typing import Any
 from sqlmodel import Session, col, select
 
 from ..db import IssueRow, RunRow
-from . import integration, never_ask, umbrella_contract, umbrella_gate, umbrella_money
+from . import integration, lane_units, never_ask, umbrella_contract, umbrella_gate, umbrella_money
 from .states import is_active
 
 
@@ -152,7 +152,8 @@ def now_text(rt: Any, number: int, st: dict[str, Any], gate: dict[str, Any], bra
             return f"Gate, round {rnd}: fixing a conflict with the base branch"
         return f"Gate, round {rnd or 1}: checking everything" if phase == "checks" else "Opening the final PR"
     contract = st.get("contract_ticket")
-    subs = integration.sub_numbers(rt.engine, number)
+    steps = lane_units.held_steps(umbrella_contract.read(rt.engine, number))  # #1582: a step has no run; its lane's ticket does
+    subs = [n for n in integration.sub_numbers(rt.engine, number) if n not in steps]
     if contract and umbrella_contract.contract_of(umbrella_contract.read(rt.engine, number)) is None:
         return "Contract: writing what must be true at the end"
     running = sum(1 for n in subs if doing(rt, n, integration.merged_into_branch(rt.index, n, branch))[0] == "running")

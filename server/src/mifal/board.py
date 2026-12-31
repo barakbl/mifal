@@ -41,6 +41,7 @@ from .schemas import (
     CardReview,
     CardSuggestion,
     CardAutonomous,
+    CardLane,
     CardRun,
     CardSandbox,
     CardVerify,
@@ -119,12 +120,13 @@ def _stack_state(issue: IssueRow, run: RunRow | None, open_blocked: bool) -> str
 
 def build_sub_tickets(
     issues: list[IssueRow], latest: dict[int, RunRow], umbrella: int, runtime: BoardRuntime | None = None,
-    branch: str | None = None,
+    branch: str | None = None, lanes: dict[int, Any] | None = None,
 ) -> list[SubTicket]:
     """The umbrella's sub-tickets in issue-number order, with their stack state (docs/workflows.md, "Stack UI").
 
     `latest` maps an issue number to its latest run row. The stack hold's reason is read from run.json, for held runs only.
-    `branch`: the umbrella's integration branch (run as one); an open sub-ticket whose PR merged into it is `in_branch`."""
+    `branch`: the umbrella's integration branch (run as one); an open sub-ticket whose PR merged into it is `in_branch`.
+    `lanes` (#1582): the tickets that are steps of a lane; an open one is `in_lane`."""
     out: list[SubTicket] = []
     siblings = {i.number for i in issues if i.parent == umbrella}
     for issue in sorted((i for i in issues if i.parent == umbrella), key=lambda i: i.number):
@@ -140,6 +142,8 @@ def build_sub_tickets(
         if (branch and stack_state == "ready_to_merge" and issue.state == "open" and run is not None
                 and run.pr_state == "merged" and runtime is not None and _base_branch(runtime, run) == branch):
             stack_state = "in_branch"  # merged into the umbrella's branch: nothing is left for it to do
+        if lanes and issue.number in lanes and issue.state == "open":
+            stack_state = "in_lane"
         out.append(SubTicket(
             number=issue.number, title=issue.title, url=issue.url, state=issue.state,  # type: ignore[arg-type]
             stack_state=stack_state,  # type: ignore[arg-type]
@@ -147,6 +151,17 @@ def build_sub_tickets(
             run_seq=run.seq if run is not None else None, pr=run.pr_number if run is not None else None,
             stack_hold=hold,
         ))
+    return out
+
+
+def _lane_steps(engine: Engine, integrated: dict[int, dict[str, Any]]) -> dict[int, Any]:
+    """The given tickets that are steps of a lane in an autonomous umbrella that is not done (#1582)."""
+    from .runtime import lane_units, umbrella_contract
+
+    out: dict[int, Any] = {}
+    for n, st in integrated.items():
+        if st.get("autonomous") is True and st.get("phase") != "done":
+            out.update(lane_units.steps_of(umbrella_contract.read(engine, n)))
     return out
 
 
@@ -756,6 +771,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     stack_setting = load_settings(project).stack_umbrellas
     tracking_column = flow[0].id if flow else "ready"
     integrated = _integrated_states(engine) if umbrellas_on else {}
+    lane_steps = _lane_steps(engine, integrated)
     cards: list[BoardCard] = []
     ready_since: dict[int, datetime | None] = {}
     overlap_of: dict[int, set[int]] = {}  # issue #206: the tickets each live run's plan overlaps
@@ -818,6 +834,11 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             else:
                 continue
 
+        step = lane_steps.get(issue.number)
+        if step is not None:  # #1582: a step of a lane never runs; it waits in Backlog (a closed one has no card)
+            if issue.state != "open":
+                continue
+            column_id = "backlog"
         card_state = merge_state.get(issue.number) if mine else None
         card_stage = stages.get(issue.number) if mine else None
         if _stale_merge(card_stage, card_state, row):  # a newer run exists: the PR of the old run is not this card's
@@ -861,6 +882,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         subs = build_sub_tickets(
             issues, latest, issue.number, runtime,
             str(integrated[issue.number].get("branch") or integration_branch(issue.number)) if issue.number in integrated else None,
+            lane_steps,
         ) if is_umbrella else []
         ready_since[issue.number] = issue.ready_since
         run_stack = _card_run(row, record, column_by_id[column_id], graph) if row is not None else None
@@ -913,6 +935,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 model_override=issue.model_override,
                 effort_override=issue.effort_override,
                 umbrella=umbrellas_on and issue.umbrella,
+                lane=CardLane(ticket=step.ticket, step=step.n, steps=step.of) if step is not None and step.ticket is not None and step.n else None,
                 tracking=tracking,
                 sub_done=issue.sub_done if umbrellas_on else 0,
                 sub_total=issue.sub_total if umbrellas_on else 0,
@@ -1080,7 +1103,7 @@ def _flag_final_pr(cards: list[BoardCard], integrated: dict[int, dict[str, Any]]
     for card in cards:
         if card.umbrella_mode != "integrated" or not card.umbrella or not card.tracking:
             continue
-        subs = [t for t in card.sub_tickets if t.stack_state != "closed_not_planned"]
+        subs = [t for t in card.sub_tickets if t.stack_state not in ("closed_not_planned", "in_lane")]
         card.branch_total = len(subs)
         card.branch_done = sum(1 for t in subs if t.stack_state in ("in_branch", "merged"))
         st = integrated.get(card.number, {})

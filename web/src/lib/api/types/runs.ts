@@ -275,7 +275,7 @@ export interface StackHold {
 /** stacked umbrellas: the state chip of one sub-ticket */
 export type StackState =
   | 'queued' | 'waiting_blocker' | 'waiting_slot' | 'coding' | 'in_review' | 'restacking' | 'ready_to_merge' | 'in_branch' | 'merged'
-  | 'paused' | 'closed_not_planned'
+  | 'paused' | 'closed_not_planned' | 'in_lane'
 /** one sub-ticket of an umbrella; `blocked_by` are its sibling blockers (the first is its parent in the stack tree) */
 export interface SubTicket {
   number: number

@@ -136,3 +136,36 @@ describe('an autonomous umbrella (#1535)', () => {
     expect(screen.queryByTestId('autonomous-951')).toBeNull()
   })
 })
+
+describe.each([['360 px phone', true], ['desktop', false]])('a step of a lane (#1582), %s', (_name, mobile) => {
+  beforeEach(() => { vi.mocked(useIsMobile).mockReturnValue(mobile) })
+
+  function renderStep(c: BoardCard, openIssue = vi.fn()) {
+    const ctx = { workflow: 'default', repo: 'acme/widgets', columns: new Map(), actions: {}, openCard: vi.fn(), openRun: vi.fn(), openIssue, dnd: false, merge: true, runAction: vi.fn() } as unknown as BoardCtxValue
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider>
+          <MemoryRouter>
+            <BoardCtx.Provider value={ctx}>
+              <IssueCardView card={c} column={column('backlog', 'Backlog', 'backlog')} />
+            </BoardCtx.Provider>
+          </MemoryRouter>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    )
+    return openIssue
+  }
+
+  it('says "Step 2 of lane #123" and the number opens the ticket of the lane', async () => {
+    const open = renderStep(card(72, 'backlog', { lane: { ticket: 123, step: 2, steps: 3 } }))
+    expect(screen.getByTestId('lane-72')).toHaveTextContent('Step 2 of lane #123')
+    await userEvent.click(screen.getByTestId('lane-open'))
+    expect(open).toHaveBeenCalledWith(123)
+    expect(screen.getByTestId('lane-open').className).toContain('max-md:min-h-11')
+  })
+
+  it('a ticket that is no step has no such line', () => {
+    renderStep(card(73, 'backlog', { lane: null }))
+    expect(screen.queryByTestId('lane-73')).toBeNull()
+  })
+})
