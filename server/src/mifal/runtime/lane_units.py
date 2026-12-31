@@ -180,11 +180,12 @@ def refusal(ticket: int, step: Step) -> str:
 
 
 def lane_settled(engine: Any, index: Any, umbrella: int, ticket: int) -> bool:
-    """`ticket` is a step whose lane is merged into the shared branch or set aside: what waits for it goes on."""
-    from . import integration, never_ask, umbrella_contract
+    """`ticket` is a step whose lane is merged into the shared branch: what waits for it goes on. A lane that was set aside does not
+    count (#1584): what waits for it stays on hold, because its base is missing."""
+    from . import integration, umbrella_contract
 
     step = steps_of(umbrella_contract.read(engine, umbrella)).get(ticket)
     if step is None or step.ticket is None:
         return False
     branch = str(integration.state(engine, umbrella).get("branch") or integration.branch_name(umbrella))
-    return integration.merged_into_branch(index, step.ticket, branch) or never_ask.is_set_aside(engine, step.ticket)
+    return integration.merged_into_branch(index, step.ticket, branch)

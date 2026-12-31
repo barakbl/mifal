@@ -8,9 +8,10 @@ from pydantic import BaseModel, Field
 
 class StackHold(BaseModel):
     """Why a run is held (it ends `waiting`, no failed label). `kind` `stack`: the blocker (the ticket the stack broke
-    at) failed. `kind` `inspector`: the umbrella inspector's pause, approved by the owner (docs/manager.md)."""
+    at) failed. `kind` `inspector`: the umbrella inspector's pause, approved by the owner (docs/manager.md). `kind` `lane`: a lane of
+    an autonomous umbrella waits for another lane that changes the same file; `blocker` is that lane's ticket (#1584)."""
 
-    kind: Literal["stack", "inspector"] = "stack"
+    kind: Literal["stack", "inspector", "lane"] = "stack"
     blocker: int = 0
     reason: str
     since: str
@@ -22,6 +23,8 @@ class StackHold(BaseModel):
         """What the card and the merge line say about the hold."""
         if self.kind == "inspector":
             return f"Paused by the umbrella inspector: {self.reason}"
+        if self.kind == "lane":
+            return self.reason
         return f"{self.reason}: the stack is paused."
 
 

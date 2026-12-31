@@ -39,7 +39,7 @@ from ..schemas import BlockerRef, FeedbackRef, RunRecord, StackHold
 from .executor import HOLD_REASONS
 from ..settings import load_settings
 from .check_slots import check_env, check_slot, slots_dir
-from . import origin, port_blocks
+from . import integration, lane_waits, origin, port_blocks
 from .paths import issue_branch
 from .ports import GitError, GitHubError
 from .runindex import append_event, end_wait, now_iso, save_record
@@ -351,6 +351,7 @@ class Stacker:
             try:
                 await self._pause_failed()
                 await self._resume_healed()
+                await self._resume_lanes()
                 for rec in self.stacked_runs():
                     await self._tend(rec)
                 await self._scan_carried()
@@ -1148,6 +1149,20 @@ class Stacker:
             if rec.stack_hold is not None and rec.stack_hold.kind == "stack" and self._healthy(rec.stack_hold.blocker):
                 await self._resume(rec)
 
+    async def _resume_lanes(self) -> None:
+        """#1584: a lane that paused for another lane goes on when every lane it waits for is merged (or closed). It takes the
+        shared branch in first (`umbrella_lanes.take_in`), which also clears its entry. A run that is still ending, an umbrella that
+        is on hold and a lane that waits for a lane that failed stay as they are."""
+        rt = self.rt
+        for umbrella, ticket in lane_waits.finished_waits(rt.engine, rt.index):
+            rec = rt.index.latest_for_issue(ticket)
+            if (
+                rec is None or rec.stack_hold is None or rec.stack_hold.kind != "lane" or (rec.ticket, rec.seq) in rt._run_tasks
+                or integration.on_hold(rt.engine, umbrella)
+            ):
+                continue
+            await self._resume(rec, f"Lane #{rec.stack_hold.blocker} is merged: takes in the shared branch and goes on")
+
     async def _resume(self, rec: RunRecord, why: str | None = None) -> None:
         """Clear the hold. A run that was stopped in the middle (`waiting`, no review) continues as a resumed run."""
         rt = self.rt
@@ -1173,7 +1188,7 @@ class Stacker:
                     rt.create_run("issue", fresh.ticket, detail, resume=fresh, started_action="resume")
         except ValueError as exc:  # stopped between two steps: nothing to resume from
             log.warning("stack: could not resume #%s: %s", fresh.ticket, exc)
-            if hold is not None and hold.kind == "inspector":  # the pause was the owner's: start the run again, do not fail it
+            if hold is not None and hold.kind in ("inspector", "lane"):  # the pause was not a failure: start the run again, do not fail it
                 try:
                     with origin.acting("stack", "stack"):
                         await rt.retry_issue(int(fresh.ticket), "scratch", ask_replace=False)

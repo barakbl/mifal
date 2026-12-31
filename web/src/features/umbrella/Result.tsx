@@ -219,12 +219,23 @@ export function Result({ n, result, chosen, onToggle }: { n: number; result: Umb
         ))}
       </Part>
 
-      <Part title="Set aside" count={result.set_aside.length} hint="These failed twice. Nothing waits for them." testId="part-aside">
+      <Part
+        title="Set aside" count={result.set_aside.length} testId="part-aside"
+        hint={result.not_built.length > 0 ? 'These failed twice. Tickets that wait for them were not built.' : 'These failed twice. Nothing waits for them.'}>
         {result.set_aside.map((a) => (
           <Row key={a.ticket} id={`aside:${a.ticket}`} chosen={chosen.has(`aside:${a.ticket}`)}
             actions={<Choice id={`aside:${a.ticket}`} label="Try again" chosen={chosen.has(`aside:${a.ticket}`)} onToggle={onToggle} />}>
             <p><span className="font-medium">#{a.ticket}</span> {result.tickets.find((t) => t.number === a.ticket)?.title}</p>
             {a.reason && <p className="text-xs text-muted-foreground">{a.reason}</p>}
+          </Row>
+        ))}
+      </Part>
+
+      <Part title="Not built" count={result.not_built.length} hint="These wait for a lane that was set aside, so they did not start. Trying that lane again releases them." testId="part-not-built">
+        {result.not_built.map((n) => (
+          <Row key={n.ticket} id={`not-built:${n.ticket}`} actions={null}>
+            <p><span className="font-medium">#{n.ticket}</span> {result.tickets.find((t) => t.number === n.ticket)?.title}</p>
+            <p className="text-xs text-muted-foreground">{n.reason}</p>
           </Row>
         ))}
       </Part>

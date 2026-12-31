@@ -38,7 +38,7 @@ log = logging.getLogger("mifal.runtime")
 
 TOGGLE = "mifal-1522-autonomous-umbrella"
 KEY_PREFIX = "autonomous_start:"
-KINDS = ("start", "decided", "set_aside", "contract", "estimate", "gate", "limit")
+KINDS = ("start", "decided", "set_aside", "contract", "estimate", "gate", "limit", "lane")
 
 
 class StartError(Exception):

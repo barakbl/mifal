@@ -223,6 +223,23 @@ describe('cards', () => {
   })
 })
 
+describe('a lane that waits for another lane (#1584)', () => {
+  const hold = { kind: 'lane' as const, blocker: 124, reason: 'Waits for lane #124: both change web/src/post.css', since: '2026-12-30T12:00:00Z', umbrella: 10 }
+
+  it('shows the reason in one line on its own card, with no button', () => {
+    renderCard(card(125, 'node:coder', { run: run({ ticket: '125', stack_hold: hold }) }))
+    expect(screen.getByTestId('lane-hold-text')).toHaveTextContent('Waits for lane #124: both change web/src/post.css')
+    expect(screen.queryByTestId('stack-paused')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('inspector-hold-text')).not.toBeInTheDocument()
+    expect(within(screen.getByTestId('lane-hold-125')).queryByRole('button')).toBeNull()
+  })
+
+  it('offers no Retry, Unstack or Cancel on the umbrella card: there is nothing to retry', () => {
+    renderCard(umbrellaCard({ sub_tickets: [subTicket(11, 'paused', { stack_hold: hold })], stack_hold: hold }))
+    expect(screen.queryByTestId('stack-paused')).not.toBeInTheDocument()
+  })
+})
+
 describe('a step of a lane (#1582)', () => {
   it('has the chip "In a lane" in the stack of the umbrella', () => {
     renderWithProviders(<StackTree subTickets={[subTicket(72, 'in_lane'), subTicket(123, 'coding')]} onOpen={vi.fn()} />)

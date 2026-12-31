@@ -306,15 +306,17 @@ def test_a_close_that_failed_after_its_comment_closes_without_a_second_comment(t
     asyncio.run(main())
 
 
-def test_a_lane_that_is_set_aside_leaves_its_step_open_and_what_waits_behind_it_goes_on(tmp_path, monkeypatch):
+def test_a_lane_that_is_set_aside_leaves_its_step_open_and_what_waits_behind_it_stays_on_hold(tmp_path, monkeypatch):
+    """#1584: the base of what waits for a lane that failed is missing, so it does not go on (it did, before this ticket)."""
     async def main():
         h, out, a, data = await opened_scenario(tmp_path, monkeypatch)
-        l1, t3 = data["opened"]["L1"], data["opened"]["T3"]
+        l1, l2, t3 = data["opened"]["L1"], data["opened"]["L2"], data["opened"]["T3"]
         assert integration.sub_unblocked(h.engine, h.rt.index, t3, [a]) is False
         monkeypatch.setattr(never_ask, "is_set_aside", lambda engine, n: n == l1)
         await ut.close_steps(h.rt, out.umbrella, out.branch)
         assert h.gh.get_issue(a).state == "open" and lane_units.step_in(h.engine, a) is not None
-        assert integration.sub_unblocked(h.engine, h.rt.index, t3, [a]) is True
+        assert integration.sub_unblocked(h.engine, h.rt.index, t3, [a]) is False  # its step is not built
+        assert integration.sub_unblocked(h.engine, h.rt.index, l2, [l1]) is False  # nor is the lane that waits for the lane
         await h.rt.stop()
 
     asyncio.run(main())

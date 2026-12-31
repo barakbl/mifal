@@ -16,7 +16,7 @@ const base: UmbrellaResult = {
   can_approve: false, approve_blocked: 'it is not your turn', spent_usd: 28.3, expected_usd: 61, limit_usd: 150,
   promises: { total: 43, met: 12, built: 19, person: 2, unchecked: 0, checked_at: 'the start' },
   started_at: '2026-12-27T08:00:00+00:00', ended_at: null, pr: null, pr_url: null,
-  not_met: [], person: [], problems: [], contract_changes: [], decided: [], set_aside: [], base_red: [], tickets,
+  not_met: [], person: [], problems: [], contract_changes: [], decided: [], set_aside: [], not_built: [], base_red: [], tickets,
   remarks: [], remarks_nice: 0, review_seq: null, last_check: null,
 }
 
