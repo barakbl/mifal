@@ -462,6 +462,7 @@ async def take_in(ex: "RunExecutor", step: "StepRecord", lane: Lane, ctx: "Brief
         last, _ = await call(c, 0)
         sessions = 1
         await ex._require_conflicts_resolved(step)  # noqa: SLF001
+        await ex.contract_before_commit()  # #1527: the session that resolves the merge cannot change the contract files either
         await ex._git(git.commit_all, ex.worktree, f"mifal(#{number}): Merge {base} into the lane")  # noqa: SLF001
     r.base_sha = main_sha  # the diff of the run starts at the new base: the other lane's change is not this lane's
     ex._diff_snap = None  # noqa: SLF001

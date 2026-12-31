@@ -151,6 +151,33 @@ def test_the_clash_in_the_last_step_pauses_too_and_a_merge_conflict_is_resolved_
     asyncio.run(main())
 
 
+def test_the_session_that_resolves_a_merge_conflict_cannot_change_a_locked_test(tmp_path):
+    async def main():
+        resolve = {"match": {"role": "coder", "prompt_has": "Merge main and resolve the conflicts"}, "text": "Resolved.\n\nDone.",
+                   "edits": [{"path": "web/a/base.txt", "content": "A line\nB line\n"}, {"path": "tests/locked.txt", "content": "weakened\n"}]}
+        rules = [resolve, edit("A1", "web/a/base.txt", "A line\n"), edit("B1", "web/a/base.txt", "B line\n")]
+        lanes = {"A": ([step("A1")], OWNS_A), "B": ([step("B1")], OWNS_B)}
+        h, out, n = await scenario(tmp_path, lanes, rules, base={"web/a/base.txt": "base\n", "tests/locked.txt": "locked\n"})
+        a, b = n["A"], n["B"]
+        locked = {"tests/locked.txt": {"hash": uc._sha("locked\n"), "text": "locked\n"}}  # noqa: SLF001
+        uc.update(h.engine, out.umbrella, lambda d: d["lock"].__setitem__("files", locked))
+        await h.run_to_idle()
+        assert status_of(h, b) == "waiting"
+        merge_into(h, clone_of(h), out.branch, a)
+        await h.rt.stack.tick()
+        await h.run_to_idle()
+        assert status_of(h, b) == "succeeded", h.record(b).error
+        assert sum(1 for node, p, _ in h.agents.prompts_seen if node == "Coder" and "Merge main and resolve the conflicts" in p) == 1
+        assert sh("git", "show", f"mifal/issue-{b}:web/a/base.txt", cwd=h.root) == "A line\nB line"  # the resolution is kept
+        assert sh("git", "show", f"mifal/issue-{b}:tests/locked.txt", cwd=h.root) == "locked"  # the locked test is not
+        merge = sh("git", "log", "-1", "--format=%H", "--grep", "Merge .* into the lane", f"mifal/issue-{b}", cwd=h.root)
+        assert merge, "the resolution is a commit of its own"
+        assert sh("git", "show", f"{merge}:tests/locked.txt", cwd=h.root) == "locked"  # not even in the commit of the resolution
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_two_lanes_that_change_each_others_files_do_not_both_wait(tmp_path):
     async def main():
         rules = [edit("A1", "api/from-a.txt"), edit("B1", "web/a/from-b.txt")]
@@ -246,13 +273,19 @@ def fails_lane(key: str) -> dict[str, Any]:
     return {"match": {"role": "coder", "prompt_has": f"BUILD-{key}"}, "error": "the Coder crashed"}
 
 
+# The deadline of a wait that polls (it ends the moment the condition holds). This test runs three lane runs and the gate's second try of
+# the failed lane; with random delays before every database statement (`-p chaos`) that takes minutes, not seconds.
+SLOW = 240.0
+
+
+@pytest.mark.timeout(600)
 def test_a_lane_that_fails_holds_only_what_waits_for_it_and_the_final_check_still_runs(tmp_path):
     async def main():
         rules = [fails_lane("A1"), edit("B1", "api/b.txt"), edit("C1", "docs/c.txt")]
         lanes = {"A": ([step("A1")], OWNS_A), "B": ([step("B1")], OWNS_B), "C": ([step("C1")], "- `docs/**`")}
         h, out, n = await scenario(tmp_path, lanes, rules, after={"B": "A"})
         a, b, c = n["A"], n["B"], n["C"]
-        await until(h, lambda: status_of(h, a) == "cancelled" and status_of(h, c) == "succeeded")
+        await until(h, lambda: status_of(h, a) == "cancelled" and status_of(h, c) == "succeeded", SLOW)
         assert never_ask.is_set_aside(h.engine, a)
         assert status_of(h, b) == "queued" and h.record(b).started_at is None  # the lane that waits for it did not start
         assert seqs(h, b) == [1] and coder_prompts(h, "B1") == []
@@ -260,7 +293,7 @@ def test_a_lane_that_fails_holds_only_what_waits_for_it_and_the_final_check_stil
         assert integration.sub_unblocked(h.engine, h.rt.index, b, [a]) is False
         # the third lane merges: only a lane that failed and what waits for it are left, and the umbrella goes to its final check
         merge_into(h, clone_of(h), out.branch, c)
-        await advance_to(h, out.umbrella, "your_turn")
+        await advance_to(h, out.umbrella, "your_turn", SLOW)
         final = h.gh.find_pr(out.branch)
         assert f"Closes #{c}" in final.body and f"Closes #{b}" not in final.body
         assert f"- #{b}: waits for lane #{a}" in final.body and "## Not built" in final.body
