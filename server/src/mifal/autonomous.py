@@ -308,7 +308,7 @@ def _contract_body(goal: str, tickets: list[int], umbrella: int) -> str:
         "8. **Shared helpers come first.** When two or more lanes need the same helper (dates, pictures, an API client), put it in "
         "one small ticket in no lane, and make those lanes `blocked_by` it. Name the helper in each lane's `helpers:` list, so the "
         "lane uses it and does not write its own.\n"
-        "9. **Built files.** List in `built:` the files a build makes (`web/dist/**`, a lockfile the build writes). No lane and no "
+        "9. **Built files.** List in `built:` the files a build makes (`web/dist/**`). A dependency lockfile never goes in `built`: a lane that adds a dependency must commit it. No lane and no "
         "work ticket commits them: mifal builds once on the shared branch at the final check. Never list source files.\n\n"
         "```yaml\nnew_tickets:\n  - key: T1\n    title: Move a note to another folder\n    text: What it must do, in a few lines\n"
         "    blocked_by: []\n    promises: [C1]\n    estimate_usd: 8\n    why: touches the store and the UI\n"

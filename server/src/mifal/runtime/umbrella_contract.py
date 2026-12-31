@@ -1045,7 +1045,7 @@ LANE_QUESTIONS = (
     "- Two or more lanes need the same helper (dates, pictures, an API client) and it is not a small ticket of its own that "
     "those lanes are `blocked_by` and name in `helpers`.",
     "- A lane is clearly over 1,000 changed lines.",
-    "- A source file is listed in `built` (only files a build makes belong there).",
+    "- A source file is listed in `built` (only files a build makes belong there), or a dependency lockfile (it is never built output).",
 )
 
 

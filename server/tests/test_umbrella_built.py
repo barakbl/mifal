@@ -73,6 +73,27 @@ def test_changed_added_and_deleted_built_files_go_back_and_the_rest_is_kept_also
     asyncio.run(main())
 
 
+def test_a_renamed_built_file_goes_back_to_its_old_name(tmp_path, monkeypatch):
+    async def main():
+        h, out, t, _ = await gate_ready(tmp_path, monkeypatch, test=GREEN)
+        lock_built(h, out.umbrella, ["dist/**"])
+        body = "".join(f"line {i}\n" for i in range(30))
+        push_file(h, out, "dist/index-abc.js", body)
+        wt = work_tree(h, out, "w2")
+        git(wt, *ME, "mv", "dist/index-abc.js", "dist/index-def.js")
+        (wt / "dist/index-def.js").write_text(body + "extra\n")
+        git(wt, *ME, "add", "-A")
+        git(wt, *ME, "commit", "-q", "-m", "renamed by the agent")
+        back = uc.put_built_back(h.engine, h.rt.index, h.rt.ports.git, t, wt)
+        assert sorted(back) == ["dist/index-abc.js", "dist/index-def.js"]
+        assert (wt / "dist/index-abc.js").read_text() == body and not (wt / "dist/index-def.js").exists()
+        h.rt.ports.git.commit_all(wt, "step")
+        assert git(wt, "diff", "--name-only", f"origin/{out.branch}") == ""
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_during_a_merge_built_files_go_back_to_the_branch_being_merged_in(tmp_path, monkeypatch):
     async def main():
         h, out, t, _ = await gate_ready(tmp_path, monkeypatch, test=GREEN)

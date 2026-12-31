@@ -672,7 +672,7 @@ class GitCli:
 
     def _changed_now(self, worktree: Path, ref: str) -> list[str]:
         """Tracked files that differ from `ref` (also deleted ones), and untracked files that are not ignored."""
-        tracked = self._run(["diff", "--name-only", "-z", ref], cwd=worktree, check=False).stdout
+        tracked = self._run(["diff", "--name-only", "--no-renames", "-z", ref], cwd=worktree, check=False).stdout
         new = self._run(["ls-files", "--others", "--exclude-standard", "-z"], cwd=worktree).stdout
         return sorted({f for f in (tracked + "\0" + new).split("\0") if f})
 
