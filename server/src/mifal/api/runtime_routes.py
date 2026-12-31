@@ -368,7 +368,8 @@ def _fill_umbrella(detail: IssueDetail, runtime: Any, engine: Engine, project: P
     detail.umbrella, detail.parent, detail.no_stack = row.umbrella, row.parent, row.no_stack
     if row.umbrella:
         detail.stack_enabled = settings.stack_umbrellas and not row.no_stack
-        detail.sub_tickets = board_mod.build_sub_tickets(issues, latest, row.number, runtime)
+        integrated = board_mod._integrated_states(engine)  # noqa: SLF001
+        detail.sub_tickets = board_mod.build_sub_tickets(issues, latest, row.number, runtime, None, board_mod._lane_steps(engine, integrated))  # noqa: SLF001
 
 
 def issue_error_response(exc: Exception, number: int) -> HTTPException | ApiError | None:

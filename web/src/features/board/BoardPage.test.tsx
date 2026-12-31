@@ -289,6 +289,19 @@ describe('BoardPage', () => {
     spy.mockRestore()
   })
 
+  it('#1582: a step of a lane that is refused shows the server message and refetches', async () => {
+    const { HttpError } = await import('@/lib/api/client')
+    const { toast } = await import('sonner')
+    const spy = vi.spyOn(toast, 'error').mockImplementation(() => 1)
+    const msg = '#1 is step 2 of lane #123, which builds it. It does not run by itself.'
+    m.moveIssue.mockRejectedValue(new HttpError(409, msg, { detail: msg, reason: 'in_lane', code: 'in_lane' }))
+    setup(makeBoard())
+    await userEvent.click(await screen.findByTestId('card-menu-1'))
+    await userEvent.click(await screen.findByTestId('action-send_ready'))
+    await waitFor(() => expect(spy).toHaveBeenCalledWith(msg))
+    spy.mockRestore()
+  })
+
   it('Rerun reviews asks first with the estimated cost, then reruns', async () => {
     const board = makeBoard()
     board.cards.push(card(30, 'done', { title: 'Open PR', state: 'open', run: run({ ticket: '30', status: 'succeeded', current: [], pr: { number: 3, url: 'https://github.com/acme/widgets/pull/3' } }) }))

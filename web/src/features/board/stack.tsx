@@ -2,7 +2,7 @@ import { Hint } from '@/components/hint'
 import { useState, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  BanIcon, CheckCheckIcon, Loader2Icon, CircleDashedIcon, CircleSlashIcon, ClockIcon, CodeIcon, GitBranchIcon, GitMergeIcon, HourglassIcon,
+  BanIcon, CheckCheckIcon, Loader2Icon, CircleDashedIcon, CircleSlashIcon, ClockIcon, CodeIcon, GitBranchIcon, GitMergeIcon, HourglassIcon, LayersIcon,
   MoreHorizontalIcon, PauseCircleIcon, RefreshCwIcon, RotateCcwIcon, ScanSearchIcon, ArrowUpFromLineIcon, XIcon,
   type LucideIcon,
 } from 'lucide-react'
@@ -33,6 +33,7 @@ export const STACK_STATE: Record<StackState, { label: string; icon: LucideIcon; 
   ready_to_merge: { label: 'Ready to merge', icon: CheckCheckIcon, tone: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25' },
   merged: { label: 'Merged', icon: GitMergeIcon, tone: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25' },
   paused: { label: 'Paused', icon: PauseCircleIcon, tone: 'bg-status-fail/8 text-status-fail-text ring-status-fail/25' },
+  in_lane: { label: 'In a lane', icon: LayersIcon, tone: 'bg-brand/10 text-brand ring-brand/25' },
   closed_not_planned: { label: 'Closed, not planned', icon: CircleSlashIcon, tone: 'bg-muted text-muted-foreground ring-border' },
 }
 

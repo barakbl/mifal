@@ -25,7 +25,16 @@ from sqlmodel import Session
 from .. import merge_manager, merge_store
 from ..db import IssueRow
 from ..schemas.umbrella_contract import ContractRequest
-from . import integration, never_ask, umbrella_contract, umbrella_gate, umbrella_money, umbrella_progress, umbrella_remarks
+from . import (
+    integration,
+    lane_units,
+    never_ask,
+    umbrella_contract,
+    umbrella_gate,
+    umbrella_money,
+    umbrella_progress,
+    umbrella_remarks,
+)
 from .states import is_active
 
 log = logging.getLogger("mifal.runtime")
@@ -124,6 +133,7 @@ def _tickets(rt: Any, number: int, branch: str) -> list[dict[str, Any]]:
     est = umbrella_money.estimates_of(rt.engine, number)
     aside = never_ask.set_aside_of(rt.engine, number)
     out: list[dict[str, Any]] = []
+    steps = lane_units.held_steps(umbrella_contract.read(rt.engine, number))
     for n in integration.sub_numbers(rt.engine, number):
         with Session(rt.engine) as s:
             row = s.get(IssueRow, n)
@@ -131,6 +141,8 @@ def _tickets(rt: Any, number: int, branch: str) -> list[dict[str, Any]]:
                  else "closed" if row is not None and row.state == "closed" else "open")
         merged = state == "merged"
         what, seq = umbrella_progress.doing(rt, n, merged or state != "open")
+        if n in steps and state == "open":
+            what = "in_lane"  # #1582: the lane's ticket builds it
         out.append({"number": n, "title": row.title if row is not None else "", "state": state, "doing": what, "run_seq": seq,
                     "estimate_usd": umbrella_money.estimate_total(est.get(n, [])), "spent_usd": lvl.costs.get(n, 0.0)})
     return out

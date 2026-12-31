@@ -199,6 +199,8 @@ export interface BoardCard {
   umbrella_mode?: 'separate' | 'integrated' | null
   umbrella_phase?: string | null
   umbrella_branch?: string | null
+  /** a step of a lane (#1582): the lane's ticket builds this ticket and it never runs by itself; null for any other ticket */
+  lane?: { ticket: number; step: number; steps: number } | null
   /** run as one, once the final PR exists: the PR, and how many sub-tickets are in the branch (of `branch_total`) */
   final_pr?: FinalPr | null
   branch_done?: number | null

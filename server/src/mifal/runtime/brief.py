@@ -29,6 +29,7 @@ from ..schemas import (
 from .depth import is_test_path, matches_paths
 from .finding_outcomes import normalise, review_order
 from .issue_watch import CRITERIA_HEADING
+from .lane_units import LANE_MARK
 from .in_flight import InFlight, overlap_line, render as render_in_flight
 from .paths import OUTPUT_MD, RESULT_JSON, VERDICT_JSON, RuntimePaths
 from .ports import GhIssueDetail, GhReviewComment, WorktreeState
@@ -41,12 +42,23 @@ MAX_PROMPT_BYTES = 60 * 1024
 REVIEWER_MAX_PROMPT_BYTES = 116 * 1024  # 60 KB held a diff of 28; it may be 56, and 28 more of the reviewer's own files
 _MAX_COMMENTS = 20
 _ISSUE_BODY_CAP = 12 * 1024
+_LANE_BODY_CAP = 256 * 1024  # #1582: the ticket of a lane holds whole steps. Bytes, not characters: GitHub allows 65,536 characters, up to 4 bytes each; cutting its last sections would drop steps
 _COMMENT_CAP = 1536
 _REPO_CONTEXT_CAP = 8 * 1024
 _PLAN_CAP = 12 * 1024
 _OUTPUT_CAP = 4 * 1024
 _CHECK_CAP = 3 * 1024
 _SEVERITY_ORDER = {"blocking": 0, "should_fix": 1, "nice_to_have": 2}
+
+
+def prompt_limit(base: int, issue: GhIssueDetail | None) -> int:
+    """The prompt limit, raised by what a lane's ticket holds over the usual issue cap (#1582): the issue is the head of the prompt,
+    so without it the plan and the repo context would be cut to make room. At most `_LANE_BODY_CAP - _ISSUE_BODY_CAP` more."""
+    body = (issue.body or "") if issue is not None else ""
+    if LANE_MARK not in body:
+        return base
+    shown = len(cap_ticket(body, _LANE_BODY_CAP).encode("utf-8"))
+    return base + max(0, min(shown, _LANE_BODY_CAP) - _ISSUE_BODY_CAP)
 
 
 @dataclass
@@ -1399,7 +1411,7 @@ def _tail(text: str, limit: int) -> str:
 def _issue_section(issue: GhIssueDetail | None, discarded: bool = False) -> str:
     if issue is None:
         return ""
-    parts = [f"# Issue #{issue.number}: {issue.title}", "", cap_ticket(issue.body, _ISSUE_BODY_CAP) or "_(no description)_"]
+    parts = [f"# Issue #{issue.number}: {issue.title}", "", cap_ticket(issue.body, _LANE_BODY_CAP if LANE_MARK in (issue.body or "") else _ISSUE_BODY_CAP) or "_(no description)_"]
     all_comments = issue.comments
     if discarded:  # the status comments of earlier runs ("run 1 succeeded, PR #3") describe work the branch no longer has
         all_comments = [c for c in all_comments if not c.body.lstrip().startswith("<!-- mifal:run")]
@@ -2170,7 +2182,7 @@ def build_brief(ctx: BriefContext) -> Brief:
     full = [p[0] for p in progress]
     shortened = 0
     prompt = assemble(full)
-    limit = REVIEWER_MAX_PROMPT_BYTES if ctx.role == "reviewer" else MAX_PROMPT_BYTES
+    limit = prompt_limit(REVIEWER_MAX_PROMPT_BYTES if ctx.role == "reviewer" else MAX_PROMPT_BYTES, ctx.issue)
     while len(prompt.encode("utf-8")) > limit and shortened < len(progress):
         full[shortened] = progress[shortened][1]  # drop the oldest detail first
         shortened += 1
@@ -2277,7 +2289,7 @@ def build_research_brief(ctx: ResearchBriefContext) -> Brief:
     ]
     closing = "\n\n".join(tail) + "\n"
     context = "\n\n".join(head)
-    room = max(MAX_PROMPT_BYTES - len(closing.encode("utf-8")) - 2, 0)
+    room = max(prompt_limit(MAX_PROMPT_BYTES, ctx.issue) - len(closing.encode("utf-8")) - 2, 0)
     if len(context.encode("utf-8")) > room:
         context = _cap(context, room, " to fit the prompt limit")
     prompt = (context + "\n\n" if context else "") + closing

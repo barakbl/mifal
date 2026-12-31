@@ -34,7 +34,7 @@ export interface ResultDecision { id: string; ticket: number | null; text: strin
 export interface ResultAside { ticket: number; reason: string }
 export interface ResultRemark { id: string; text: string; places: string[]; reviewers: string[]; detail: string; fix: string }
 export interface ResultLastCheck { usd: number | null; minutes: number | null }
-export type TicketDoing = '' | 'running' | 'merging' | 'merge_failed' | 'waiting'
+export type TicketDoing = '' | 'running' | 'merging' | 'merge_failed' | 'waiting' | 'in_lane'
 export interface ResultTicket {
   number: number
   title: string

@@ -108,7 +108,7 @@ describe('Knowledge page: evidence and the learning counter (mifal-153-brain-evi
 })
 
 describe('Knowledge page: seen once and why learnings were dropped', () => {
-  const CAND = { id: 'c-1', title: 'BSD sed on macOS', body_md: 'b', kind: 'environment', first_seen: '2026-12-01T00:00:00Z', expires_at: '2026-12-31T00:00:00Z' }
+  const CAND = { id: 'c-1', title: 'BSD sed on macOS', body_md: 'b', kind: 'environment', first_seen: '2026-12-01T00:00:00Z', expires_at: new Date(Date.now() + 10 * 86_400_000).toISOString() }
 
   it('lists the candidates with their expiry date; Keep and Drop call the API', async () => {
     renderPage(view([], { learning_stats: STATS, candidates: [CAND] }))
@@ -589,7 +589,7 @@ describe('Knowledge page: notes list details (#769)', () => {
   })
 
   it('puts the Keep and Drop buttons at the 44px size below md', async () => {
-    renderPage(view([], { learning_stats: STATS, candidates: [{ id: 'c-1', title: 'T', body_md: '', kind: '', first_seen: '2026-12-01T00:00:00Z', expires_at: '2026-12-31T00:00:00Z' }] }))
+    renderPage(view([], { learning_stats: STATS, candidates: [{ id: 'c-1', title: 'T', body_md: '', kind: '', first_seen: '2026-12-01T00:00:00Z', expires_at: new Date(Date.now() + 10 * 86_400_000).toISOString() }] }))
     expect((await screen.findByTestId('candidate-keep')).className).toMatch(/max-md:h-11/)
     expect(screen.getByTestId('candidate-drop').className).toMatch(/max-md:h-11/)
   })

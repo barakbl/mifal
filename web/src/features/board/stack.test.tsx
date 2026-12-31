@@ -222,3 +222,11 @@ describe('cards', () => {
     expect(screen.queryByTestId('stack-paused')).not.toBeInTheDocument()
   })
 })
+
+describe('a step of a lane (#1582)', () => {
+  it('has the chip "In a lane" in the stack of the umbrella', () => {
+    renderWithProviders(<StackTree subTickets={[subTicket(72, 'in_lane'), subTicket(123, 'coding')]} onOpen={vi.fn()} />)
+    expect(screen.getByTestId('stack-chip-in_lane')).toHaveTextContent('In a lane')
+    expect(screen.getByTestId('stack-chip-coding')).toBeInTheDocument()
+  })
+})

@@ -160,7 +160,7 @@ from . import origin, port_blocks
 from .parts_sync import PartsSync
 from ..schemas.run_origin import ActorAction, ReplanOf
 from . import umbrella as umbrella_mod
-from . import umbrella_money
+from . import lane_units, umbrella_money
 from .sync import Syncer, apply_issue, pick_default_workflow
 
 log = logging.getLogger("mifal.runtime")
@@ -1037,6 +1037,8 @@ class Runtime:
         ValueError("nothing to resume")."""
         if kind == "issue" and resume is None and ticket.isdigit() and umbrella_mod.is_umbrella_issue(self, int(ticket)):
             raise ValueError(f"#{ticket} is an umbrella: it never runs, its sub-tickets do")
+        if kind == "issue" and ticket.isdigit():
+            self._refuse_step(int(ticket))  # #1582: the last guard; the callers refuse earlier, with a reason
         issue = self._pin_text(kind, issue, resume)
         seq = self.paths.next_seq(ticket)
         version: int | None = None
@@ -2751,6 +2753,7 @@ class Runtime:
     ) -> RunSummary:
         """`from_seq` (resume only) resumes an earlier run instead of the latest, e.g. when the latest one is a mess
         a clean earlier one would not reproduce. The latest run must still be failed or cancelled."""
+        self._refuse_step(number)
         latest = self.index.latest_for_issue(number)
         if latest is None:
             raise LookupError(f"Issue #{number} has no runs")
@@ -3513,10 +3516,18 @@ class Runtime:
         rec = self.index.latest_for_issue(number)
         return replace_facts.build(rec, pr, checks, self.index.fresh_run_estimate(str(number)))
 
+    def _refuse_step(self, number: int) -> None:
+        """#1582: a given ticket that is a step of a lane never runs by itself: the lane's ticket builds it. Raises
+        `MoveRefused("in_lane")` before any label or run changes."""
+        step = lane_units.step_in(self.engine, number)
+        if step is not None:
+            raise MoveRefused("in_lane", lane_units.refusal(number, step))
+
     def _check_move(self, number: int, req: MoveIssueRequest) -> None:
         """The run state decides a move to Ready (docs/workflows.md §4), never the labels or the client. Raises
         `MoveRefused`: `run_active` (a run is running, waiting or interrupted), `not_in_ready` (a reorder of a card
         that is not queued), `not_failed` (a retry of a card whose latest run did not fail)."""
+        self._refuse_step(number)
         latest = self.index.latest_for_issue(number)
         status = latest.status if latest is not None else None
         queued = latest is not None and latest.kind == "issue" and status == "queued"

@@ -1,0 +1,167 @@
+openapi: 3.1.0
+info:
+  title: Tickets of an autonomous umbrella that are steps of a lane
+  version: '1'
+  description: >-
+    Only additions. BoardCard has the optional field lane on a ticket that is a step of a lane. SubTicket.stack_state has the new
+    value in_lane. A move to Ready or a retry of such a ticket answers 409 with the reason in_lane and changes nothing. In the
+    result of an umbrella, tickets[].doing can be in_lane.
+paths:
+  /api/repos/{repo}/workflows/{workflow_id}/board:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: app}
+      - {name: workflow_id, in: path, required: true, schema: {type: string}, example: dev}
+    get:
+      summary: The board, now with the lane of a card
+      responses:
+        '200': &board
+          description: The board (only the fields this change is about; the others stay as they are)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Board'}
+              example:
+                repo: owner/app
+                columns: []
+                cards:
+                  - number: 72
+                    title: Move a note
+                    state: open
+                    column: backlog
+                    parent: 80
+                    lane: {ticket: 123, step: 2, steps: 3}
+                    sub_tickets: []
+                  - number: 80
+                    title: 'Autonomous: notes'
+                    state: open
+                    column: ready
+                    lane: null
+                    sub_tickets:
+                      - {number: 72, title: Move a note, state: open, stack_state: in_lane}
+                      - {number: 123, title: Notes page, state: open, stack_state: coding}
+        '404': &nf
+          description: The repo or the workflow does not exist
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: "workflow 'dev' not found"}
+        '409':
+          description: The workflow is not active
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: The workflow is not active, reason: workflow_inactive}
+  /api/repos/{repo}/issues/{number}/move:
+    parameters: &issue
+      - {name: repo, in: path, required: true, schema: {type: string}, example: app}
+      - {name: number, in: path, required: true, schema: {type: integer, minimum: 1}, example: 72}
+    post:
+      summary: As before. A step of a lane is refused with in_lane and nothing changes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Move'}
+            example: {to: ready, workflow: dev}
+      responses:
+        '200': *board
+        '403': &ag
+          description: The caller may not do this
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: a mifal agent may not do this. next: ask the person to do it', reason: agent_refused}
+        '404': *nf
+        '409': &no
+          description: The reasons of today, and in_lane
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                detail: '#72 is step 2 of lane #123, which builds it. It does not run by itself.'
+                reason: in_lane
+        '422': &bad
+          description: The request is not valid
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: moving to ready needs a workflow}
+  /api/repos/{repo}/issues/{number}/retry:
+    parameters: *issue
+    post:
+      summary: As before. A step of a lane is refused with in_lane and nothing changes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Retry'}
+            example: {mode: scratch}
+      responses:
+        '200':
+          description: The new run (as before)
+          content:
+            application/json:
+              schema: {type: object}
+              example: {ticket: '71', seq: 2, status: queued}
+        '403': *ag
+        '404': *nf
+        '409': *no
+        '422': *bad
+components:
+  schemas:
+    Board:
+      type: object
+      required: [columns, cards]
+      properties:
+        repo: {type: [string, 'null']}
+        columns: {type: array, items: {type: object}}
+        cards: {type: array, items: {$ref: '#/components/schemas/Card'}}
+    Card:
+      type: object
+      required: [number, title, state, column]
+      properties:
+        number: {type: integer}
+        title: {type: string}
+        state: {type: string, enum: [open, closed]}
+        column: {type: string}
+        parent: {type: [integer, 'null']}
+        lane:
+          description: The card's ticket is a step of this lane; null for any other ticket
+          oneOf:
+            - {$ref: '#/components/schemas/Lane'}
+            - {type: 'null'}
+        sub_tickets: {type: array, items: {$ref: '#/components/schemas/SubTicket'}}
+    Lane:
+      type: object
+      required: [ticket, step, steps]
+      properties:
+        ticket: {type: integer, minimum: 1, description: The number of the lane's ticket}
+        step: {type: integer, minimum: 1, description: The place of this ticket in the lane}
+        steps: {type: integer, minimum: 1, description: How many steps the lane has}
+      example: {ticket: 123, step: 2, steps: 3}
+    SubTicket:
+      type: object
+      required: [number, title, state, stack_state]
+      properties:
+        number: {type: integer}
+        title: {type: string}
+        state: {type: string, enum: [open, closed]}
+        stack_state:
+          type: string
+          enum: [queued, waiting_blocker, waiting_slot, coding, in_review, restacking, ready_to_merge, in_branch, merged, paused, closed_not_planned, in_lane]
+    Move:
+      type: object
+      required: [to]
+      properties:
+        to: {type: string, enum: [ready, backlog, triage, merge]}
+        workflow: {type: [string, 'null']}
+    Retry:
+      type: object
+      required: [mode]
+      properties:
+        mode: {type: string, enum: [scratch, resume]}
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {}
+        reason: {type: string}

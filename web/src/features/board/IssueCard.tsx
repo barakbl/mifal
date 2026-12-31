@@ -226,6 +226,25 @@ function umbrellaCount(card: BoardCard): string {
   return `Tracking ${card.sub_done ?? 0}/${card.sub_total ?? 0}`
 }
 
+/** A step of a lane (#1582): "Step 2 of lane #123". The lane's ticket builds it; the link opens that ticket. */
+function LaneLine({ card }: { card: BoardCard }) {
+  const ctx = useBoardCtx()
+  const lane = card.lane!
+  return (
+    <div data-testid={`lane-${card.number}`} className="px-3 pb-3 text-xs break-words text-muted-foreground">
+      Step {lane.step} of lane{' '}
+      <button
+        type="button"
+        data-testid="lane-open"
+        onClick={(e) => { e.stopPropagation(); ctx.openIssue?.(lane.ticket) }}
+        className="inline-flex items-center rounded-sm font-medium text-brand underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-11 max-md:px-1"
+      >
+        #{lane.ticket}
+      </button>
+    </div>
+  )
+}
+
 /** An autonomous umbrella (#1535): "31 of 43 promises", and "Your turn" when the result waits for the owner. */
 function AutonomousLine({ card }: { card: BoardCard }) {
   const a = card.autonomous!
@@ -556,6 +575,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         (card.blocked_by?.length ?? 0) > 0 && <BlockedBy card={card} repo={ctx.repo} />
       )}
       {!overlay && run?.stack_hold?.kind === 'inspector' && <InspectorHold hold={run.stack_hold} ticket={card.number} />}
+      {!overlay && card.lane && <LaneLine card={card} />}
       {!overlay && card.autonomous && <AutonomousLine card={card} />}
       {!overlay && card.umbrella && card.final_pr && (
         <FinalPrRow pr={card.final_pr} repo={ctx.repo} number={card.number} yourTurn={card.autonomous?.your_turn === true} />

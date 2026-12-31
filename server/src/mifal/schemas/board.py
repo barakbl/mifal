@@ -129,6 +129,14 @@ class CardAutonomous(BaseModel):
     run_seq: int | None = None
 
 
+class CardLane(BaseModel):
+    """#1582: this ticket is a step of a lane; the lane's ticket builds it and this one never runs by itself."""
+
+    ticket: int
+    step: int
+    steps: int
+
+
 class BoardCard(BaseModel):
     number: int
     title: str
@@ -216,6 +224,8 @@ class BoardCard(BaseModel):
     #: only on the card of an open autonomous umbrella
     autonomous: CardAutonomous | None = None
     umbrella_branch: str | None = None
+    #: a step of a lane (once the lane's ticket is open), else None
+    lane: CardLane | None = None
     #: run as one, once the final PR exists: the PR, and how many sub-tickets are in the branch (`branch_total` = all of them)
     final_pr: FinalPr | None = None
     branch_done: int | None = None
