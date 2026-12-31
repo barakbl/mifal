@@ -138,7 +138,7 @@ def test_the_clash_in_the_last_step_pauses_too_and_a_merge_conflict_is_resolved_
         await h.run_to_idle()
         assert status_of(h, b) == "waiting" and hold_of(h, b).reason == f"Waits for lane #{a}: both change web/a/base.txt"
         assert [s.status for s in h.record(b).lane_steps] == ["succeeded"]  # every step is built: the pause is before the review
-        assert not any(node in ("Code review", "Spec review") and f"BUILD-B1" in p for node, p, _ in h.agents.prompts_seen)
+        assert not any(node in ("Code review", "Spec review") and "BUILD-B1" in p for node, p, _ in h.agents.prompts_seen)
         merge_into(h, clone_of(h), out.branch, a)
         await h.rt.stack.tick()
         await h.run_to_idle()
