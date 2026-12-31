@@ -289,7 +289,7 @@ class GitCli:
 
     def _worktree_branch(self, path: Path) -> str | None:
         """Branch checked out in a valid worktree at `path`, else None."""
-        if not (path / ".git").exists():
+        if git_safe.drop_unfinished(path) or not (path / ".git").exists():
             return None
         proc = self._run(["rev-parse", "--abbrev-ref", "HEAD"], cwd=path, check=False)
         return proc.stdout.strip() if proc.returncode == 0 else None

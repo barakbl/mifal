@@ -121,6 +121,26 @@ def _overrides(rows: list[tuple[str, str, str, str]]) -> list[str]:
     return out
 
 
+def _gitlink_overrides(base: Path, git: str, env: dict[str, str] | None) -> list[str]:
+    """`git add` of a changed gitlink starts `git status` in the nested repo, and no option stops it. That child inherits the
+    `-c` settings, which win over the nested repo's files: so the program settings of every nested repo are replaced too (#1601)."""
+    try:
+        done = subprocess.run(
+            [git, "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", "ls-files", "-s", "-z"], cwd=base,
+            capture_output=True, timeout=TIMEOUT_S, env=env, stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise HardenError(f"git's index could not be read: {type(exc).__name__}") from None
+    if done.returncode != 0:
+        raise HardenError(f"git's index could not be read (exit {done.returncode})")
+    out: list[str] = []
+    for entry in done.stdout.decode("utf-8", "replace").split("\0"):
+        meta, _, name = entry.partition("\t")
+        if meta.startswith("160000 ") and (base / name / ".git").exists():
+            out += _overrides(_read(base / name, git, env))
+    return out
+
+
 def _effective_urls(rows, url, rewrites) -> list[str]:
     """Every remote URL, and each one as every `insteadOf` / `pushInsteadOf` rule could rewrite it."""
     out: list[str] = []
@@ -160,7 +180,7 @@ def _remote_options(rows: list[tuple[str, str, str, str]]) -> dict[str, str]:
         user = [v for scope, _o, key, v in rows if scope in ("system", "global", "unknown") and pat.match(key)]
         program = "git-" + name.replace("pack", "-pack")
         if local_remote:
-            program = f"git -c core.hooksPath={os.devnull} -c core.fsmonitor=false " + program[4:]
+            program = f"git -c core.hooksPath={os.devnull} -c core.fsmonitor=false -c core.alternateRefsCommand=true " + program[4:]
         elif user:
             program = user[0]
         for sub in subs:
@@ -215,6 +235,8 @@ def harden(argv: list[str], cwd: Path | None = None, env: dict[str, str] | None 
     extra, options = _load(_base_of(rest, cwd), exe, env)
     sub = rest[idx]
     tail = rest[idx + 1:]
+    if sub == "add":
+        extra = extra + _gitlink_overrides(_base_of(rest, cwd), exe, env)
     if sub in options:
         tail = [options[sub], *tail]
     if sub in _NO_EXT and "--no-ext-diff" not in tail:
@@ -253,6 +275,31 @@ def _undo_worktree(repo: Path, path: Path) -> None:
         pass
 
 
+_UNFINISHED = "mifal-unfinished"
+
+
+def _gitdir(path: Path) -> Path | None:
+    """The private git folder of a linked worktree (read from its `.git` file, no git process), else None."""
+    try:
+        text = (Path(path) / ".git").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not text.startswith("gitdir:"):
+        return None
+    folder = Path(text[len("gitdir:"):].strip())
+    return folder if folder.is_absolute() else Path(path) / folder
+
+
+def drop_unfinished(path: Path) -> bool:
+    """A worktree whose second step never ended (mifal stopped between the two) has no files and no index: remove the folder
+    (the caller prunes; a branch stays) and return True. A finished or missing worktree is not touched."""
+    gitdir = _gitdir(path)
+    if gitdir is None or not (gitdir / _UNFINISHED).exists():
+        return False
+    shutil.rmtree(path, ignore_errors=True)
+    return True
+
+
 def add_worktree(run_git: Callable, repo: Path, path: Path, commit: str | None = None, options: Sequence[str] = ()):
     """`git worktree add [options] path [commit]` without a program of a setting that applies only in the new worktree.
 
@@ -263,6 +310,9 @@ def add_worktree(run_git: Callable, repo: Path, path: Path, commit: str | None =
     added = run_git(repo, "worktree", "add", "--no-checkout", *options, str(path), *([commit] if commit else []))
     if getattr(added, "returncode", 0) != 0:
         return added
+    gitdir = _gitdir(Path(path))
+    if gitdir is not None:
+        (gitdir / _UNFINISHED).write_text("the second step of a new worktree has not ended\n", encoding="utf-8")
     try:
         done = run_git(path, "reset", "--hard", "--no-recurse-submodules")
     except BaseException:
@@ -270,4 +320,6 @@ def add_worktree(run_git: Callable, repo: Path, path: Path, commit: str | None =
         raise
     if getattr(done, "returncode", 0) != 0:
         _undo_worktree(Path(repo), Path(path))
+    elif gitdir is not None:
+        (gitdir / _UNFINISHED).unlink(missing_ok=True)
     return done

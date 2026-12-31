@@ -452,6 +452,7 @@ class Vault:
             wt = self.worktree
             if not self.has_pending():
                 self.git("branch", PENDING, MAIN)
+            git_safe.drop_unfinished(wt)
             if not (wt / ".git").exists():
                 self.git("worktree", "prune")
                 wt.parent.mkdir(parents=True, exist_ok=True)

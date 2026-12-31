@@ -317,9 +317,10 @@ def nested(tmp_path: Path) -> tuple[GitCli, Path, Path]:
     return GitCli(repo), repo, marks
 
 
-# `git add` of a changed gitlink starts `git status` in the nested repo whatever the settings say (`-c submodule.<n>.ignore`
-# does not reach it, git has no option): not closed here, named in docs/security.md
-@pytest.mark.parametrize("call", [["status", "--porcelain"], ["diff"], ["diff", "HEAD"], ["status"], ["commit", "-qm", "m"]])
+# `git add` of a changed gitlink starts `git status` in the nested repo whatever the options say: `harden` puts the nested
+# repo's program settings, replaced, in front of `add` (the child inherits `-c`)
+@pytest.mark.parametrize("call", [["status", "--porcelain"], ["diff"], ["diff", "HEAD"], ["status"], ["commit", "-qm", "m"],
+                                  ["add", "-A"], ["--literal-pathspecs", "add", "-A", "--", "sub"]])
 def test_a_nested_repo_cannot_start_its_filter_through_a_call_of_mifal(nested, call):
     git, repo, marks = nested
     copy = repo.parent / "copy"
@@ -330,3 +331,54 @@ def test_a_nested_repo_cannot_start_its_filter_through_a_call_of_mifal(nested, c
     (marks / "clean").unlink(missing_ok=True)
     git._run(call, cwd=repo, check=False, identity=True)
     assert not (marks / "clean").exists(), f"plain git ran it: {plain_ran}"
+    if call[-1] in ("-A", "sub") or call[0] in ("status", "diff"):
+        assert plain_ran, "the control: a plain git starts the program of the nested repo"
+
+
+def _alt_remote(tmp_path: Path) -> tuple[GitCli, Path, Path]:
+    """A clone whose origin is a local bare repo with `objects/info/alternates` and a `core.alternateRefsCommand` in its config."""
+    seed, bare, project, marks = tmp_path / "seed", tmp_path / "origin.git", tmp_path / "project", tmp_path / "marks"
+    marks.mkdir()
+    seed.mkdir()
+    sh(seed, "init", "-q")
+    (seed / "a").write_text("a\n")
+    sh(seed, "add", "-A")
+    sh(seed, "commit", "-qm", "init")
+    sh(tmp_path, "clone", "-q", "--bare", str(seed), str(bare))
+    sh(tmp_path, "clone", "-q", str(bare), str(project))
+    other = tmp_path / "other.git"
+    sh(tmp_path, "clone", "-q", "--bare", str(seed), str(other))
+    (bare / "objects" / "info").mkdir(exist_ok=True)
+    (bare / "objects" / "info" / "alternates").write_text(f"{other}/objects\n")
+    sh(bare, "config", "core.alternateRefsCommand", f"touch '{marks}/alt'; true")
+    (project / "b").write_text("b\n")
+    sh(project, "add", "-A")
+    sh(project, "commit", "-qm", "more")
+    return GitCli(project), project, marks
+
+
+def test_a_program_in_the_config_of_a_local_remote_does_not_run_on_push(tmp_path):
+    git, project, marks = _alt_remote(tmp_path)
+    copy = tmp_path / "copy"
+    shutil.copytree(project, copy, symlinks=True)
+    subprocess.run(["git", *ID, "push", "origin", "HEAD:refs/heads/x"], cwd=copy, check=True, capture_output=True)
+    assert (marks / "alt").exists(), "the control: a plain push runs core.alternateRefsCommand of the remote"
+    (marks / "alt").unlink()
+    git._run(["push", "origin", "HEAD:refs/heads/y"], cwd=project)
+    assert not (marks / "alt").exists()
+
+
+def test_a_worktree_stopped_between_the_two_steps_is_made_again(wt_repo, tmp_path):
+    git, repo, _marks = wt_repo
+    wt = tmp_path / "wt"
+    git.ensure_worktree(wt, "mifal/issue-7", "HEAD")
+    # a stop after step one: the folder has .git and the marker, but no files and no index
+    shutil.rmtree(wt)
+    sh(repo, "worktree", "prune")
+    sh(repo, "worktree", "add", "--no-checkout", str(wt), "mifal/issue-7")
+    (git_safe._gitdir(wt) / git_safe._UNFINISHED).write_text("x\n")
+    assert not (wt / "x.lock").exists()
+    git.ensure_worktree(wt, "mifal/issue-7", "HEAD")
+    assert (wt / "x.lock").read_text() == "data\n"
+    assert not (git_safe._gitdir(wt) / git_safe._UNFINISHED).exists()
+    assert git_safe.drop_unfinished(wt) is False

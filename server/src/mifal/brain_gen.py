@@ -239,6 +239,7 @@ def _migrate_locked(vault: Vault) -> bool:
     wt = vault.worktree
     saved_hubs: dict[str, str] = {}
     saved_log: dict[str, list[str]] = {}
+    git_safe.drop_unfinished(wt)
     if vault.has_pending() and not (wt / ".git").exists():  # a branch without a worktree: check it out
         vault.git("worktree", "prune")
         wt.parent.mkdir(parents=True, exist_ok=True)
