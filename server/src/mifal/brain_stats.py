@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import logging
 import re
-import subprocess
 import threading
 from collections import Counter
 from dataclasses import dataclass, field
@@ -33,6 +32,7 @@ from .runtime import brain_impact, brain_usage, learning_gate
 from .runtime.paths import RuntimePaths
 from .schemas import BrainItem, BrainNumber, BrainReason, BrainStatKey, BrainStats, BrainTotals, BrainWeek
 from .settings import load_settings
+from .vcs import git_safe
 
 __all__ = ["KEYS", "MIN_FAILURES", "build"]
 
@@ -113,7 +113,7 @@ def _blobs(vault: Vault, specs: list[str]) -> dict[str, str | None]:
     wanted = sorted(set(specs))
     if not wanted:
         return out
-    proc = subprocess.run(
+    proc = git_safe.run(
         ["git", "cat-file", "--batch"], cwd=vault.path, input=("\n".join(wanted) + "\n").encode(), capture_output=True,
         check=False, timeout=120,
     )

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import tree_env as tree_env_mod
-from .runtime import leftovers, proc_group, temp_folders
+from .runtime import leftovers, proc_group, temp_folders, wall
 from .schemas.phone import PhoneRouteShots, PhoneShotPair, PhoneShots, PhoneState
 
 ROUTES_FILE = Path("web") / "e2e" / "phone-routes.json"
@@ -271,7 +271,7 @@ def webkit_installed(web: Path) -> bool:
     """Whether Playwright's WebKit is downloaded: a short node probe in web/ (`webkit.executablePath()` exists on disk)."""
     probe = "const {webkit}=require('playwright-core');process.exit(require('fs').existsSync(webkit.executablePath())?0:1)"
     try:
-        return subprocess.run(["node", "-e", probe], cwd=web, capture_output=True, timeout=30).returncode == 0
+        return subprocess.run(wall.wrapped(["node", "-e", probe]), cwd=web, capture_output=True, timeout=30).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -292,8 +292,8 @@ def failures_of(report: Path, live: bool) -> list[str]:
 def run_group(cmd: list[str], cwd: Path, env: dict[str, str], timeout: float | None = None) -> "subprocess.CompletedProcess":
     """Like `subprocess.run`, but at the timeout (or a cancel of the work it belongs to) everything it started ends:
     SIGTERM for the whole tree, 10 seconds for Playwright to stop its servers, then SIGKILL for what is left, also what
-    has a group of its own (`proc_group`, #1482). Raises `subprocess.TimeoutExpired` after that."""
-    return subprocess.CompletedProcess(cmd, proc_group.run(cmd, cwd, env, timeout))
+    has a group of its own (`proc_group`, #1482). Raises `subprocess.TimeoutExpired` after that. Inside the step's wall (#1472)."""
+    return subprocess.CompletedProcess(cmd, proc_group.run(wall.wrapped(cmd), cwd, env, timeout))
 
 
 def _free_port() -> int:

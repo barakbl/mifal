@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from .schemas import IgnoreResult, ReviewFile, ReviewResult
+from .vcs import git_safe
 
 BIG_BYTES = 100 * 1024 * 1024  # GitHub refuses a file over 100 MiB
 SNIFF_MAX_BYTES = 256 * 1024
@@ -52,7 +53,7 @@ def _git(args: list[str], cwd: Path, git_dir: Path | None = None) -> str:
     if git_dir is not None:
         cmd += [f"--git-dir={git_dir}", f"--work-tree={cwd}"]
     try:
-        out = subprocess.run(
+        out = git_safe.run(
             [*cmd, *args], cwd=cwd, env=env, capture_output=True, timeout=GIT_TIMEOUT_S, check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -131,7 +132,7 @@ def unstage_ignored_big(folder: Path) -> None:
             continue
     for rel in big:
         try:
-            ignored = subprocess.run(
+            ignored = git_safe.run(
                 ["git", "check-ignore", "-q", "--no-index", "--", rel], cwd=folder, capture_output=True, timeout=GIT_TIMEOUT_S,
                 check=False, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
             ).returncode == 0

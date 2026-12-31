@@ -106,6 +106,9 @@ export interface StepRecord {
   base_failed_tests?: string[]
   /** test files this check skipped because the Coder's pytest run passed them on this exact code (#395) */
   reused_tests?: { file: string; session: number; tree: string }[]
+  /** #1472: the wall around the step's programs, and how many tries it blocked (on) or would have blocked (report) */
+  wall_mode?: 'report' | 'on' | null
+  wall_blocked?: number | null
   repair?: RepairRecord | null
   role: AgentRole | null
   model: string | null

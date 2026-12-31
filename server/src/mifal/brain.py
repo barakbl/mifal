@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import tempfile
 import threading
 from datetime import datetime, timedelta, timezone
@@ -30,6 +29,7 @@ from .schemas import (
     RepoProfile,
 )
 from .util import atomic_write, utc_now_iso
+from .vcs import git_safe
 
 ENV_DIR = "MIFAL_BRAIN_DIR"
 BY_TRAILER = "Mifal-By"  # in the merge commit of an approval: who let the notes in (owner, judge or evidence)
@@ -188,7 +188,7 @@ class Vault:
             **os.environ, "GIT_AUTHOR_NAME": "mifal librarian", "GIT_AUTHOR_EMAIL": "mifal@localhost",
             "GIT_COMMITTER_NAME": "mifal librarian", "GIT_COMMITTER_EMAIL": "mifal@localhost",
         }
-        proc = subprocess.run(
+        proc = git_safe.run(
             ["git", *args], cwd=cwd or self.path, capture_output=True, text=True, env=env, timeout=120, check=False,
         )
         if check and proc.returncode != 0:
@@ -198,7 +198,7 @@ class Vault:
     def git_rc(self, *args: str, cwd: Path | None = None) -> int:
         """Run git and return its exit code (output dropped)."""
         self.git_calls += 1
-        proc = subprocess.run(
+        proc = git_safe.run(
             ["git", *args], cwd=cwd or self.path, capture_output=True, text=True, check=False, timeout=120,
             env={**os.environ, "GIT_AUTHOR_NAME": "mifal librarian", "GIT_AUTHOR_EMAIL": "mifal@localhost",
                  "GIT_COMMITTER_NAME": "mifal librarian", "GIT_COMMITTER_EMAIL": "mifal@localhost"},

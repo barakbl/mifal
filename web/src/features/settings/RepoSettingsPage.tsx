@@ -38,7 +38,7 @@ import { TipEffortRow } from './TipEffortRow'
 import { TipModelRow } from './TipModelRow'
 import { PlannerBoostRow } from './PlannerBoostRow'
 import { effectiveTip } from './TipRow'
-import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, AnswerFirstRow, ReuseAgentTestsRow, StackUmbrellasRow, TestsInRow, TextRow, WebAccessRow, WebAskRow } from './rows'
+import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, AnswerFirstRow, ReuseAgentTestsRow, StackUmbrellasRow, TestsInRow, TextRow, WallRow, WebAccessRow, WebAskRow } from './rows'
 import { usePageTitle } from '@/hooks/use-page-title'
 
 const SECTIONS = [
@@ -54,6 +54,7 @@ const SECTIONS = [
   { id: 'web-access', label: 'Web access' },
   { id: 'publish', label: 'Publish' },
   { id: 'tests', label: 'Tests' },
+  { id: 'security', label: 'Security' },
   { id: 'brain', label: 'Brain' },
   { id: 'manager', label: 'Board manager' },
   { id: 'merge', label: 'Merge' },
@@ -361,6 +362,10 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
             <LocalTestsRow values={values} set={set} />
             <ReuseAgentTestsRow values={values} set={set} />
             <AnswerFirstRow values={values} set={set} />
+          </SectionCard>
+
+          <SectionCard id="security" title="Security" description="What the programs that agents start can reach on this computer.">
+            <WallRow values={values} set={set} />
           </SectionCard>
 
           <SectionCard id="brain" title="Brain" description="Which notes the librarian writes wait for your approval.">

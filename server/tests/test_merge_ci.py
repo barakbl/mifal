@@ -633,7 +633,7 @@ def test_the_aggregate_test_job_keeps_its_name_and_needs_every_job():
     wf = ci_workflow()
     test = wf["jobs"]["test"]
     assert test["name"] == "test" and wf["jobs"]["lint"]["name"] == "lint"
-    assert set(test["needs"]) == {"changes", "server", "web", "lab-box", "phone-audit"} and test["if"] == "always()"
+    assert set(test["needs"]) == {"changes", "server", "web", "lab-box", "wall-linux", "phone-audit"} and test["if"] == "always()"
     upload = next(s for s in test["steps"] if s.get("with", {}).get("name") == merge_ci.TEST_REPORT)
     assert "actions/upload-artifact" in upload["uses"]
 

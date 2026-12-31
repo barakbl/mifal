@@ -1292,7 +1292,9 @@ def smoke(
     if dry_run:
         dry_run_report([f"run the smoke checks of {repo} against its deployed service", f"write the report to {out_dir}"])
         return
-    report = run_smoke(root, out_dir, repo=repo, ticket=ticket, toggle=toggle)
+    from .config import load_project
+
+    report = run_smoke(root, out_dir, repo=repo, ticket=ticket, toggle=toggle, project=load_project(root, home=h.root))
     if as_json:
         cli_json.emit(json.loads(report.model_dump_json()))
     else:

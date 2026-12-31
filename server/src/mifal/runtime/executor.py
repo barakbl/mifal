@@ -144,7 +144,7 @@ from .brief import (
     runtime_rules_text,
     wants_api_inventory,
 )
-from . import port_blocks
+from . import port_blocks, wall, wall_scope
 from .check_slots import UNSLOTTED_KINDS, check_env, load_snapshot, slots_dir, worker_env
 from .checks_runner import run_shell
 from .baseline import BASELINE_TICKET
@@ -2304,18 +2304,50 @@ class RunExecutor(StepTimeMixin):
             self._diff_snap.checked = False                           # compared again by the first reader
         self._steps_running += 1
         token = _STEP_PORTS.set(ports)
+        wall_token = None
+        step_wall = None
         try:
+            step_wall = await self._enter_wall(step, ports)  # #1472: raises when the wall is `on` and cannot start
+            wall_token = wall.use(step_wall)
             return await self._execute_node(step)
         finally:
-            _STEP_PORTS.reset(token)
-            self._steps_running -= 1
             try:
-                await self._reap(step)
-            finally:  # after the reap: nothing of the step still listens on the block; also when cancelled
-                await port_blocks.arelease(ports)
-            after = getattr(git, "count", None)
-            if before is not None and isinstance(after, int):
-                step.git_calls = after - before
+                if wall_token is not None:
+                    wall.reset(wall_token)
+                await self._leave_wall(step, step_wall)  # a cancel in its grace wait must not skip the cleanup below
+            finally:
+                _STEP_PORTS.reset(token)
+                self._steps_running -= 1
+                try:
+                    await self._reap(step)
+                finally:  # after the reap: nothing of the step still listens on the block; also when cancelled
+                    await port_blocks.arelease(ports)
+                after = getattr(git, "count", None)
+                if before is not None and isinstance(after, int):
+                    step.git_calls = after - before
+
+    async def _enter_wall(self, step: StepRecord, ports: port_blocks.Lease) -> wall.Wall | None:
+        """#1472: the wall around the programs of this step (docs/security.md). `on` and it cannot start: the step fails
+        with the reason; it never runs without the wall in silence. `report` that cannot count here runs without it."""
+        if step.node_type in _NO_PORTS_NODES:
+            return None
+        mode = self.env.settings.agent_wall
+        reopen = [ports.env["MIFAL_TEST_TMP"]] if ports.env.get("MIFAL_TEST_TMP") else []
+        try:
+            w = await wall_scope.enter(
+                mode, self.env.project.home, f"{self.record.ticket}-{self.record.seq}-{step.id}", reopen=reopen,
+                fake=bool(self.env.ports.fake), warn=lambda text: self._event("warning", text, step=step.id))
+        except wall_scope.WallRefused as exc:
+            self._event("error", str(exc), step=step.id)
+            raise RunFailure("wall_unavailable", str(exc), step.id) from exc
+        if w is not None:
+            step.wall_mode = mode
+        return w
+
+    async def _leave_wall(self, step: StepRecord, w: wall.Wall | None) -> None:
+        """Count the tries of the step (the denial log is read a moment after the program ran) and forget its tag."""
+        if w is not None:
+            step.wall_blocked = await wall_scope.leave(w)
 
     async def _lease_ports(self, step: StepRecord) -> port_blocks.Lease:
         """#1348: the step's own block of 10 ports and temp folder (`MIFAL_PORT_BASE`, `MIFAL_TEST_TMP`). None free: the step

@@ -26,6 +26,7 @@ from .runtime import states
 from .config import Project
 from .schemas import MergeRules, PublishItem, PublishMode, PublishSettings, PublishState, check_relative_path
 from .util import atomic_write, iso
+from .vcs import git_safe
 
 if TYPE_CHECKING:
     from .hub import RepoContext
@@ -188,7 +189,7 @@ def folder_on_base(project: Project, base: str, folder: str) -> bool:
     """The folder exists on the base branch (origin first, then the local branch)."""
     for ref in (f"origin/{base}", base):
         try:
-            proc = subprocess.run(
+            proc = git_safe.run(
                 ["git", "-C", str(project.root), "ls-tree", "-d", "--name-only", ref, "--", folder],
                 capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL, check=False)
         except (OSError, subprocess.TimeoutExpired):
@@ -306,7 +307,7 @@ def write_report(project: Project, title: str, markdown: str, today: str) -> Pat
 
 
 def _wt_git(worktree: Path, *args: str) -> str:
-    proc = subprocess.run(["git", "-C", str(worktree), *args], capture_output=True, text=True, timeout=120,
+    proc = git_safe.run(["git", "-C", str(worktree), *args], capture_output=True, text=True, timeout=120,
                           stdin=subprocess.DEVNULL, check=False)
     if proc.returncode != 0:
         raise RuntimeError(f"git {args[0]} failed: {proc.stderr.strip()[:300]}")

@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from ..schemas import CheckResult, CheckRunResult
 from . import proc_group
 from .check_slots import check_slot
+from . import wall
 from .childenv import child_environ
 from .leftovers import JOB_VAR
 from .paths import STDERR_LOG, STDOUT_LOG
@@ -47,8 +48,13 @@ class ScriptCheckRunner:
         self._redactor = redactor or Redactor()
 
     async def run(self, req: CheckRequest) -> CheckRunResult:
+        w = wall.current()
+        before = w.blocked() if w is not None else 0
         async with check_slot(req.slots_dir if req.use_slot else None, req.max_parallel, req.on_wait, req.on_acquired, req.on_queue):
-            return await self._run(req)
+            result = await self._run(req)
+        # #1472: a check that failed inside a wall that blocks says so in its summary (after the output was parsed)
+        note = await wall.note_after(w, before, result.status == "fail")
+        return result.model_copy(update={"summary": f"{result.summary}\n{note}"}) if note else result
 
     async def _run(self, req: CheckRequest) -> CheckRunResult:
         started = time.monotonic()
@@ -59,7 +65,7 @@ class ScriptCheckRunner:
                 req.progress_file.unlink(missing_ok=True)
         try:
             proc = await asyncio.create_subprocess_exec(
-                str(req.script), cwd=str(req.cwd), env=env, stdin=asyncio.subprocess.DEVNULL,
+                *wall.wrapped([str(req.script)]), cwd=str(req.cwd), env=env, stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, start_new_session=True,
                 limit=1024 * 1024,
             )
@@ -225,10 +231,12 @@ async def run_shell(
     that it started (SIGTERM, 10 s, SIGKILL: #1482). That also happens after a normal end, unless `keep_running` (a setup
     command may start a database that later checks need)."""
     started = time.monotonic()
+    w = wall.current()
+    before = w.blocked() if w is not None else 0
     job = uuid.uuid4().hex[:12]
     try:
         proc = await asyncio.create_subprocess_exec(
-            "bash", "-c", command, cwd=str(cwd), env={**_work_env(), **child_environ(env), JOB_VAR: job}, stdin=asyncio.subprocess.DEVNULL,
+            *wall.wrapped(["bash", "-c", command]), cwd=str(cwd), env={**_work_env(), **child_environ(env), JOB_VAR: job}, stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True, limit=1024 * 1024,
         )
     except OSError as e:
@@ -257,7 +265,10 @@ async def run_shell(
         if not reader.done():
             reader.cancel()
     code = None if timed_out else proc.returncode
-    return ShellResult(code, output.decode("utf-8", errors="replace"), timed_out=timed_out, duration_ms=_ms(started))
+    text = output.decode("utf-8", errors="replace")
+    if note := await wall.note_after(w, before, code != 0):  # #1472: what the wall blocked, so nobody tries again
+        text = f"{text.rstrip(chr(10))}\n{note}\n"
+    return ShellResult(code, text, timed_out=timed_out, duration_ms=_ms(started))
 
 
 async def wait_exited(proc: asyncio.subprocess.Process, poll_s: float = 0.05) -> int:

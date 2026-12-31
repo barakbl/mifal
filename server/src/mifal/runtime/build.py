@@ -52,11 +52,16 @@ def build_ports(project: Project, settings: RuntimeSettings) -> Ports:
         else:
             github = None
 
+    from .wall_agents import WalledAgents
+
+    is_fake = bool(fake_all or fake_github or fake_agent)
+    # #1472: the chat, setup and manager agents are no steps; their shell runs in the repo's wall (docs/security.md)
     agents = build_agent_runner()
+    if not is_fake:  # a fake factory starts no program of a repo
+        agents = WalledAgents(agents, project)
 
     from .checks_runner import ScriptCheckRunner
 
-    is_fake = bool(fake_all or fake_github or fake_agent)
     from .phone_shots import GitPhoneShooter
 
     return Ports(

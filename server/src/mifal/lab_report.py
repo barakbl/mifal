@@ -19,6 +19,7 @@ from .config import Project
 from .lab_files import RunRef, bad_name
 from .runtime.paths import RuntimePaths
 from .runtime.redact import Redactor
+from .vcs import git_safe
 
 FIRST_LINE = "This is exploration. Nothing here is proven."
 NOT_FOUND = "[not found in the files]"
@@ -291,7 +292,7 @@ class Sources:
 
     def _repo(self, rel: str) -> tuple[str, bool] | None:
         try:
-            done = subprocess.run(
+            done = git_safe.run(
                 ["git", "-C", str(self.project.root), "show", f"{self.commit}:{rel}"], capture_output=True, timeout=10, check=False,
             )
         except (OSError, subprocess.SubprocessError):

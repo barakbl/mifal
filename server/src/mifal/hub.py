@@ -70,6 +70,7 @@ from .settings import load_repo_settings
 from .util import iso
 from .vcs.git import parse_github_remote
 from .workflows import WorkflowNotFound, WorkflowStore
+from .vcs import git_safe
 
 if TYPE_CHECKING:
     from .api.runtime_routes import RuntimeLike
@@ -165,7 +166,7 @@ def _display(path: str | Path) -> str:
 def _git(path: Path, *args: str) -> str | None:
     """stdout of `git -C path …`, or None on any failure (not a repo, git missing, timeout)."""
     try:
-        proc = subprocess.run(
+        proc = git_safe.run(
             ["git", "-C", str(path), *args], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL,
         )
     except (OSError, subprocess.TimeoutExpired):

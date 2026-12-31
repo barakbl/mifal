@@ -37,6 +37,7 @@ from .schemas import (
 from .toggles_setup import sources_of
 from .sandbox_smoke import smoke_in_snapshot
 from .smoke_card import _fetch, _ref_of, _report_run
+from .smoke.models import NOT_RUN_PREFIX
 from .util import atomic_write
 from .vcs.git import GitCli, GitError
 
@@ -946,19 +947,30 @@ def _deploy_job(project: Project, job: DeployJob, notify: Notify | None, engine:
             _finish(project, job, "failed", f"The deploy failed: {result.summary or 'deploy.sh reported a failure'}")
             return
         _append(project, job, f"Deployed as release {job.release or '(unnamed)'}: {result.summary}")
+        if result.logs_hint:  # e.g. what the wall would have blocked under `report` (#1472); the status stays
+            _append(project, job, svc.redactor().text(result.logs_hint))
         if engine is not None and plan is not None:  # prod is on this commit now, whatever the smoke says
             _record_deployment(engine, job, plan)
         job.phase = "post_smoke"
         _save(project, job)
         _append(project, job, "Running the smoke tests against prod")
+        report: dict[str, Any] = {}
         try:
             report = _smoke_suite(project, git, job.sha, _job_dir(project, job.id) / "smoke", None)
             ok, text = _smoke_ok(report)
+            not_run = any(str(e).startswith(NOT_RUN_PREFIX) for e in report.get("errors") or [])
         except Exception as exc:  # noqa: BLE001 - prod is already on the new release: a crash here still suggests a rollback
             log.exception("post-deploy smoke of job %s crashed", job.id)
+            not_run = False
             ok, text = False, f"deployed, smoke could not run: {type(exc).__name__}: {exc}"
+        if not_run:  # the wall could not start (#1472): the release is live and not verified; not a failing service
+            _append(project, job, text)
+            _finish(project, job, "failed", f"Deployed {job.sha[:7]} as {job.release}, but {text}")
+            return
         job.smoke_ok = ok
         _append(project, job, text)
+        for w in report.get("warnings") or []:  # the wall's report line of the smoke run (#1472)
+            _append(project, job, svc.redactor().text(str(w)))
         if ok:
             _finish(project, job, "passed", f"Deployed {job.sha[:7]} as {job.release}; {text}")
             return

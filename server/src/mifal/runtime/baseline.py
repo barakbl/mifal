@@ -20,7 +20,7 @@ from ..util import atomic_write, utc_now_iso
 from .main_ci import MainCi
 from .base_compare import JUNIT_ENV, JUNIT_FILE, failed_ids
 from .check_slots import check_env, slots_dir
-from . import port_blocks, progress
+from . import port_blocks, progress, wall_scope
 from . import junit
 from .paths import RuntimePaths
 from . import targeted_tests, test_outcome
@@ -170,6 +170,16 @@ class BaselineService:
             return None
 
     async def _compute(
+        self, base_sha: str, check_path: str, script_hash: str, env: dict[str, str], timeout_s: int,
+        use_slot: bool = True,
+    ) -> CheckRunResult | None:
+        """`_compute_in_wall` inside the wall of the step that asks, or of the repo's own when nothing asks (a prefetch): the
+        install and the script are code of the repo (#1472). `on` and the wall cannot start: `WallRefused`, which `get` logs
+        as the baseline being unavailable; the base commit's code never runs without it."""
+        async with wall_scope.ensure(self.project, f"baseline-{base_sha[:12]}", fake=bool(getattr(self.ports, "fake", False))):
+            return await self._compute_in_wall(base_sha, check_path, script_hash, env, timeout_s, use_slot)
+
+    async def _compute_in_wall(
         self, base_sha: str, check_path: str, script_hash: str, env: dict[str, str], timeout_s: int,
         use_slot: bool = True,
     ) -> CheckRunResult | None:

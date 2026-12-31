@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 import re
 import shutil
-import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +16,7 @@ from typing import Iterator
 
 from ..parts import Part
 from .checks_runner import run_shell
+from ..vcs import git_safe
 
 log = logging.getLogger("mifal.part_trial")
 
@@ -75,7 +75,7 @@ def install_command(part: Part, tree: Path) -> str | None:
 
 
 def _git(repo: Path, *args: str) -> str:
-    done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, timeout=300, check=False)
+    done = git_safe.run(["git", *args], cwd=repo, capture_output=True, text=True, timeout=300, check=False)
     if done.returncode != 0:
         raise OSError(f"git {' '.join(args)}: {done.stderr.strip()[:200]}")
     return done.stdout
@@ -85,7 +85,7 @@ def _forget(repo: Path, dest: Path) -> None:
     """Remove a worktree folder and git's record of it; a repo that is gone (a stopped runtime) leaves nothing to do."""
     shutil.rmtree(dest, ignore_errors=True)
     try:
-        subprocess.run(["git", "worktree", "prune"], cwd=repo, capture_output=True, check=False)
+        git_safe.run(["git", "worktree", "prune"], cwd=repo, capture_output=True, check=False)
     except OSError as exc:
         log.info("could not prune the worktrees of %s: %s", repo, exc)
 
@@ -116,7 +116,7 @@ async def try_command(
     d = tree / part.dir
     install = install_command(part, tree)
     if install is not None:
-        ignored = subprocess.run(["git", "check-ignore", "-q", "node_modules"], cwd=d, capture_output=True, check=False)
+        ignored = git_safe.run(["git", "check-ignore", "-q", "node_modules"], cwd=d, capture_output=True, check=False)
         if ignored.returncode == 0:
             res = await run_shell(install, cwd=d, env=env, timeout_s=timeout_s)
             if res.timed_out or res.exit_code != 0:

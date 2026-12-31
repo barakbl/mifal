@@ -88,6 +88,8 @@ class RuntimeSettings(BaseModel):
     phone_audit_max_routes: int = Field(6, ge=0, le=50)
     #: #1473: questions are answered first, the picks of mifal and the assistant come after (off = recommended first, marked)
     answer_first: bool = False
+    #: the wall around the programs agents start (#1472, docs/security.md): off | report (counts only) | on
+    agent_wall: Literal["off", "report", "on"] = "report"
     phone_audit_timeout_s: int = Field(240, ge=30, le=3600)
     #: shell commands an umbrella that runs as one checks its integration branch with before its final PR is reviewed
     #: (the web e2e, the phone audit, the design flows); empty = none (docs/workflows.md, "Run as one")
@@ -510,6 +512,8 @@ class RepoSettings(BaseModel):
     phone_audit_max_routes: int | None = Field(None, ge=0, le=50)
     #: answer first, then see the picks (#1473); None = the default, off
     answer_first: bool | None = None
+    #: "Wall around agents' programs" (#1472); None = the default, report
+    agent_wall: Literal["off", "report", "on"] | None = None
     phone_audit_timeout_s: int | None = Field(None, ge=30, le=3600)
     integration_checks: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(default_factory=list, max_length=10)
     #: how often an idle repo syncs; None = 180. The same value as the poll interval turns the feature off

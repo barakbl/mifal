@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from .config import Project
 from .runtime.agent_sdk import is_secret_name
 from .runtime.redact import project_redactor
+from .vcs import git_safe
 
 log = logging.getLogger("mifal.design_documents")
 
@@ -86,7 +87,7 @@ def named_paths(*texts: str) -> list[str]:
 
 def _git(root: Path, *args: str) -> bytes | None:
     try:
-        done = subprocess.run(
+        done = git_safe.run(
             ["git", "-C", str(root), *args], capture_output=True, timeout=GIT_TIMEOUT_S, check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:

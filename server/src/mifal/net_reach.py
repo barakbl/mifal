@@ -75,7 +75,7 @@ def run_reach(project: Project, cfg: NetConfig, language: str, timeout: float = 
     which = " ".join(shlex.quote(f) for f in scenarios) if scenarios else shlex.quote(cfg.folder)
     command = entry["command"].replace("{report}", entry["report"]).replace("{scenarios}", which)
     try:
-        code, out = run_command(command, root, timeout, canceller, env=env, shell=True)
+        code, out = run_command(["/bin/sh", "-c", command], root, timeout, canceller, env=env)
     except OSError as exc:
         return None, f"the reach command could not start: {exc}"
     except subprocess.TimeoutExpired:

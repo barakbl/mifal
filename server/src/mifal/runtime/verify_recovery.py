@@ -305,6 +305,7 @@ class VerifyRecovery:
         report = await asyncio.to_thread(
             run_smoke, self.rt.project.root, step_dir, repo=self.rt.project.root.name, ticket=None, toggle=None,
             suites=[s for s in info.suites if s != "ticket"], env=load_allowed_env(self.rt.project),
+            project=self.rt.project,
         )
         step.files.smoke = "smoke.json" if (step_dir / "smoke.json").is_file() else None
         s = report.summary

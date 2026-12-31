@@ -753,3 +753,36 @@ export function SelfUpdateRow({ values, set }: { values: FormValues; set: (k: st
     </SettingRow>
   )
 }
+
+const WALL_HELP =
+  'A wall around the programs an agent starts (tests, scripts, build tools): they cannot reach mifal’s own address, mifal’s home folder (the owner key) or the login folders (~/.ssh, ~/.claude, ~/.config/gh, the keychain). Report: nothing is blocked, the tries are counted on the run page (macOS), but the programs still start inside the wall, so a tool that needs its own sandbox (a nested sandbox-exec) fails there. On: blocked, and a step whose wall cannot start fails. Off: no wall. On Linux nothing is counted yet, also with On (#1578), and report cannot count and starts no wall; mifal doctor says whether the wall works here.'
+
+/** Per-repo "Wall around agents' programs": Inherit (report) / Report / On / Off. */
+export function WallRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
+  const f = useFieldIds()
+  const value = values.agent_wall ?? INHERIT
+  const items = [
+    { value: INHERIT, label: 'Default (report)' },
+    { value: 'report', label: 'Report only' },
+    { value: 'on', label: 'On' },
+    { value: 'off', label: 'Off' },
+  ]
+  const overridden = value !== INHERIT
+  return (
+    <SettingRow label="Wall around agents’ programs" htmlFor={f.id} descId={f.descId} testId="row-agent-wall" badge={<OverrideBadge overridden={overridden} />} help={WALL_HELP}>
+      <div className="flex items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <Select value={value} items={items} onValueChange={(v) => set('agent_wall', v as string)}>
+            <SelectTrigger id={f.id} data-testid="settings-agent-wall" aria-describedby={describedBy(f.descId, true, false)} className={cn('w-full', controlCls)}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              {items.map((m) => <SelectItem key={m.value} value={m.value} className="min-h-11 md:min-h-0">{m.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        {overridden && <ResetButton label="wall" onClick={() => set('agent_wall', INHERIT)} />}
+      </div>
+    </SettingRow>
+  )
+}

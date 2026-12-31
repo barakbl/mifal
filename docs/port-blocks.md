@@ -82,3 +82,10 @@ A failed design spec does not fail Run tests (the screenshots only prove the req
 failed spec files, at most 3, then "and N more": `Design screenshots: 2 shots from 4 specs; failed: e2e/a.spec.ts, e2e/b.spec.ts`
 (`failed: a, b, c and 2 more` from five). CI may not run that spec (in this repo it runs only the `phone-audit`
 project), so the summary does not say it does.
+
+## The wall closes mifal's own ports
+
+The wall around agents' programs (`docs/security.md`) closes mifal's own ports (8765, 8443, `MIFAL_PORT`, the saved port and the
+port in `server.json`) on every address, by number. A port block never hands out one of them, and a test server that picked one
+for itself could not be reached from inside the wall. The step's block folder (`<home>/tmp/port-block-N`, `MIFAL_TEST_TMP`) is
+opened again inside the closed mifal home.

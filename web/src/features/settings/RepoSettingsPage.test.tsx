@@ -96,6 +96,16 @@ describe('RepoSettingsPage', () => {
     expect(sandboxes.compareDocumentPosition(document.getElementById('production')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('has a Security section with the wall row, in the nav before Brain, in the order of the cards', async () => {
+    renderPage()
+    expect(await screen.findByTestId('row-agent-wall')).toBeInTheDocument()
+    const labels = within(screen.getByRole('navigation', { name: 'Settings sections' })).getAllByRole('button').map((b) => b.textContent)
+    expect(labels.indexOf('Security')).toBeGreaterThan(-1)
+    expect(labels.indexOf('Security')).toBe(labels.indexOf('Brain') - 1)
+    const security = document.getElementById('security')!
+    expect(security.compareDocumentPosition(document.getElementById('brain')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('scrolls to the section named by the URL hash once the form is up', async () => {
     const scroll = stubScrollIntoView()
     renderApp(<RepoSettingsPage />, { path: '/r/widgets/settings#sandboxes', route: '/r/:repo/settings' })
@@ -171,7 +181,7 @@ describe('RepoSettingsPage', () => {
     expect(body).toEqual({
       repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null, tip_effort: null, tip_model: null, planner_boost: null,
       limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null, reuse_agent_tests: null, answer_first: null, follow_up_cleanup: null, follow_up_cleanup_day: null,
-      labels_locked: null, local_tests: null, merge_tests: null, tests_in: null, brain_approval: null, worktree_keep_days: null, idle_poll_interval_s: null, phone_audit_max_routes: null, phone_audit_timeout_s: null,
+      labels_locked: null, local_tests: null, agent_wall: null, merge_tests: null, tests_in: null, brain_approval: null, worktree_keep_days: null, idle_poll_interval_s: null, phone_audit_max_routes: null, phone_audit_timeout_s: null,
       publish: { mode: 'site', dir: 'public', base_url: null }, manager: NO_MANAGER_OVERRIDES, web_access: { domains: [], roles: ['planner', 'coder'], ask: true, hold_minutes: 10, builtin: true, added: [] },
     })
   })

@@ -10,6 +10,7 @@ import subprocess
 import threading
 from pathlib import Path
 
+from .runtime import wall
 from .runtime.childenv import child_environ
 
 log = logging.getLogger("mifal.net")
@@ -80,7 +81,9 @@ def run_command(command: str | list[str], cwd: Path, timeout: float, canceller: 
                 env: dict[str, str] | None = None, shell: bool = False) -> tuple[int, str]:
     """(exit code, the tail of the output). Raises `subprocess.TimeoutExpired` (the group is killed) or `OSError`.
     The environment is mifal's without its process markers, plus `env`."""
-    proc = subprocess.Popen(command, shell=shell, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    # #1472: inside the repo's wall when there is one (HubLoopEnv enters it). `shell=True` is `/bin/sh -c`, so it can be wrapped
+    argv = ["/bin/sh", "-c", command] if shell and isinstance(command, str) else [command] if isinstance(command, str) else list(command)
+    proc = subprocess.Popen(wall.wrapped(argv), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             errors="replace", start_new_session=True, env=child_environ(env), stdin=subprocess.DEVNULL)
     if canceller is not None:
         canceller.add(proc)

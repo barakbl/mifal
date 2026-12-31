@@ -12,6 +12,7 @@ from collections import Counter, OrderedDict
 from pathlib import Path
 
 from ..runtime.ports import GitError, WorktreeState
+from . import git_safe
 from .keep_both import keep_both
 
 _EXCLUDE_LINES = ("/.mifal/runtime/", "/.mifal/prod/", "/.mifal/sandbox/")  # private to the operator (docs/prod.md, docs/sandbox.md)
@@ -141,8 +142,7 @@ class GitCli:
             self.counts[next((a for a in args if not a.startswith("-") and "=" not in a), "?")] += 1
         cmd = [self._git, *(_MIFAL_IDENTITY if identity and not self._has_identity(cwd) else []), *args]
         try:
-            proc = subprocess.run(cmd, cwd=cwd or self._root, capture_output=True, text=True, timeout=self._timeout,
-                                  env=self._env(), input=stdin)
+            proc = self._start(cmd, cwd or self._root, env=self._env(), input=stdin)
         except FileNotFoundError as e:
             raise GitError("git is not installed") from e
         except subprocess.TimeoutExpired as e:
@@ -151,6 +151,15 @@ class GitCli:
             tail = "\n".join(proc.stderr.strip().splitlines()[-8:]) or proc.stdout.strip()[-400:]
             raise GitError(f"`git {' '.join(args)}` failed ({proc.returncode}): {tail}")
         return proc
+
+    def _start(self, cmd: list[str], cwd: Path, env: dict[str, str], input: str | None = None) -> subprocess.CompletedProcess[str]:
+        """Every git process of mifal's own starts here with no hooks and none of the repository's program settings
+        (`git_safe`, #1472): a program inside the wall can write them, and this call runs outside it."""
+        try:
+            argv = git_safe.harden(cmd, cwd, env)
+        except git_safe.HardenError as e:
+            raise GitError(str(e)) from e
+        return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=self._timeout, env=env, input=input)
 
     @staticmethod
     def _env() -> dict[str, str]:
@@ -484,8 +493,9 @@ class GitCli:
         found: list[str] = []
         try:
             self._run(["rev-parse", "--verify", f"{base_ref}^{{tree}}"], cwd=worktree)
-            subprocess.run([self._git, "read-tree", base_ref], cwd=worktree, env=env, capture_output=True, text=True,
-                           timeout=self._timeout, check=True)
+            read = self._start([self._git, "read-tree", base_ref], worktree, env)
+            if read.returncode != 0:
+                raise subprocess.CalledProcessError(read.returncode, "git read-tree", stderr=read.stderr)
             for sha in shas:
                 if sha in same_patch:
                     found.append(sha)
@@ -493,8 +503,7 @@ class GitCli:
                 patch = self._run(["diff-tree", "-p", "--binary", "--no-commit-id", "-r", sha], cwd=worktree).stdout
                 if not patch.strip():
                     continue
-                proc = subprocess.run([self._git, "apply", "-R", "--check", "--cached", "-"], cwd=worktree, env=env,
-                                      input=patch, capture_output=True, text=True, timeout=self._timeout)
+                proc = self._start([self._git, "apply", "-R", "--check", "--cached", "-"], worktree, env, input=patch)
                 if proc.returncode == 0:
                     found.append(sha)
         except subprocess.CalledProcessError as exc:
@@ -579,8 +588,7 @@ class GitCli:
                 self.counts["add"] += 1
                 self.counts["write-tree"] += 1
             for args in (["add", "-A"], ["write-tree"]):
-                proc = subprocess.run([self._git, *args], cwd=worktree, capture_output=True, text=True,
-                                      timeout=self._timeout, env=env)
+                proc = self._start([self._git, *args], worktree, env)
                 if proc.returncode != 0:
                     raise GitError(f"`git {' '.join(args)}` failed ({proc.returncode}): {proc.stderr.strip()[-300:]}")
             return proc.stdout.strip()

@@ -33,6 +33,7 @@ from . import merge_tests_default
 from .settings import load_repo_settings, load_settings
 from .vcs.git import GitCli, git_version
 from .workflows import WorkflowInvalid, WorkflowNotFound, WorkflowStore
+from .vcs import git_safe
 
 Status = Literal["ok", "warn", "error"]
 
@@ -106,7 +107,7 @@ def _check_git(project: Project) -> list[DoctorCheck]:
     if version is None:
         return [_missing("git", "Git", "git is not installed or not on PATH.", "git")]
     try:
-        inside = subprocess.run(
+        inside = git_safe.run(
             ["git", "rev-parse", "--is-inside-work-tree"], cwd=project.root, capture_output=True, text=True,
             timeout=_SUBPROCESS_TIMEOUT_S,
         ).stdout.strip() == "true"
@@ -568,6 +569,18 @@ def _check_fact_check_isolation() -> DoctorCheck:
     return _check("fact_check_isolation", label, "warn", f"{st.detail}. Fact checks do not run until this is fixed.", st.fix, True)
 
 
+def _check_wall() -> DoctorCheck:
+    """#1472: does the wall around the programs of agents work on this computer? Without it a repo whose wall is `on` fails its
+    steps (with the reason); `report` and `off` run as before. On Linux nothing is counted yet, with `on` as well (#1578), and `report` cannot count."""
+    from .runtime import wall
+
+    st = wall.check()
+    label = "Wall around agents' programs"
+    if st.ok:
+        return _check("wall", label, "ok", st.detail)
+    return _check("wall", label, "warn", f"{st.detail}. A repo whose wall is `on` fails its steps until this is fixed.", st.fix, True)
+
+
 def _check_docker() -> DoctorCheck:
     """#1390: information only. Only the Lab's box (`mifal lab try-box`) needs Docker; the rest of mifal never does, so this
     row is `ok` whatever it finds."""
@@ -753,7 +766,7 @@ def run_local(root: Path) -> DoctorReport:
         _check_uv(), _check_node(), _which_fix("npm", "npm", "npm", "node@20", "npm"), _check_claude_on_path(),
         _check_path(), _check_mifal_home(root), _check_owner_key(root), _check_server(root), _check_port(root),
         *gh[2:], sdk, _check_claude_auth(cli), _check_agent_shell(), *_check_tailscale(),
-        _check_docker(), _check_fact_check_isolation(), _check_leftover_programs(root),
+        _check_docker(), _check_fact_check_isolation(), _check_wall(), _check_leftover_programs(root),
         check_one_vault(brain_resolve.resolve(root).path, registered_roots(root)),
     ]
     return DoctorReport(checks=checks, ok=all(c.status != "error" for c in checks))
@@ -779,6 +792,7 @@ def run(project: Project, runtime: DoctorRuntime | None, engine: Engine | None =
             *_check_merge_tests(project, db),
             *_check_tests_in(project, db),
             _check_fact_check_isolation(),
+            _check_wall(),
         ]
     finally:
         if own_engine:

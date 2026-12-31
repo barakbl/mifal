@@ -67,6 +67,25 @@ describe('review depth badges', () => {
   })
 })
 
+describe('the wall (#1472)', () => {
+  it('counts the tries the wall blocked, or would block in report mode, on the step row', async () => {
+    const run = buildRun()
+    const [on, report, none] = run.record.steps.filter((s) => s.role === 'reviewer')
+    on.wall_mode = 'on'
+    on.wall_blocked = 3
+    report.wall_mode = 'report'
+    report.wall_blocked = 2
+    none.wall_mode = 'on'
+    none.wall_blocked = 0
+    setup(run)
+    const rows = await screen.findAllByTestId('step-row')
+    const row = (id: string) => rows.find((r) => r.getAttribute('data-step') === id)!
+    expect(within(row(on.id)).getByTestId('wall-count')).toHaveTextContent('wall blocked 3')
+    expect(within(row(report.id)).getByTestId('wall-count')).toHaveTextContent('wall would block 2')
+    expect(within(row(none.id)).queryByTestId('wall-count')).toBeNull()
+  })
+})
+
 describe('kept approvals', () => {
   it('labels a reviewer skipped because its approval was kept', async () => {
     const run = buildRun()

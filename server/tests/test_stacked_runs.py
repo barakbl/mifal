@@ -1130,6 +1130,67 @@ def test_the_step_record_is_cleared_when_a_step_succeeds_or_fails(tmp_path, monk
             asyncio.run(main(kind, fail))
 
 
+def _refuse_the_wall(monkeypatch):
+    """#1472: the repo's wall is `on` and cannot start, so the tests after the rebase raise `WallRefused`."""
+    from mifal.runtime import wall_scope
+    from mifal.runtime.stack import Stacker
+
+    async def refused(self, rec, base_ref):
+        raise wall_scope.WallRefused("error: the step did not run: the wall did not start. next: run `mifal doctor`")
+
+    monkeypatch.setattr(Stacker, "_targeted_failure", refused)
+
+
+def _wall_events(h: Harness, b: int) -> list[str]:
+    return [e["message"] for seq in h.paths.list_seqs(str(b)) for e in h.events(b, seq)
+            if e["type"] == "error" and "wall for the tests cannot start" in e["message"]]
+
+
+def test_a_wall_that_cannot_start_undoes_the_rebase_tells_it_once_and_is_tried_again_later(tmp_path, monkeypatch):
+    async def main(kind: str):
+        h = await stacked_pair(tmp_path / kind)
+        b = 3
+        await _prepare_step(h, kind)
+        wt = h.paths.worktree(str(b))
+        pushed = remote(h, "rev-parse", f"mifal/issue-{b}")
+        call = h.rt.stack.retarget if kind == "retarget" else h.rt.stack.restack
+        _refuse_the_wall(monkeypatch)
+        assert await call(h.record(b)) is False
+        assert await call(h.record(b)) is False  # the next poll
+        assert git(wt, "rev-parse", "HEAD") == pushed  # not left rebased and unpushed
+        assert remote(h, "rev-parse", f"mifal/issue-{b}") == pushed  # nothing pushed
+        assert not _step_file(h, b).exists()
+        assert not _done(h, kind, b)
+        assert len(_wall_events(h, b)) == 1 and "mifal doctor" in _wall_events(h, b)[0]  # told once, not on each poll
+        assert not any("differs from the PR" in e["message"] for seq in h.paths.list_seqs(str(b)) for e in h.events(b, seq))
+        monkeypatch.undo()  # the wall works again: the same head is tried again (it was no failure)
+        assert await call(h.record(b)) is True
+        assert _done(h, kind, b)
+        await h.rt.stop()
+
+    for kind in ("retarget", "restack"):
+        asyncio.run(main(kind))
+
+
+def test_unstack_and_rebase_onto_base_answer_with_the_text_of_a_wall_that_cannot_start(tmp_path, monkeypatch):
+    async def main():
+        h = await stacked_pair(tmp_path)
+        b = 3
+        await _prepare_step(h, "retarget")
+        wt = h.paths.worktree(str(b))
+        pushed = remote(h, "rev-parse", f"mifal/issue-{b}")
+        _refuse_the_wall(monkeypatch)
+        with pytest.raises(ValueError, match="the wall did not start"):
+            await h.rt.stack.retarget(h.record(b), force=True)
+        with pytest.raises(ValueError, match="the wall did not start"):
+            await h.rt.stack.rebase_onto_base(h.record(b))
+        assert git(wt, "rev-parse", "HEAD") == pushed and remote(h, "rev-parse", f"mifal/issue-{b}") == pushed
+        assert not _step_file(h, b).exists()
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_the_targeted_tests_after_a_rebase_run_once_more_when_they_fail(tmp_path, monkeypatch):
     """#383: one retry of a failed command, as the merge turn does; a failure after that is reported with both tries."""
     from types import SimpleNamespace

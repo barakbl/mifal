@@ -43,6 +43,7 @@ export interface RuntimeSettings {
   /** "Only mifal changes labels": hand edits of mifal labels on GitHub are reverted */
   labels_locked?: boolean
   local_tests?: 'everything' | 'near_change'
+  agent_wall?: 'off' | 'report' | 'on'
   merge_tests?: 'local' | 'ci'
   tests_in?: 'local' | 'ci'
   reuse_agent_tests?: boolean

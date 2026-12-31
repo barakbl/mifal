@@ -18,6 +18,7 @@ from . import home as home_mod
 from . import hub as hub_mod
 from . import logs as logs_mod
 from . import shutdown
+from .runtime import wall_watch
 from .loop_watchdog import LoopWatchdog
 from .logs import request_duration_s
 from .api.deps import ApiError, CreatedNotPlaced
@@ -191,6 +192,7 @@ def create_app(
             await hub.stop()
             await watchdog.stop()
             await hub.drain_workers(since)  # at most 10 s for worker threads, and the log says what it waited for
+            await asyncio.to_thread(wall_watch.watcher.stop)  # #1472: the wall's `log stream` must not outlive the server
             logs_mod.teardown()
 
     owner = OwnerKey.open(hub.home.root)

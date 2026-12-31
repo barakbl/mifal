@@ -205,6 +205,24 @@ def test_a_failed_deploy_fails_the_run_before_the_smoke_tests(live, prod, svc):
     assert svc.paths == []  # no smoke request went out
 
 
+def test_a_report_count_of_a_good_deploy_reaches_the_step_summary(live, prod, monkeypatch):
+    """#1472: under `report` the deploy works and the wall's count of blocked tries is shown on the run, not only in deploy.json."""
+    real = ProdService.deploy
+    hint = "The wall would block 3 tries of programs started by the deploy."
+
+    async def deploy(self, *a, **kw):
+        release, result = await real(self, *a, **kw)
+        return release, result.model_copy(update={"logs_hint": hint})
+
+    monkeypatch.setattr(ProdService, "deploy", deploy)
+    set_mode(live, "auto")
+    seed(live, 504, "low")
+    merge(live, 504)
+    run = finished(live, 504)
+    assert run.status == "succeeded"
+    assert hint in run.steps[0].summary and run.steps[0].summary.startswith("Deployed ")
+
+
 def test_ask_mode_parks_the_run_until_the_deploy_is_approved(live, prod):
     seen = events(live)
     set_mode(live, "ask")

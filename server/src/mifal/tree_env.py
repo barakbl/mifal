@@ -17,6 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from .runtime import wall
+from .vcs import git_safe
+
 SYNC_TIMEOUT_S = 180.0
 PROBE_TIMEOUT_S = 60.0
 #: the variables this module sets, and the ones that would point a tree's python at another one
@@ -24,8 +27,16 @@ SET_KEYS = ("UV_PROJECT_ENVIRONMENT", "UV_NO_SYNC", "UV_FROZEN", "PYTHONDONTWRIT
 DROP_KEYS = ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME")
 
 Run = Callable[..., "subprocess.CompletedProcess[str]"]
-#: how `uv` and `git` are run (tests replace it)
-RUN: Run = subprocess.run
+
+
+def _walled_run(cmd: "list[str]", **kwargs) -> "subprocess.CompletedProcess[str]":
+    """`subprocess.run` inside the wall of the current step (#1472): `uv sync` can run build hooks and `uv run python`
+    imports the tree's own code, so neither may start outside it. No wall in scope: as it is."""
+    return subprocess.run(wall.wrapped(cmd), **kwargs)
+
+
+#: how `uv` is run (tests replace it)
+RUN: Run = _walled_run
 
 
 class TreeEnvError(Exception):
@@ -67,7 +78,7 @@ def same_lock(tree: Path) -> bool:
 
 def head_commit(tree: Path) -> str:
     try:
-        out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tree, capture_output=True, text=True, timeout=30, check=True)
+        out = git_safe.run(["git", "rev-parse", "HEAD"], cwd=tree, capture_output=True, text=True, timeout=30, check=True)
         return out.stdout.strip()
     except (subprocess.SubprocessError, OSError):
         return ""

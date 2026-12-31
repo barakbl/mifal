@@ -37,6 +37,7 @@ from .schemas import (
 )
 from .toggles import TOKEN_ENV_PREFIX, Service, ToggleServiceError, load_prod
 from .util import atomic_write
+from .vcs import git_safe
 
 if TYPE_CHECKING:
     from .hub import RepoContext
@@ -326,7 +327,7 @@ def _merge_sha(src: Sources, pr: PrRef | None) -> str:
 
 def _is_ancestor(project: Project, ancestor: str, descendant: str) -> bool:
     try:
-        proc = subprocess.run(
+        proc = git_safe.run(
             ["git", "-C", str(project.root), "merge-base", "--is-ancestor", ancestor, descendant],
             capture_output=True, timeout=10, stdin=subprocess.DEVNULL,
         )

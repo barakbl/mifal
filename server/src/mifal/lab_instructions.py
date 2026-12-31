@@ -15,6 +15,7 @@ from typing import Any
 from . import lab, lab_blocks
 from .agents import load_agent_meta, strip_frontmatter
 from .config import Project
+from .vcs import git_safe
 
 AGENT_FILE = "agent-planner.md"
 FIELD = "planner_instructions"
@@ -53,7 +54,7 @@ def _commit(project: Project, sha: str, name: str) -> dict[str, Any]:
         raise _bad(f"change.{name} names a commit that is not one: {sha!r}", "use commit:<7 to 40 hex digits>")
     rel = project.agents_dir.relative_to(project.root).as_posix()
     try:
-        p = subprocess.run(
+        p = git_safe.run(
             ["git", "-C", str(project.root), "show", f"{sha}:{rel}/{AGENT_FILE}"],
             capture_output=True, text=True, timeout=30, check=False,
         )

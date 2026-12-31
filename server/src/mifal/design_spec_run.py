@@ -20,7 +20,7 @@ from typing import Any
 
 from . import tree_env
 from .phone_audit import _free_port
-from .runtime import proc_group, spec_review, spec_shots, temp_folders
+from .runtime import proc_group, spec_review, spec_shots, temp_folders, wall
 
 #: the port of the installed mifal service (`mifal serve`); the env's `MIFAL_PORT` adds the one of this process
 SERVICE_PORT = 8765
@@ -58,7 +58,7 @@ def run_captured(cmd: list[str], cwd: Path, env: dict[str, str], timeout: float 
     timeout, with what it printed before the hang. `OSError` when it cannot start."""
     with tempfile.TemporaryFile() as sink:
         try:
-            code = proc_group.run(cmd, cwd, env, timeout, stdout=sink, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            code = proc_group.run(wall.wrapped(cmd), cwd, env, timeout, stdout=sink, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired as exc:
             sink.seek(0)  # what it printed before the hang is the clue: keep it on the exception
             raise subprocess.TimeoutExpired(cmd, timeout, output=sink.read()) from exc

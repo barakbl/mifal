@@ -9,7 +9,6 @@ real vault or worktree: `scripts/replay_learning_gate.py` and `tests/test_learni
 from __future__ import annotations
 
 import json
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -18,6 +17,7 @@ from ..schemas import RetroLearning, RunRecord, StepRecord
 from ..util import utc_now_iso
 from . import learning_gate
 from .paths import TRACE_JSONL
+from ..vcs import git_safe
 
 
 @dataclass
@@ -28,7 +28,7 @@ class Replayed:
 
 
 def _git(cwd: Path, *args: str) -> str:
-    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)  # noqa: S603, S607
+    done = git_safe.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)  # noqa: S603, S607
     return done.stdout.strip()
 
 

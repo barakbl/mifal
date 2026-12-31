@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..schemas import StepTime, StepTimeAsk, StepTimeView, TraceEntry
+from ..vcs import git_safe
 
 log = logging.getLogger(__name__)
 
@@ -108,10 +109,10 @@ class Snapshot:
 def git_snapshot(worktree: Path) -> Snapshot:
     """`git status` of the worktree as a `Snapshot`; empty when git cannot be asked (never raises)."""
     try:
-        head = subprocess.run(  # noqa: S603
+        head = git_safe.run(  # noqa: S603
             ["git", "rev-parse", "HEAD"], cwd=worktree, capture_output=True, text=True, timeout=20, check=False,
         ).stdout.strip()
-        out = subprocess.run(  # noqa: S603
+        out = git_safe.run(  # noqa: S603
             # The watch runs beside the CI step's git writes (merge, reset, commit): it must not take `index.lock`.
             ["git", "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
             cwd=worktree, capture_output=True, timeout=20, check=False,
