@@ -56,6 +56,7 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("runtime/temp_folders.py", "_open_paths"): READ_ONLY + " (`lsof`)",
     ("runtime/wall.py", "_probe"): "the wall's own probe of `sandbox-exec` / `bwrap`",
     ("runtime/wall_landlock.py", "main"): "the Linux wall's own launcher: it applies the rules and then runs the program",
+    ("runtime/wall_count.py", "starter"): "the Linux counter's own launcher (#1578): it only counts and lets every call pass, and runs the program given to it (the wall comes after it, on)",
     ("runtime/wall_watch.py", "ensure"): "the macOS denial log reader (`log stream`)",
     ("sandbox_ssh.py", "_ssh"): "mifal's own ssh to the owner's sandbox host, not code of a repo",
     ("sandbox_ssh.py", "_is_ssh"): READ_ONLY + " (`ps`)",

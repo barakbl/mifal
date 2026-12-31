@@ -268,7 +268,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.server == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -291,8 +291,13 @@ jobs:
       - name: Install server dependencies
         run: uv sync --frozen
         working-directory: server
+      - name: Count experiment (#1578, round 1)
+        # Can Linux count the tries of the wall, and what does it cost? Never fails; the numbers come back as the message of
+        # tests/test_wall_experiment.py, which fails on purpose until docs/security.md has them (scripts/wall_count_experiment.py)
+        run: uv run python ../scripts/wall_count_experiment.py
+        working-directory: server
       - name: Wall tests
-        run: env -u MIFAL_BIND_HOST MIFAL_REQUIRE_WALL=1 uv run pytest -q tests/test_wall.py tests/test_wall_scope.py tests/test_wall_places.py --junitxml=junit.xml
+        run: env -u MIFAL_BIND_HOST MIFAL_REQUIRE_WALL=1 uv run pytest -q tests/test_wall.py tests/test_wall_scope.py tests/test_wall_places.py tests/test_wall_count.py tests/test_wall_experiment.py --junitxml=junit.xml
         working-directory: server
       - name: Time a command inside the wall
         run: uv run python ../scripts/wall_timing.py
