@@ -28,7 +28,7 @@ def enter_sync(
     warn: Callable[[str], None] = lambda text: None,
 ) -> wall.Wall | None:
     """Start the wall of `name` (a folder `<home>/wall/<name>-<tag>/`, unique even when two repos use one name). None when there is none to run (`off`, a fake run, no home,
-    or `report` on a system that cannot count). Raises `WallRefused` when it is `on` and cannot start. Blocking: a thread."""
+    or `report` on a system that cannot count: its `warn` text names why). Raises `WallRefused` when it is `on` and cannot start. Blocking: a thread."""
     if mode == "off" or home is None:
         return None
     if fake and not os.environ.get(wall.FAKE_VAR):  # fake runs (tests, `dev.sh --fake`) start no program of a repo
@@ -40,13 +40,16 @@ def enter_sync(
         warn(f"The wall is not counting: {status.detail}")
         return None
     if mode == "report" and not status.counts:
-        warn(f"The wall's report mode cannot count on this system ({status.kind})")
+        why = f": {status.no_count}" if status.no_count else ""
+        warn(f"The wall's report mode cannot count on this system ({status.kind}){why}")
         return None
     policy = wall.default_policy(mode, home=Path(home), reopen=reopen)
-    w = wall.Wall(policy, Path(home) / "wall" / f"{name}-{policy.tag}")  # the tag makes it ours: names repeat across repos
+    # Linux: the counter goes in front of every command, in both modes (`on` keeps bwrap and Landlock behind it)
+    w = wall.Wall(policy, Path(home) / "wall" / f"{name}-{policy.tag}",  # the tag makes it ours: names repeat across repos
+                  linux_counter=status.counts and status.kind == "bwrap")
     try:
         w.write()
-        if status.counts:
+        if status.counts and not w.linux_counter:  # macOS: the system's denial log; the Linux counter needs no reader
             wall_watch.watcher.ensure()
     except OSError as exc:
         failure = wall.Status(False, status.kind, f"the wall's files or its counter could not start: {exc}", None)
@@ -66,32 +69,40 @@ async def enter(
     return await asyncio.to_thread(enter_sync, mode, home, name, reopen=reopen, fake=fake, warn=warn)
 
 
-def leave_sync(w: wall.Wall | None) -> int:
-    """`leave` for a thread: the tries counted for the wall after the log caught up; forgets its tag."""
+def leave_sync(w: wall.Wall | None) -> int | None:
+    """`leave` for a thread: the tries counted for the wall after the log caught up; forgets its tag. None when the wall
+    could not count (the counter did not start for a command): no number, never 0."""
     if w is None:
         return 0
     try:
-        if w.counts:
+        if w.log_lags:
             time.sleep(wall_watch.GRACE_S)  # flaky-ok: the system's log reaches the watcher a moment after the program
-        return _remember(w, w.blocked())
+        return _remember(w)
     finally:
         wall_watch.watcher.unregister(w)
         shutil.rmtree(w.dir, ignore_errors=True)  # its profile and log are of no use after the step
 
 
-def _remember(w: wall.Wall, count: int) -> int:
-    w.final_count, w.final_last = count, w.last_blocked()
-    return count
+def _remember(w: wall.Wall) -> int | None:
+    """Read the count and the last try. None, with one log line, when the counter could not start for a command of the step."""
+    why = w.count_failed()
+    if why:
+        wall.log.warning("wall: the counter could not start (%s): no number for %s", why, w.dir.name)
+        w.final_count, w.final_last = None, ""
+        return None
+    w.final_count, w.final_last = w.blocked(), w.last_blocked()
+    return w.final_count
 
 
-async def leave(w: wall.Wall | None) -> int:
+async def leave(w: wall.Wall | None) -> int | None:
     """The tries counted for the wall (`on`: blocked, `report`: would have been) after the log caught up; forgets its tag.
-    Cancelled in the grace wait: the tag is forgotten all the same."""
+    Cancelled in the grace wait: the tag is forgotten all the same. None: the wall could not count (`leave_sync`)."""
     if w is None:
         return 0
     try:
-        await asyncio.sleep(wall_watch.GRACE_S)  # the system's log reaches the watcher a moment after the program
-        return await asyncio.to_thread(lambda: _remember(w, w.blocked()))
+        if not w.linux_counter:  # the Linux counter's log is complete when the command returns
+            await asyncio.sleep(wall_watch.GRACE_S)  # the system's log reaches the watcher a moment after the program
+        return await asyncio.to_thread(_remember, w)
     finally:
         wall_watch.watcher.unregister(w)
         shutil.rmtree(w.dir, ignore_errors=True)

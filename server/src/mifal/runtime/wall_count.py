@@ -70,6 +70,11 @@ def opens_for_write(flags: int) -> bool:
     return bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC))
 
 
+def follows(flags: int) -> bool:
+    """Does an open with these flags follow a link in the last part? (`O_NOFOLLOW`, and `O_CREAT|O_EXCL`, do not.)"""
+    return not (flags & os.O_NOFOLLOW or flags & (os.O_CREAT | os.O_EXCL) == (os.O_CREAT | os.O_EXCL))
+
+
 # ---- the filter ----------------------------------------------------------------------------------------------------------
 
 AUDIT_ARCH = {"x86_64": 0xC000003E, "aarch64": 0xC00000B7}
@@ -99,6 +104,34 @@ IOCTL_ID_VALID = (1 << 30) | (8 << 16) | (0x21 << 8) | 2
 
 def machine() -> str:
     return os.uname().machine
+
+
+#: the first kernel with what the watcher needs: `SECCOMP_USER_NOTIF_FLAG_CONTINUE` (5.5) and the hang-up of the listener when
+#: no program uses the filter any more (5.9). On 5.0 to 5.8 every answer fails and the command would wait for ever.
+MIN_KERNEL = (5, 9)
+
+
+def kernel_version(release: str) -> tuple[int, int] | None:
+    """(major, minor) of a kernel release such as `6.8.0-1020-azure` or `5.15.167.4-microsoft-standard-WSL2` (None: unreadable)."""
+    parts = release.split(".")
+    if len(parts) < 2 or not parts[0].isdigit():
+        return None
+    minor = ""
+    for ch in parts[1]:
+        if not ch.isdigit():
+            break
+        minor += ch
+    return (int(parts[0]), int(minor)) if minor else None
+
+
+def kernel_problem(release: str) -> str | None:
+    """Why this kernel cannot count (None when it can)."""
+    found = kernel_version(release)
+    if found is None:
+        return f"the kernel version {release!r} cannot be read"
+    if found < MIN_KERNEL:
+        return f"the kernel {release} is too old to count (it needs Linux {MIN_KERNEL[0]}.{MIN_KERNEL[1]} or newer)"
+    return None
 
 
 def build_filter(arch: str, calls: tuple[str, ...] | None = None) -> bytes:
@@ -154,9 +187,17 @@ def signed32(value: int) -> int:
     return struct.unpack("=i", struct.pack("=I", value & 0xFFFFFFFF))[0]
 
 
-def real_path(path: str) -> tuple[str, bool]:
+def real_path(path: str, follow: bool = True) -> tuple[str, bool]:
     """(the real path, whether it exists): the kernel follows every link when it opens the path (`O_PATH` reads nothing and
-    starts nothing). A path that does not exist is resolved up to its last part (a new file in a closed folder is a try)."""
+    starts nothing). A path that does not exist is resolved up to its last part (a new file in a closed folder is a try).
+    `follow=False` is for calls that act on the last part itself (`unlink`, `rmdir`, `rename`, `mkdir`, an open with
+    `O_NOFOLLOW`): only the folder is resolved, so removing a link that points into a closed folder is no try there."""
+    if not follow:
+        folder, name = os.path.split(path.rstrip("/") or "/")
+        if not name:
+            return real_path(path)
+        resolved = os.path.join(real_path(folder or ".")[0], name)
+        return resolved, os.path.lexists(resolved)
     try:
         fd = os.open(path, os.O_PATH)
     except OSError:
@@ -209,9 +250,9 @@ class Watch:
         for pid in list(self.mems):
             self.drop(pid)
 
-    def resolve(self, pid: int, read, dirfd: int | None, ptr: int) -> tuple[str, bool] | None:
+    def resolve(self, pid: int, read, dirfd: int | None, ptr: int, follow: bool = True) -> tuple[str, bool] | None:
         """(the real path, whether it exists) of the string at `ptr` seen from the program (relative to its folder or to the
-        folder of `dirfd`)."""
+        folder of `dirfd`). `follow=False`: a link in the last part stays itself (see `real_path`)."""
         path = read_cstr(read, ptr)
         if not path:
             return None
@@ -221,7 +262,7 @@ class Watch:
             except OSError:
                 return None
             path = os.path.join(base, path)
-        return real_path(path)
+        return real_path(path, follow)
 
     def one(self, pid: int, nr: int, a: tuple[int, ...]) -> str | None:
         """The words of the try the call is, or None when it is none (or cannot be read: it is never counted then)."""
@@ -234,24 +275,25 @@ class Watch:
         write, flags = True, 0
         if name in ("open", "creat"):
             flags = os.O_WRONLY if name == "creat" else a[1] & 0xFFFFFFFF
-            found = self.resolve(pid, read, None, a[0])
+            found = self.resolve(pid, read, None, a[0], follows(flags))
         elif name == "openat":
             flags = a[2] & 0xFFFFFFFF
-            found = self.resolve(pid, read, signed32(a[0]), a[1])
+            found = self.resolve(pid, read, signed32(a[0]), a[1], follows(flags))
         elif name == "openat2":
             head = read(a[2], 8)  # struct open_how: the flags come first
             if len(head) < 8:
                 return None
             flags = struct.unpack("=Q", head)[0] & 0xFFFFFFFF
-            found = self.resolve(pid, read, signed32(a[0]), a[1])
+            found = self.resolve(pid, read, signed32(a[0]), a[1], follows(flags))
         elif name in ("mkdir", "unlink", "rmdir"):
-            found = self.resolve(pid, read, None, a[0])
+            found = self.resolve(pid, read, None, a[0], False)
         elif name in ("mkdirat", "unlinkat"):
-            found = self.resolve(pid, read, signed32(a[0]), a[1])
+            found = self.resolve(pid, read, signed32(a[0]), a[1], False)
         elif name == "rename":
-            found = self.first_closed([self.resolve(pid, read, None, a[0]), self.resolve(pid, read, None, a[1])])
+            found = self.first_closed([self.resolve(pid, read, None, a[0], False), self.resolve(pid, read, None, a[1], False)])
         else:  # renameat, renameat2: both ends
-            found = self.first_closed([self.resolve(pid, read, signed32(a[0]), a[1]), self.resolve(pid, read, signed32(a[2]), a[3])])
+            found = self.first_closed([self.resolve(pid, read, signed32(a[0]), a[1], False),
+                                       self.resolve(pid, read, signed32(a[2]), a[3], False)])
         if found is None or flags & os.O_PATH:
             return None
         if name in ("open", "creat", "openat", "openat2"):
@@ -494,6 +536,9 @@ def starter(cfg: Config, cmd: list[str], theirs: socket.socket, group: int) -> N
     try:
         if machine() not in SYSCALLS:
             raise OSError(0, f"this processor ({machine()}) is not supported")
+        problem = kernel_problem(os.uname().release)
+        if problem is not None:
+            raise OSError(0, problem)
         calls = CONNECT_ONLY if cfg.watch == "connect" else None
         listener = install(machine(), calls)
         # from here every call in the list waits for S: only calls that are not in it, until the listener is sent
@@ -503,6 +548,8 @@ def starter(cfg: Config, cmd: list[str], theirs: socket.socket, group: int) -> N
     except Exception as exc:  # noqa: BLE001 - whatever goes wrong here, the command still runs, uncounted
         theirs.send(f"F{getattr(exc, 'strerror', None) or exc}".encode())
     theirs.close()
+    for sig in (signal.SIGPIPE, signal.SIGXFSZ):  # Python starts with these ignored and exec keeps that: the command must see its own
+        signal.signal(sig, signal.SIG_DFL)
     try:
         os.execv(exe, cmd)
     except OSError as exc:
@@ -544,7 +591,10 @@ def run(cfg: Config, cmd: list[str]) -> int:
             elif kind == "exit":
                 return int(value)
             elif kind == "sig":
-                signal.signal(int(value), signal.SIG_DFL)
+                try:
+                    signal.signal(int(value), signal.SIG_DFL)  # not for SIGKILL: no handler can be set for it (EINVAL)
+                except (OSError, ValueError):
+                    pass
                 os.kill(os.getpid(), int(value))
                 return 128 + int(value)
             elif kind == "fail":

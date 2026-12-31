@@ -329,3 +329,52 @@ def test_the_wall_folder_is_gone_after_the_block(tmp_path, monkeypatch):
 
     asyncio.run(main())
     assert not seen[0].exists()
+
+
+# ---- the Linux counter (#1578) -----------------------------------------------------------------------------------------
+
+
+def _linux_wall(monkeypatch, counts: bool, why: str = ""):
+    monkeypatch.setattr(wall, "check", lambda **_: wall.Status(True, "bwrap", "ok", None, counts, "/usr/bin/bwrap", why))
+    monkeypatch.setattr(wall, "detect", lambda: ("bwrap", "/usr/bin/bwrap"))
+    monkeypatch.setattr(wall_watch.watcher, "ensure", lambda: pytest.fail("the Linux counter needs no denial-log reader"))
+
+
+def test_a_linux_wall_that_counts_starts_the_counter_in_both_modes_and_leaves_without_waiting(tmp_path, monkeypatch):
+    _linux_wall(monkeypatch, True)
+    monkeypatch.setattr(wall_watch, "GRACE_S", 3600.0)  # a wait for the log would never end: the counter's log is complete
+    home = tmp_path / "mifal-home"
+    for mode in ("report", "on"):
+        w = wall_scope.enter_sync(mode, home, f"n-{mode}")
+        assert w is not None and w.linux_counter and w.counts and not w.log_lags
+        w.log_path.write_text("tried\ta connection to port 9\ntried\treading /u/.ssh/id\n")
+        assert asyncio.run(wall_scope.leave(w)) == 2
+        assert (w.final_count, w.final_last) == (2, "reading /u/.ssh/id")
+    again = wall_scope.enter_sync("on", home, "n-sync")
+    assert again is not None and wall_scope.leave_sync(again) == 0
+
+
+def test_a_linux_wall_that_cannot_count_says_why_in_report_and_blocks_without_a_number_in_on(tmp_path, monkeypatch):
+    why = "the kernel 5.4.0 is too old to count (it needs Linux 5.9 or newer)"
+    _linux_wall(monkeypatch, False, why)
+    home = tmp_path / "mifal-home"
+    warned: list[str] = []
+    assert wall_scope.enter_sync("report", home, "n-report", warn=warned.append) is None  # as after #1472: no wall
+    assert len(warned) == 1 and why in warned[0]
+    w = wall_scope.enter_sync("on", home, "n-on")
+    assert w is not None and not w.linux_counter and w.argv(["true"])[0] == "/usr/bin/bwrap"  # today's command
+
+
+def test_a_counter_that_could_not_start_for_a_command_gives_no_number_not_zero(tmp_path, monkeypatch):
+    _linux_wall(monkeypatch, True)
+    monkeypatch.setattr(wall_watch, "GRACE_S", 0.0)
+    home = tmp_path / "mifal-home"
+    w = wall_scope.enter_sync("on", home, "n-failed")
+    assert w is not None
+    (w.dir / wall.COUNT_FAILED).write_text("seccomp refused the filter\n")
+    assert w.count_failed() == "seccomp refused the filter"
+    assert asyncio.run(wall_scope.leave(w)) is None and w.final_count is None and w.report_line() == ""
+    again = wall_scope.enter_sync("report", home, "n-failed-sync")
+    assert again is not None
+    (again.dir / wall.COUNT_FAILED).write_text("x\n")
+    assert wall_scope.leave_sync(again) is None

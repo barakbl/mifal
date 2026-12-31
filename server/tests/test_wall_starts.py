@@ -55,6 +55,7 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("runtime/proc_group.py", "run"): "the helper itself: every caller passes `wall.wrapped(...)` (checked above)",
     ("runtime/temp_folders.py", "_open_paths"): READ_ONLY + " (`lsof`)",
     ("runtime/wall.py", "_probe"): "the wall's own probe of `sandbox-exec` / `bwrap`",
+    ("runtime/wall.py", "_probe_count"): "the wall's own probe of the Linux counter (a made-up connection and a made-up file, in a temporary folder)",
     ("runtime/wall_landlock.py", "main"): "the Linux wall's own launcher: it applies the rules and then runs the program",
     ("runtime/wall_count.py", "starter"): "the Linux counter's own launcher (#1578): it only counts and lets every call pass, and runs the program given to it (the wall comes after it, on)",
     ("runtime/wall_watch.py", "ensure"): "the macOS denial log reader (`log stream`)",

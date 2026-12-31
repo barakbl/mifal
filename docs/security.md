@@ -101,9 +101,47 @@ and the real one is untouched; reading finds nothing.
 **Report and the count.** On macOS each rule has a twin: `on` denies and `report` allows with a report, both marked with the
 step's tag in the system log. mifal reads that log (`log stream`, one for the whole server, stopped when the server stops) and
 counts a try for each report, so `report` counts exactly the tries that `on` blocks. The run page shows "wall blocked N"
-(`on`) or "wall would block N" (`report`) on the step. **Linux has no such log:** `report` runs the step without a wall and
-says so in an event (nothing is counted, nothing is blocked), and `on` blocks but counts nothing (the run page shows no number).
-This is a known gap: the kernel (Landlock, bwrap) tells a program "refused" but does not log it where mifal could count it.
+(`on`) or "wall would block N" (`report`) on the step. **Linux has no such log** (the kernel tells a program "refused" and
+writes nothing mifal can read), so it counts with a launcher of its own: see "Counting on Linux" below. Where that is not
+possible (an old kernel), `report` runs the step without a wall and says why in an event, and `on` blocks but shows no number,
+as after #1472.
+
+**Counting on Linux (#1578).** What was tried, on `ubuntu-latest` without root and without a new service:
+
+| Idea | Works? | Why |
+|---|---|---|
+| The messages Landlock writes (the audit log, kernel trace events) | **No** | They need elevated privileges and are system-wide; Landlock has no "count only" mode, so `report` could never use them either. On the machine tried (kernel 7.3.7, a non-root user) neither the audit log nor `dmesg` could be read. |
+| A launcher in front of the command that watches the calls (seccomp user notification) and lets every one pass | **Yes**, from Linux 5.9 | A filter hands `connect()` and the file opens and changes to a watcher, which reads the path or the address, writes one line and answers "continue". No root is needed (`no_new_privs`). Before 5.9 it cannot answer "continue" (5.5) and cannot tell that the last program has ended (5.9), so the counter refuses to start there (from kernel history; not tried on such a kernel): those stay as after #1472. The kernel the wall needs for the ports (Linux 6.7, Landlock) is newer, so this only matters when the wall itself runs. |
+
+The launcher is `runtime/wall_count.py` (standard library only). It **only counts and always lets the call go on**: bwrap and
+Landlock still do the blocking, unchanged, so a trick against the counter can spoil the number but never opens the wall.
+`report` is the counter and the command (nothing is blocked); `on` is the counter, then bwrap, Landlock and the command. It is
+the same counter with the same folders in both modes, so the same tries give the same number; the test
+`test_report_counts_the_same_tries_that_on_blocks` checks that in the CI job `wall-linux`, with exact numbers. A try is
+one connection to one of mifal's ports (TCP), one read of a file or folder that exists in a closed folder, or one write, create,
+rename or delete in a closed folder; looking at a file (`stat`) and reading what does not exist are none, as on macOS. The words
+in `blocked.log`, on the run page and in the line for the agent are the words of macOS. The log is complete when the command
+returns (each line is written before the call goes on), so there is no 0.5 s wait to let a log catch up.
+
+How it starts: the counter forks a watcher (it is the subreaper, so it stays an ancestor of every program the command starts,
+which Ubuntu's `ptrace_scope=1` needs to let it read their memory). The command installs the filter and hands the listener to the
+watcher. The watcher lives until no program uses the filter any more, also after the launcher returned (a background program is
+still counted). If the filter cannot be installed (kernel older than 5.9, another processor, the kernel says no) the command runs
+**without** the counter and the reason goes to `count-failed` next to the log; `wall.check()` runs the counter once for real
+(both modes, made-up connection and file) and the doctor says why when it cannot count.
+
+*What it costs.* Each command starts a small Python launcher (`python -S`, about 26 ms of start) and each watched call (a file
+open or a connection) is one round trip to the watcher. On the machine tried (an OrbStack container, kernel 7.3.7, aarch64,
+10 cores; **not** GitHub's runner, `scripts/wall_count_experiment.py`, a median of a few runs): `true` 0.2 ms bare, 46 ms in the wall
+of #1472, 14 ms behind the counter, 64 ms in the wall and the counter; `python -c pass` 5.7, 54, 20 and 72 ms; a worst case of 20 000
+file opens in one process 48 ms bare, 98 ms in the wall, 192 ms counted and 248 ms in the wall and counted (`connect` alone: 64 ms).
+The numbers of GitHub's runner (`ubuntu-latest`, its kernel and the cost of a test run) are printed by the CI job `wall-linux`;
+they are copied here by the next change, and the owner's limit for a test run (10%) is checked against them.
+
+*Limits.* Counting needs a wall that works (Linux 6.7 or newer for the ports), also in `report`. In `report` a counted command
+cannot gain privileges (`no_new_privs`): `sudo`, `su` and rootless Podman do not start there (`on` has this already). A program that
+needs a seccomp listener of its own gets `EBUSY`. Calls made through `io_uring` and 32-bit programs are not counted (they are still
+blocked with `on`). Only x86_64 and aarch64 are counted.
 
 **Where a `report` count is shown.** A step: its run page. A deploy: the deploy job log, and a verify run's deploy step summary. The
 merge stage, the tests of a stack rebase, an umbrella pass (once per new text) and a design check: one `info` event on the run.
@@ -151,17 +189,17 @@ run for mifal's calls, so mifal's `push` does not upload LFS objects; a repo tha
 **What the agent sees.** The system prompt tells an agent that its programs run in a wall on purpose. A command that was
 blocked also prints one line: "mifal's wall blocked <what>. This is on purpose ... Do not try again", so it does not try again
 and again. That line follows the output of the agent's shell command, of a check script (in its summary) and of `run_shell`
-(the setup and test commands). On Linux nothing says *what* was blocked: a failing command is followed by one generic line
-("if this failed because it could not reach mifal's address or the login folders, that is the wall, on purpose") and the
-system prompt says the same.
+(the setup and test commands). On Linux the counter says *what* was blocked, as macOS does. Where it cannot count (an old
+kernel) a failing command is followed by one generic line ("if this failed because it could not reach mifal's address or the
+login folders, that is the wall, on purpose") and the system prompt says the same.
 
 **When it can't start.** With `on` the step **fails** with `error: the step did not run, because the wall around its
 programs cannot start: <why>. next: <what to do>`. It never runs without the wall in silence. `report` and `off` run as
 before (`report` adds a warning event). `mifal doctor` (`wall`) says whether the wall works on this computer; it starts the
 wall for real and tries to reach a closed port. Inside another sandbox (`sandbox-exec` cannot nest) the wall does not start:
 mifal's own tests that need it skip there. CI has a job of its own for the Linux half, `wall-linux` (`.github/workflows/ci.yml`):
-it installs bubblewrap on `ubuntu-latest`, runs `tests/test_wall.py`, `tests/test_wall_scope.py` and `tests/test_wall_places.py` with `MIFAL_REQUIRE_WALL=1`,
-so a wall that cannot start there **fails** the job instead of skipping the tests, and it is part of the required `test` check.
+it installs bubblewrap on `ubuntu-latest`, runs `tests/test_wall.py`, `tests/test_wall_scope.py`, `tests/test_wall_places.py` and `tests/test_wall_count.py` with `MIFAL_REQUIRE_WALL=1`,
+so a wall that cannot start or cannot count there **fails** the job instead of skipping the tests, and it is part of the required `test` check.
 It passed on commit `907acf6` (30 Dec 2026): the Linux wall blocks mifal's port and the closed folders there, in Python, node and shell, through a link and a child process.
 
 **Time.** Measured on an M-series Mac: a program started in the wall takes about 17 ms longer (`true`: 5.5 ms to 22.7 ms;
@@ -175,7 +213,7 @@ takes about 106 ms longer in the wall: `true` 0.5 ms bare, 106.4 ms in the wall;
 **Deploys.** A deploy is inside the wall (owner, 30 Dec 2026). With `on`, a deploy that needs a closed folder (for example an SSH
 key in `~/.ssh`) fails, and the failed deploy says that the wall blocked it on purpose and how to go on: set the wall of that
 repo to `off`. If the wall cannot start, the deploy does not run and says why. With `report` the deploy works as today and the
-tries are counted (macOS): the deploy job log gets one line, "The wall would block N try(ies) ...", and a smoke report gets the same line as a warning; the status does not change. There is no exception and no setting only for deploys.
+tries are counted: the deploy job log gets one line, "The wall would block N try(ies) ...", and a smoke report gets the same line as a warning; the status does not change. There is no exception and no setting only for deploys.
 
 **What it can't stop.**
 
@@ -198,9 +236,9 @@ tries are counted (macOS): the deploy job log gets one line, "The wall would blo
   mifal checks for it when the step starts (`on` stops the step, `report` warns), but an agent that edits that file in the
   middle of a session is not stopped.
 - **Network other than TCP**, and **a secret a program already has** (in its environment).
-- **Linux:** the Unix socket of the SSH agent is not closed; `report` cannot count and runs without a wall; **`on` blocks but
-  counts nothing** and names nothing that was blocked (only the generic line). Counting there comes later (#1578). The setting's
-  help text and `mifal doctor` (`wall`) say so.
+- **Linux:** the Unix socket of the SSH agent is not closed. A kernel older than 5.9 cannot count: `report` runs without a wall
+  and `on` blocks but shows no number (the generic line). `mifal doctor` (`wall`) says so and why. Other limits of the counter
+  are under "Counting on Linux".
 
 **What was tried inside the wall (macOS, `on`, the real policy: the real `~/.mifal` closed, 28 Dec 2026).**
 

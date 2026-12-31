@@ -104,6 +104,38 @@ def test_the_filter_checks_the_architecture_and_hands_only_the_listed_calls_to_t
     assert len(only) // 8 == 4 + 1 + 2
 
 
+def test_a_kernel_that_is_too_old_to_answer_is_found_by_its_version_with_any_distro_suffix():
+    assert wall_count.kernel_version("6.8.0-1020-azure") == (6, 8)
+    assert wall_count.kernel_version("5.15.167.4-microsoft-standard-WSL2") == (5, 15)
+    assert wall_count.kernel_version("7.3.7-orbstack") == (7, 3)
+    assert wall_count.kernel_version("6.1") == (6, 1)
+    assert wall_count.kernel_version("6.x") is None and wall_count.kernel_version("") is None and wall_count.kernel_version("abc.1") is None
+    for old in ("5.4.0-182-generic", "5.8.18", "4.19.0-25-amd64"):
+        assert "too old" in (wall_count.kernel_problem(old) or "") and "5.9" in wall_count.kernel_problem(old)
+    for fine in ("5.9.0", "5.10.0-27-amd64", "6.8.0-1020-azure", "7.0.0-1020-azure"):
+        assert wall_count.kernel_problem(fine) is None
+    assert "cannot be read" in (wall_count.kernel_problem("???") or "")
+
+
+def test_open_flags_that_do_not_follow_a_link():
+    assert wall_count.follows(os.O_RDONLY) and wall_count.follows(os.O_WRONLY | os.O_CREAT)
+    assert not wall_count.follows(os.O_RDONLY | os.O_NOFOLLOW) and not wall_count.follows(os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+
+
+@pytest.mark.skipif(not LINUX, reason="`O_PATH` (what the watcher resolves with) is Linux's")
+def test_a_link_in_the_last_part_stays_a_link_for_the_calls_that_act_on_it(tmp_path):
+    target = tmp_path / "closed" / "file"
+    target.parent.mkdir()
+    target.write_text("x")
+    link = tmp_path / "work" / "link"
+    link.parent.mkdir()
+    link.symlink_to(target)
+    folder = os.path.realpath(tmp_path / "work")
+    assert wall_count.real_path(str(link)) == (os.path.realpath(target), True)  # an open follows it
+    assert wall_count.real_path(str(link), follow=False) == (f"{folder}/link", True)  # an unlink or a rename does not
+    assert wall_count.real_path(str(tmp_path / "work" / "new"), follow=False) == (f"{folder}/new", False)
+
+
 def test_the_command_line_is_read_and_a_bad_one_stops_with_the_usage():
     cfg, cmd = wall_count.parse(["--log", "/x/log", "--ports", "1,2", "--closed", "/a", "--closed", "/b", "--reopen", "/c",
                                  "--reopen-read", "/d", "--watch", "connect", "--", "echo", "hi"])
@@ -261,6 +293,8 @@ os.makedirs({str(place.home / 'sub')!r})
 def test_the_exit_code_and_a_signal_end_pass_through(place):
     assert place.run(["sh", "-c", "exit 7"]).returncode == 7
     assert place.run(["sh", "-c", "kill -TERM $$"]).returncode == -signal.SIGTERM
+    killed = place.run(["sh", "-c", "kill -KILL $$"])  # no handler can be set for it: the launcher must still end by the same signal
+    assert killed.returncode == -signal.SIGKILL and "Traceback" not in killed.stderr
     assert place.run(["/nonexistent-program"]).returncode == 127
 
 
@@ -273,25 +307,82 @@ def test_the_output_closes_when_the_command_ends_and_a_child_process_is_counted(
 
 @real
 def test_a_program_left_in_the_background_is_counted_after_the_launcher_returned(place):
-    flag = place.root / "go"
-    proc = place.run(["sh", "-c", f"(while [ ! -e {flag} ]; do :; done; cat {place.ssh}/id_made_up > /dev/null) > /dev/null 2>&1 & echo started"])
-    assert (proc.returncode, proc.stdout) == (0, "started\n")
-    assert place.lines() == []
-    flag.write_text("go")
-    until(lambda: place.lines(), "the background program's try is counted")
-    assert len(place.lines()) == 1
+    fifo = place.root / "go"
+    os.mkfifo(fifo)  # the background program waits on it without using the processor
+    proc = place.run(["sh", "-c", f"(read _ < {fifo}; cat {place.ssh}/id_made_up) > /dev/null 2>&1 & echo started"])
+    try:
+        assert (proc.returncode, proc.stdout) == (0, "started\n")
+        assert place.lines() == []
+
+        def release() -> bool:
+            try:
+                fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)  # ENXIO until the program has opened its end
+            except OSError:
+                return False
+            os.write(fd, b"go\n")
+            os.close(fd)
+            return True
+
+        until(release, "the background program waits for its flag")
+        until(lambda: place.lines(), "the background program's try is counted")
+        assert len(place.lines()) == 1
+    finally:
+        release_fd = None
+        try:
+            release_fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+            os.write(release_fd, b"go\n")
+        except OSError:
+            pass  # nobody waits any more
+        finally:
+            if release_fd is not None:
+                os.close(release_fd)
+
+
+@real
+def test_the_command_does_not_start_with_sigpipe_or_sigxfsz_ignored(place):
+    """Python starts with them ignored and exec keeps that: `yes | head` in a counted command must end quietly, as outside."""
+    proc = place.run(["sh", "-c", "grep SigIgn /proc/self/status"])
+    ignored = int(proc.stdout.split()[1], 16)
+    assert ignored & (1 << (signal.SIGPIPE - 1)) == 0 and ignored & (1 << (signal.SIGXFSZ - 1)) == 0, proc.stdout
+    piped = place.run(["sh", "-c", "yes | head -n 1"])
+    assert (piped.returncode, piped.stdout, piped.stderr) == (0, "y\n", "")
+
+
+@real
+def test_removing_a_link_that_points_into_a_closed_folder_is_no_try_but_removing_a_file_in_it_is(place):
+    link = place.root / "link-to-key"
+    link.symlink_to(place.ssh / "id_made_up")
+    proc = place.run(["sh", "-c", f"rm {link}; rm {place.ssh}/id_made_up"])
+    assert proc.returncode == 0, proc.stderr
+    assert [ln.partition("\t")[2] for ln in place.lines()] == [f"writing {os.path.realpath(place.ssh)}/id_made_up"]
 
 
 @real
 def test_when_the_launcher_is_killed_the_command_goes_with_it(place):
     ready = place.root / "ready"
-    proc = subprocess.Popen(place.argv(["sh", "-c", f"touch {ready}; exec sleep 300"]), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # the command publishes its own number (written whole, then moved into place) and becomes `sleep`
+    script = f"echo $$ > {ready}.tmp && mv {ready}.tmp {ready}; exec sleep 300"
+    proc = subprocess.Popen(place.argv(["sh", "-c", script]), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    command = 0
     try:
         until(ready.exists, "the command started")
+        command = int(ready.read_text())
         proc.kill()
         proc.wait(timeout=30)
-        until(lambda: not any(Path(f"/proc/{p}/cmdline").read_bytes().startswith(b"sleep\x00300") for p in map(int, filter(str.isdigit, os.listdir("/proc")))
-                              if Path(f"/proc/{p}/cmdline").exists()), "the command ended")
+
+        def gone() -> bool:
+            try:
+                os.kill(command, 0)
+            except ProcessLookupError:
+                return True
+            return False
+
+        until(gone, "the command ended")
     finally:
         proc.kill()
         proc.wait()
+        if command:
+            try:
+                os.kill(command, signal.SIGKILL)
+            except ProcessLookupError:
+                pass

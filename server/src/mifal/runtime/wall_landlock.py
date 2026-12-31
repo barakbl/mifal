@@ -7,6 +7,7 @@ Exit 126 and one line on stderr when the kernel cannot do it, so `wall.check()` 
 
 from __future__ import annotations
 
+import _signal as signal  # the C module: `signal` costs an import of `enum` on every command
 import ctypes
 import os
 import struct
@@ -52,6 +53,8 @@ def main(argv: list[str]) -> int:
     except (OSError, ValueError) as exc:
         print(f"error: the wall could not close ports: {exc}", file=sys.stderr)
         return 126
+    for sig in (signal.SIGPIPE, signal.SIGXFSZ):  # Python starts with these ignored and exec keeps that: the command must see its own
+        signal.signal(sig, signal.SIG_DFL)
     try:
         os.execvp(argv[3], argv[3:])
     except OSError as exc:

@@ -156,6 +156,7 @@ Fix: on Linux install it (`sudo apt-get install -y bubblewrap`, needs a person),
 
 Symptom: `wall` is `warn`: "the wall did not start" or "sandbox-exec / bwrap is missing". A repo whose `agent_wall` is `on` then fails its steps with `error: the step did not run, because the wall around its programs cannot start`.
 Cause: the wall around the programs agents start (it closes mifal's address, mifal's home and the login folders) needs `sandbox-exec` (macOS, part of the system, cannot start inside another sandbox) or `bwrap` (Linux, the package `bubblewrap`, user namespaces allowed, kernel 6.7 or newer for Landlock). `doctor` starts it for real and tries to reach a closed port.
+Not a fault: `wall` stays `ok` and says "it cannot count here: <reason>" when the wall works but the counter cannot (a Linux kernel older than 5.9, or the counter did not start). Nothing is blocked less; the run page shows no number (never 0) and `report` starts no wall. Linux 5.9 or newer counts (6.7 or newer for the wall itself).
 Fix: on Linux install it (`sudo apt-get install -y bubblewrap`, needs a person) and use a newer kernel; on macOS run mifal outside another sandbox. Or set the repo's `agent_wall` to `report` or `off` in the repo settings (needs a person: it decides what agents' programs may reach). Then run `mifal doctor` again.
 
 ## leftover_programs

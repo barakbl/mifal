@@ -8,7 +8,8 @@ worktree, temp folders, tool caches, other local ports and the internet.
 macOS: a `sandbox-exec` profile (allow by default, then close). Linux: `bwrap` hides the closed folders and a small
 Landlock launcher (`wall_landlock.py`) closes the ports. The builders are pure functions of real paths, so a test checks
 what they build on every system. Setting per repo: `off`, `report` (nothing is blocked; what would be blocked is counted
-by `wall_watch.py`) or `on`. No FastAPI, no clock.
+by `wall_watch.py`) or `on`. On Linux a third small launcher (`wall_count.py`, #1578) goes in front of the command and
+counts the tries (`report`: it is the only thing around the command; `on`: bwrap and Landlock still block). No FastAPI, no clock.
 """
 
 from __future__ import annotations
@@ -45,6 +46,9 @@ BLOCKED_POLLS = 3
 #: macOS: setuid programs fail to start inside a profile ("Operation not permitted"); these are started outside it (they read nothing of ours)
 SETUID_TOOLS = ("/bin/ps", "/usr/bin/top")
 LANDLOCK_LAUNCHER = Path(__file__).with_name("wall_landlock.py")
+COUNT_LAUNCHER = Path(__file__).with_name("wall_count.py")
+#: what a Linux step's folder holds when the counter could not start for a command (its reason, one line)
+COUNT_FAILED = "count-failed"
 #: shown to the agent when its program was blocked (the wrapper prints it); the wording says: on purpose, don't retry
 BLOCKED_TEXT = (
     "mifal's wall blocked {what}. This is on purpose: programs you start may not reach mifal or the owner's logins. "
@@ -82,7 +86,8 @@ class Policy:
 
 @dataclass(frozen=True)
 class Status:
-    """Whether the wall works here. `counts` says whether `report` can count (macOS only)."""
+    """Whether the wall works here. `counts` says whether the wall can count the tries (macOS: the system log; Linux: the
+    counter of #1578), also in `report`; `no_count` is why not, when the wall works but cannot count (Linux only)."""
 
     ok: bool
     kind: str  # sandbox-exec | bwrap | none
@@ -90,6 +95,7 @@ class Status:
     fix: str | None = None
     counts: bool = False
     exe: str | None = None
+    no_count: str = ""
 
 
 def real(path: str | Path) -> str:
@@ -217,15 +223,33 @@ def detect() -> tuple[str, str] | None:
     return None
 
 
-def wrap(p: Policy, argv: Sequence[str], profile: str | Path | None = None) -> list[str]:
-    """`argv` inside the wall. `off` and (on Linux) `report` run it as it is. On macOS the profile is a file when `profile`
-    is given (a step keeps one), else the argument itself."""
+def counter_argv(p: Policy, log: str | Path, python: str | None = None) -> list[str]:
+    """The Linux counter in front of a command (`wall_count.py`): it logs what `on` blocks and blocks nothing itself. It gets
+    the same folders that `linux_argv` hides (those that exist), so `report` and `on` count the same tries."""
+    out = [python or sys.executable, "-S", str(COUNT_LAUNCHER), "--log", os.fspath(log), "--ports", ",".join(str(x) for x in p.ports)]
+    for path in p.closed:
+        if os.path.exists(path):
+            out += ["--closed", path]
+    for path in p.reopen:
+        if os.path.isdir(path):
+            out += ["--reopen", path]
+    for path in p.reopen_read:
+        if os.path.isdir(path):
+            out += ["--reopen-read", path]
+    return [*out, "--"]
+
+
+def wrap(p: Policy, argv: Sequence[str], profile: str | Path | None = None, count_log: str | Path | None = None) -> list[str]:
+    """`argv` inside the wall. `off` and (on Linux) `report` run it as it is, or, with `count_log` (Linux), behind the
+    counter that appends one line per try to that file. On macOS the profile is a file when `profile` is given (a step
+    keeps one), else the argument itself."""
     found = detect()
     if p.mode == "off" or found is None:
         return list(argv)
     kind, exe = found
     if kind == "bwrap":
-        return linux_argv(exe, p, argv) if p.mode == "on" else list(argv)
+        inner = linux_argv(exe, p, argv) if p.mode == "on" else list(argv)
+        return [*counter_argv(p, count_log), *inner] if count_log is not None else inner
     if profile is not None:
         return [exe, "-f", os.fspath(profile), *argv]
     return [exe, "-p", macos_profile(p), *argv]
@@ -283,17 +307,73 @@ def check(*, probe: bool = True) -> Status:
         what, fix = install_text()
         return Status(False, "none", what, fix)
     kind, exe = found
-    counts = kind == "sandbox-exec"
+    counts = kind == "sandbox-exec"  # Linux: set by the probe below (the counter has to work there)
     if probe:
         if exe in _started:
             return _started[exe]
         why = _probe(kind, exe)
         if why is not None:
             log.warning("wall (%s) did not start: %s", kind, why)
-            return Status(False, kind, f"{kind} is installed but the wall did not start: {why}", _start_fix(kind), counts, exe)
-        _started[exe] = Status(True, kind, f"the wall works with {kind}" + ("" if counts else " (here nothing is counted yet, also with On: #1578; Report cannot count and starts no wall)"), None, counts, exe)
+            return Status(False, kind, f"{kind} is installed but the wall did not start: {why}", _start_fix(kind), False, exe)
+        why_not = _probe_count(exe) if kind == "bwrap" else None
+        if kind == "bwrap":
+            counts = why_not is None
+        text = f"the wall works with {kind}" + (" and counts the tries, also in Report" if kind == "bwrap" and why_not is None else "")
+        if why_not is not None:
+            log.warning("wall (%s) cannot count: %s", kind, why_not)
+            text += f"; it cannot count here: {why_not}. Nothing is blocked less, but the run page shows no number and Report starts no wall"
+        _started[exe] = Status(True, kind, text, None, counts, exe, why_not or "")
         return _started[exe]
     return Status(True, kind, f"{kind} is installed", None, counts, exe)
+
+
+def _probe_count(exe: str) -> str | None:
+    """Linux: can the counter count here, in `report` and in `on`? A real attempt with made-up places: the same two tries (a
+    connection to a closed port and a read of a closed file) through the counter alone and through counter, bwrap and
+    Landlock. None when both count 2 and `report` let them pass, else why not."""
+    from . import wall_count
+
+    old = wall_count.kernel_problem(os.uname().release)
+    if old is not None:
+        return old
+    with tempfile.TemporaryDirectory(prefix="mifal-wall-") as tmp:
+        root = Path(real(tmp))
+        closed = root / "closed"
+        closed.mkdir()
+        (closed / "secret").write_text("made up\n")
+        srv = _listener()
+        try:
+            port = srv.getsockname()[1]
+            code = (
+                "import socket,sys\n"
+                "ok=[]\n"
+                "try:\n s=socket.socket(); s.settimeout(3); s.connect(('127.0.0.1',int(sys.argv[1]))); ok.append('connect')\n"
+                "except OSError: pass\n"
+                "try:\n open(sys.argv[2]).read(); ok.append('read')\n"
+                "except OSError: pass\n"
+                "print(' '.join(ok))\n")
+            for mode in ("report", "on"):
+                pol = Policy(mode=mode, ports=(port,), closed=(str(closed),))
+                log_file = root / f"{mode}.log"
+                log_file.write_text("")
+                argv = wrap(pol, [sys.executable, "-S", "-c", code, str(port), str(closed / "secret")], count_log=log_file)
+                try:
+                    proc = subprocess.run(argv, capture_output=True, text=True, timeout=PROBE_TIMEOUT_S, check=False, cwd=root)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    return f"the counter did not start: {exc}"
+                failed = root / COUNT_FAILED
+                if failed.exists():
+                    return failed.read_text().strip() or "the counter did not start"
+                if proc.returncode != 0:
+                    return f"the counter did not start ({mode}): {(proc.stderr or proc.stdout).strip()[-200:] or f'exit {proc.returncode}'}"
+                if mode == "report" and proc.stdout.split() != ["connect", "read"]:
+                    return "a command was refused in Report mode"
+                seen = len(log_file.read_text().splitlines())
+                if seen != 2:
+                    return f"the counter saw {seen} of 2 tries in {mode} mode"
+        finally:
+            srv.close()
+    return None
 
 
 def _start_fix(kind: str) -> str | None:
@@ -319,6 +399,8 @@ class Wall:
 
     policy: Policy
     dir: Path
+    #: Linux: the commands start behind the counter (`wall_count.py`); its log is complete when the command returns
+    linux_counter: bool = False
     profile: Path = field(init=False)
     #: what `wall_scope.leave` read when the wall was left (the folder may be gone after): the count and the last try
     final_count: int | None = field(default=None, init=False)
@@ -341,7 +423,8 @@ class Wall:
         self.log_path.write_text("")
 
     def argv(self, argv: Sequence[str]) -> list[str]:
-        return wrap(self.policy, argv, self.profile if sys.platform == "darwin" else None)
+        return wrap(self.policy, argv, self.profile if sys.platform == "darwin" else None,
+                    self.log_path if self.linux_counter else None)
 
     def blocked(self) -> int:
         """How many tries were blocked (`on`) or would have been (`report`) so far."""
@@ -352,8 +435,21 @@ class Wall:
 
     @property
     def counts(self) -> bool:
-        """Whether this system tells what was blocked (macOS: the denial log); Linux does not."""
-        return sys.platform == "darwin"
+        """Whether the wall tells what was blocked: macOS (the denial log) and Linux with the counter (#1578)."""
+        return sys.platform == "darwin" or self.linux_counter
+
+    @property
+    def log_lags(self) -> bool:
+        """Does the log reach `blocked.log` a moment after the program (macOS: the system's log)? The Linux counter writes
+        every line before it lets the call go on, so the log is complete when the command returns."""
+        return self.counts and not self.linux_counter
+
+    def count_failed(self) -> str:
+        """Why the counter could not start for a command of this step ("" when it did)."""
+        try:
+            return (self.dir / COUNT_FAILED).read_text().strip()
+        except OSError:
+            return ""
 
     def last_blocked(self) -> str:
         """The words of the latest blocked try ("" when none)."""
@@ -391,9 +487,10 @@ def pick_shell(environ: dict[str, str] | None = None) -> str:
 
 def wrapper_script(wall: Wall, shell: str, polls: int = BLOCKED_POLLS) -> str:
     """`CLAUDE_CODE_SHELL_PREFIX` script: run `$1` inside the wall. When it fails and the wall blocked something meanwhile
-    (`on`), one line says what and that it is on purpose (Linux cannot tell what: a failing command gets the generic
-    line). A failing command waits up to 0.3 s for the denial log; one that passed is only checked once (the log may be a
-    moment late: the agent is also told about the wall in its prompt)."""
+    (`on`), one line says what and that it is on purpose (a Linux wall that cannot count gets the generic line for a failing
+    command). On macOS a failing command waits up to 0.3 s for the denial log; one that passed is only checked once (the log
+    may be a moment late: the agent is also told about the wall in its prompt). The Linux counter's log is complete: no wait."""
+    polls = polls if wall.log_lags else 0
     inner = " ".join(shlex.quote(a) for a in wall.argv([shell, "-c", "__CMD__"])).replace("__CMD__", '"$1"')
     fmt = shlex.quote("\n" + BLOCKED_TEXT.replace("{what}", "%s") + "\n")
     if not wall.counts:  # Linux cannot tell what was blocked: a failing command gets the generic line
@@ -401,16 +498,17 @@ def wrapper_script(wall: Wall, shell: str, polls: int = BLOCKED_POLLS) -> str:
   printf '\\n%s\\n' {shlex.quote(GENERIC_TEXT)} >&2
 fi"""
     else:
-        after = f"""if [ {shlex.quote(wall.mode)} = on ]; then
-  now=$(wc -l < "$LOG" 2>/dev/null || echo 0)
-  if [ "$rc" -ne 0 ]; then
+        waiting = f"""  if [ "$rc" -ne 0 ]; then
     for _ in $(seq {polls}); do
       [ "$now" -gt "$before" ] && break
       sleep 0.1
       now=$(wc -l < "$LOG" 2>/dev/null || echo 0)
     done
   fi
-  if [ "$now" -gt "$before" ]; then
+""" if polls > 0 else ""
+        after = f"""if [ {shlex.quote(wall.mode)} = on ]; then
+  now=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+{waiting}  if [ "$now" -gt "$before" ]; then
     what=$(tail -n 1 "$LOG" | cut -f2-)
     printf {fmt} "$what" >&2
   fi
@@ -464,13 +562,14 @@ def wrapped_program(exe: str) -> str:
 
 async def note_after(w: Wall | None, before: int, failed: bool, polls: int = BLOCKED_POLLS) -> str:
     """The line that goes after the output of a walled program that failed (`run_shell`, a check script): what was blocked
-    and that it is on purpose (macOS, when the count grew since `before`), or the generic line (Linux). "" when the wall
-    is not `on`, the program passed, or nothing was blocked. A failing program waits up to 0.1 s x `polls` for the log."""
+    and that it is on purpose (when the count grew since `before`), or the generic line (a Linux wall that cannot count).
+    "" when the wall is not `on`, the program passed, or nothing was blocked. On macOS a failing program waits up to
+    0.1 s x `polls` for the denial log; the Linux counter's log is complete."""
     if w is None or w.mode != "on" or not failed:
         return ""
     if not w.counts:
         return GENERIC_TEXT
-    for _ in range(polls):
+    for _ in range(polls if w.log_lags else 0):
         if await asyncio.to_thread(w.blocked) > before:
             break
         await asyncio.sleep(0.1)

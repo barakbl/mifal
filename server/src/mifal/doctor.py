@@ -571,7 +571,8 @@ def _check_fact_check_isolation() -> DoctorCheck:
 
 def _check_wall() -> DoctorCheck:
     """#1472: does the wall around the programs of agents work on this computer? Without it a repo whose wall is `on` fails its
-    steps (with the reason); `report` and `off` run as before. On Linux nothing is counted yet, with `on` as well (#1578), and `report` cannot count."""
+    steps (with the reason); `report` and `off` run as before. On Linux the counter of #1578 counts what `on` blocks and `report` would block; where it
+    cannot (an old kernel) the check stays `ok`, says why there is no number, and everything works as it did after #1472."""
     from .runtime import wall
 
     st = wall.check()
