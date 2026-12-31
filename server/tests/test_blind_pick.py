@@ -469,8 +469,23 @@ def _observer(h: Harness):
     return obs
 
 
+async def _hold_requests(h: Harness):
+    """Stop the owner's scheduler from taking requests; returns the call that takes them. The scheduler loop runs in these
+    tests, and a take that already started (a thread) would race the test for the file."""
+    from engine_stubs import wait_for
+
+    take = h.rt._consume_requests
+
+    async def hold() -> None:
+        h.rt._held_ticks = getattr(h.rt, "_held_ticks", 0) + 1  # the scheduler came by and took nothing
+
+    h.rt._consume_requests = hold  # type: ignore[method-assign]
+    await wait_for(lambda: not h.rt._requests_in_flight)
+    return take
+
+
 async def _owner_applies(h: Harness, task: "asyncio.Task[Any]") -> Any:
-    """The owner process takes the request the observer wrote (its scheduler stands still in tests)."""
+    """The owner process takes the request the observer wrote (its scheduler may take it first; then the task is waited for)."""
     from engine_stubs import wait_for
 
     await wait_for(lambda: any(h.paths.requests_dir.glob("*.json")) or task.done(), timeout=10)
@@ -545,6 +560,7 @@ def test_a_stale_answer_round_write_from_another_process_is_refused_at_once(tmp_
 
 def test_a_request_the_owner_has_not_read_yet_is_left_queued_and_the_round_is_returned(tmp_path):
     async def body(h, n):
+        owner_takes = await _hold_requests(h)
         obs = _observer(h)
         obs.observer_apply_s = 0.0  # no owner answers in this test
         step = questions_step(h, n)
@@ -554,7 +570,7 @@ def test_a_request_the_owner_has_not_read_yet_is_left_queued_and_the_round_is_re
         (queued,) = list(h.paths.requests_dir.glob("*.json"))
         assert '"answer_picks"' in queued.read_text()
         assert questions_step(h, n).review.picks.questions[0].not_sure is False  # nothing was written here
-        await h.rt._consume_requests()  # the owner takes it later
+        await owner_takes()  # the owner takes it later
         assert questions_step(h, n).review.picks.questions[0].not_sure is True
         obs._started, obs._external = False, None
 
@@ -698,3 +714,23 @@ def test_the_manager_card_has_no_recommendation_while_the_round_is_open():
     assert data["recommended"] == 0 and data["options"][0]["why"] == "safer"  # the stored decision is not touched
     first(r, ("q1", "a"))
     assert blind_pick.manager_data(data, "x", record) is data  # sent: nothing is hidden
+
+
+def test_the_scheduler_cannot_take_a_queued_request_while_the_owner_is_held_back(tmp_path):
+    async def body(h, n):
+        from engine_stubs import wait_for
+
+        owner_takes = await _hold_requests(h)
+        obs = _observer(h)
+        obs.observer_apply_s = 0.0
+        ids = [x.id for x in questions_step(h, n).review.picks.questions]
+        await obs.answer_picks(n, "reveal", {"round": 1, "question": ids[0], "reason": None})
+        seen = getattr(h.rt, "_held_ticks", 0)
+        await wait_for(lambda: getattr(h.rt, "_held_ticks", 0) >= seen + 3)  # three scheduler ticks pass
+        assert len(list(h.paths.requests_dir.glob("*.json"))) == 1  # still queued
+        assert questions_step(h, n).review.picks.questions[0].not_sure is False
+        await owner_takes()
+        assert questions_step(h, n).review.picks.questions[0].not_sure is True
+        obs._started, obs._external = False, None
+
+    _engine_run(tmp_path, body)
