@@ -755,7 +755,7 @@ export function SelfUpdateRow({ values, set }: { values: FormValues; set: (k: st
 }
 
 const WALL_HELP =
-  'A wall around the programs an agent starts (tests, scripts, build tools): they cannot reach mifal’s own address, mifal’s home folder (the owner key) or the login folders (~/.ssh, ~/.claude, ~/.config/gh, the keychain). Report: nothing is blocked, the tries are counted on the run page (macOS), but the programs still start inside the wall, so a tool that needs its own sandbox (a nested sandbox-exec) fails there. On: blocked, and a step whose wall cannot start fails. Off: no wall. On Linux nothing is counted yet, also with On (#1578), and report cannot count and starts no wall; mifal doctor says whether the wall works here.'
+  'A wall around the programs an agent starts (tests, scripts, build tools): they cannot reach mifal’s own address, mifal’s home folder (the owner key) or the login folders (~/.ssh, ~/.claude, ~/.config/gh, the keychain). Report: nothing is blocked, the tries are counted on the run page, but the programs still start inside the wall, so a tool that needs its own sandbox (a nested sandbox-exec) or more rights (sudo, on Linux) fails there. On: blocked and counted, and a step whose wall cannot start fails. Off: no wall. On Linux the count needs kernel 5.9 or newer; on an older kernel report starts no wall and On shows no number. mifal doctor says whether the wall works and counts here.'
 
 /** Per-repo "Wall around agents' programs": Inherit (report) / Report / On / Off. */
 export function WallRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {

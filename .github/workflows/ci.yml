@@ -292,7 +292,7 @@ jobs:
         run: uv sync --frozen
         working-directory: server
       - name: Wall tests
-        run: env -u MIFAL_BIND_HOST MIFAL_REQUIRE_WALL=1 uv run pytest -q tests/test_wall.py tests/test_wall_scope.py tests/test_wall_places.py --junitxml=junit.xml
+        run: env -u MIFAL_BIND_HOST MIFAL_REQUIRE_WALL=1 uv run pytest -q tests/test_wall.py tests/test_wall_scope.py tests/test_wall_places.py tests/test_wall_count.py --junitxml=junit.xml
         working-directory: server
       - name: Time a command inside the wall
         run: uv run python ../scripts/wall_timing.py

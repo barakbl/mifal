@@ -43,7 +43,7 @@ LOGS_TIMEOUT_S = 30
 LOGS_CAP = 12000
 _TAIL = 2000
 WALL_DEPLOY_HINT = "The wall of agent programs blocked it on purpose. To go on, set the wall of this repo to `off` (Settings)."
-#: Linux cannot count what the wall stopped, so a failed deploy only may have been the wall
+#: a wall that cannot count (an old Linux kernel) cannot say what it stopped, so a failed deploy only may have been the wall
 WALL_DEPLOY_MAYBE = "If it failed because it could not read a login folder or reach mifal, that is the wall (on purpose): set the wall of this repo to `off` (Settings) to go on."
 _SHA_RE = re.compile(PROD_SHA_PATTERN)
 _RELEASE_RE = re.compile(PROD_RELEASE_PATTERN)

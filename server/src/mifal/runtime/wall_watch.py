@@ -4,7 +4,7 @@ The profile of a step marks each report with the step's tag (`(with message "mif
 of this server reads the system's sandbox reports that carry a tag and appends one line per try to the step's
 `blocked.log`: `<what>` in words. The wrapper script of the agent's shell reads the same file to tell the agent what was
 blocked; the executor counts its lines at the end of the step. `report` and `on` write the same lines for the same
-tries: both come from the one rule list of `wall.macos_profile`. Linux has no such log: its `report` cannot count.
+tries: both come from the one rule list of `wall.macos_profile`. Linux has no such log: it counts with its own launcher (`wall_count.py`, #1578) and needs no reader.
 """
 
 from __future__ import annotations

@@ -260,3 +260,15 @@ def test_old_test_servers_without_the_mark_are_listed_and_need_a_person(tmp_path
     assert check.status == "warn" and "20 d 0 h old" in check.detail and "300 MB" in check.detail
     assert "look like a mifal test server" in check.detail and "pid 900" in check.detail
     assert check.fix == "kill 900" and check.fix_needs_person
+
+
+def test_the_wall_check_stays_ok_and_says_why_the_wall_cannot_count(monkeypatch):
+    from mifal.runtime import wall
+
+    why = "the kernel 5.4.0 is too old to count (it needs Linux 5.9 or newer)"
+    detail = f"the wall works with bwrap; it cannot count here: {why}. Nothing is blocked less"
+    monkeypatch.setattr(wall, "check", lambda **_: wall.Status(True, "bwrap", detail, None, False, "/usr/bin/bwrap", why))
+    check = doctor._check_wall()
+    assert (check.id, check.status) == ("wall", "ok") and why in check.detail and "cannot count here" in check.detail
+    monkeypatch.setattr(wall, "check", lambda **_: wall.Status(True, "bwrap", "the wall works with bwrap and counts the tries, also in Report", None, True, "/usr/bin/bwrap"))
+    assert doctor._check_wall().status == "ok" and "counts the tries" in doctor._check_wall().detail

@@ -17,23 +17,24 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from engine_stubs import Harness
 
-from mifal.runtime import port_blocks, wall, wall_watch
+from mifal.runtime import port_blocks, wall, wall_count, wall_watch
 
 STATUS = wall.check()
 real = pytest.mark.skipif(not STATUS.ok, reason=f"no wall on this system: {STATUS.detail}")
-counting = pytest.mark.skipif(not (STATUS.ok and STATUS.counts), reason="this system's wall cannot count (macOS only)")
+counting = pytest.mark.skipif(not (STATUS.ok and STATUS.counts), reason=f"this system's wall cannot count here: {STATUS.no_count or 'only macOS and Linux can'}")
 DEADLINE_S = 30
 
 
-def until(condition, what: str, deadline_s: float = DEADLINE_S) -> None:
-    """Poll with a deadline (the clock only bounds the wait; it is never asserted)."""
+def until(condition, what: str, deadline_s: float = DEADLINE_S, detail=None) -> None:
+    """Poll with a deadline (the clock only bounds the wait; it is never asserted). `detail()` adds what to show when it ends."""
     end = time.monotonic() + deadline_s
     while not condition():
-        assert time.monotonic() < end, f"timed out: {what}"
+        assert time.monotonic() < end, f"timed out: {what}" + (f"\n{detail()}" if detail else "")
         threading.Event().wait(0.05)
 
 
@@ -122,10 +123,69 @@ def test_off_and_a_missing_program_run_the_command_as_it_is(tmp_path, monkeypatc
     assert wall.wrap(policy(tmp_path, "on"), ["true"]) == ["true"]
 
 
-def test_report_on_linux_does_not_wrap_because_it_cannot_count(tmp_path, monkeypatch):
+def test_report_on_linux_does_not_wrap_when_it_cannot_count(tmp_path, monkeypatch):
     monkeypatch.setattr(wall, "detect", lambda: ("bwrap", "/usr/bin/bwrap"))
     assert wall.wrap(policy(tmp_path, "report"), ["true"]) == ["true"]
     assert wall.wrap(policy(tmp_path, "on"), ["true"])[0] == "/usr/bin/bwrap"
+    w = wall.Wall(policy(tmp_path, "report"), tmp_path / "wall")  # a wall that cannot count (`linux_counter` unset) builds today's command
+    assert w.argv(["true"]) == ["true"] and not w.linux_counter and (w.counts == (sys.platform == "darwin"))
+    assert wall.Wall(policy(tmp_path, "on"), tmp_path / "wall-on").argv(["true"])[0] == "/usr/bin/bwrap"
+
+
+def test_the_linux_counter_goes_in_front_of_the_command_in_both_modes_with_the_same_folders(tmp_path, monkeypatch):
+    monkeypatch.setattr(wall, "detect", lambda: ("bwrap", "/usr/bin/bwrap"))
+    block = tmp_path / "block"
+    block.mkdir()
+    (tmp_path / "user" / ".ssh").mkdir(parents=True)
+    log = tmp_path / "wall" / "blocked.log"
+    seen = {}
+    for mode in ("report", "on"):
+        p = policy(tmp_path, mode, reopen=[block])
+        argv = wall.wrap(p, ["pytest", "-q"], count_log=log)
+        head = argv[:argv.index("--") + 1]
+        assert argv[:3] == [sys.executable, "-S", str(wall.COUNT_LAUNCHER)] and head[3:5] == ["--log", str(log)]
+        assert head[5:7] == ["--ports", "8443,8765"]
+        assert argv[-2:] == ["pytest", "-q"]
+        flags = [(head[i], head[i + 1]) for i in range(7, len(head) - 1, 2)]
+        assert ("--closed", wall.real(tmp_path / "user" / ".ssh")) in flags and ("--reopen", wall.real(block)) in flags
+        assert all(path != wall.real(tmp_path / "user" / ".gnupg") for _, path in flags)  # a folder that is not there is not listed
+        seen[mode] = head
+        rest = argv[len(head):]
+        assert (rest[0] == "/usr/bin/bwrap") == (mode == "on")  # `report` blocks nothing; `on` keeps bwrap and Landlock behind the counter
+        if mode == "on":
+            assert str(wall.LANDLOCK_LAUNCHER) in rest
+    assert [a for a in seen["on"] if a != "--log" and a != str(log)] == [a for a in seen["report"] if a != "--log" and a != str(log)]  # the same rule: the same tries
+
+
+def test_a_wall_with_the_counter_counts_and_its_log_is_complete_when_the_command_returns(tmp_path, monkeypatch):
+    monkeypatch.setattr(wall, "detect", lambda: ("bwrap", "/usr/bin/bwrap"))
+    w = wall.Wall(policy(tmp_path, "report"), tmp_path / "wall", linux_counter=True)
+    assert w.counts and not w.log_lags
+    assert w.argv(["true"])[2] == str(wall.COUNT_LAUNCHER) and w.argv(["true"])[-1] == "true"
+    text = wall.wrapper_script(w, "/bin/bash")
+    assert "for _ in $(seq" not in text and "sleep 0.1" not in text  # no waiting for a log that is already complete
+    assert wall.counter_argv(w.policy, w.log_path, python="/py")[:3] == ["/py", "-S", str(wall.COUNT_LAUNCHER)]
+
+
+def test_check_says_why_the_wall_cannot_count_and_keeps_the_wall(monkeypatch):
+    monkeypatch.setattr(wall, "detect", lambda: ("bwrap", "/usr/bin/bwrap"))
+    monkeypatch.setattr(wall, "_probe", lambda kind, exe: None)
+    monkeypatch.setattr(wall, "_probe_count", lambda exe: "the kernel 5.4.0 is too old to count (it needs Linux 5.9 or newer)")
+    wall._started.clear()
+    try:
+        st = wall.check()
+        assert st.ok and not st.counts and "too old to count" in st.no_count and "cannot count here" in st.detail
+        monkeypatch.setattr(wall, "_probe_count", lambda exe: None)
+        wall._started.clear()
+        st = wall.check()
+        assert st.ok and st.counts and st.no_count == ""
+    finally:
+        wall._started.clear()
+
+
+def test_an_old_kernel_is_the_reason_before_anything_is_started(monkeypatch):
+    monkeypatch.setattr(os, "uname", lambda: SimpleNamespace(release="5.4.0-182-generic", machine="x86_64"))
+    assert "too old to count" in wall._probe_count("/usr/bin/bwrap")
 
 
 def test_a_system_without_the_program_says_what_to_do(monkeypatch):
@@ -206,6 +266,13 @@ def test_the_wall_works_where_ci_runs_linux():
     if not (sys.platform.startswith("linux") and os.environ.get("MIFAL_REQUIRE_WALL")):
         pytest.skip("only in the wall-linux job of CI (MIFAL_REQUIRE_WALL=1)")
     assert STATUS.ok, f"the Linux wall does not start on this runner: {STATUS.detail}"
+
+
+def test_the_linux_wall_counts_where_ci_runs_linux():
+    """#1578: in `wall-linux` a wall that cannot count FAILS here (the counting tests would skip) and says why."""
+    if not (sys.platform.startswith("linux") and os.environ.get("MIFAL_REQUIRE_WALL")):
+        pytest.skip("only in the wall-linux job of CI (MIFAL_REQUIRE_WALL=1)")
+    assert STATUS.counts, f"the Linux wall cannot count on this runner: {STATUS.no_count}"
 
 
 def test_a_repos_own_settings_that_replace_the_prefix_are_found(tmp_path):
@@ -472,6 +539,14 @@ def test_the_command_of_a_pytest_run_and_node_run_works_inside_the_wall(tmp_path
 
 
 @real
+def test_a_command_in_the_wall_ends_a_broken_pipe_quietly_as_it_does_outside(tmp_path, scene):
+    """The launchers are Python programs, which start with SIGPIPE ignored and exec keeps that: `yes | head` must not print errors."""
+    pol, _, _, _ = scene
+    done = subprocess.run(wall.wrap(pol, ["/bin/sh", "-c", "yes | head -n 1"]), capture_output=True, text=True, timeout=60, check=False)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "y\n", "")
+
+
+@real
 def test_a_wall_that_cannot_start_fails_the_check_with_a_reason(monkeypatch):
     """`check()` starts the wall for real: a program that exists but does not work is not ok, and says why."""
     wall._started.clear()
@@ -485,7 +560,7 @@ def test_a_wall_that_cannot_start_fails_the_check_with_a_reason(monkeypatch):
 
 def mk_wall(tmp_path: Path, scene_policy: wall.Policy, mode: str, name: str, ports: tuple[int, ...]) -> wall.Wall:
     pol = wall.Policy(mode=mode, ports=ports, closed=scene_policy.closed, reopen=scene_policy.reopen, tag=wall.new_tag())
-    w = wall.Wall(pol, tmp_path / name)
+    w = wall.Wall(pol, tmp_path / name, linux_counter=STATUS.kind == "bwrap")
     w.write()
     return w
 
@@ -498,21 +573,45 @@ def test_report_counts_the_same_tries_that_on_blocks(tmp_path, scene, standin):
     for w in walls.values():
         wall_watch.watcher.register(w)
     key = str(secrets["ssh"][0])
-    results = {}
+    hosts = ["127.0.0.1", "::1"] if standin.has_v6 else ["127.0.0.1"]
+    results, shown = {}, {}
+    notes = {m: tmp_path / f"count-notes-{m}.log" for m in walls}  # what the Linux counter saw of each call (only read when the test fails)
     for mode, w in walls.items():
-        outs = [
-            subprocess.run(w.argv(["/bin/bash", "-c", f'exec 3<>/dev/tcp/{host}/{standin.port}; read -r l <&3; echo "$l"']), capture_output=True, text=True, timeout=60).stdout
-            for host in ("127.0.0.1", "::1")
+        env = {**os.environ, wall_count.DEBUG_ENV: str(notes[mode])}
+        runs = [
+            subprocess.run(w.argv(["/bin/bash", "-c", f'exec 3<>/dev/tcp/{host}/{standin.port}; read -r l <&3; echo "$l"']), capture_output=True, text=True, timeout=60, env=env)
+            for host in hosts
         ]
-        outs.append(subprocess.run(w.argv(["/bin/cat", key]), capture_output=True, text=True, timeout=60).stdout)
-        results[mode] = outs
-    until(lambda: all(w.blocked() >= 3 for w in walls.values()), "the denial log reached the watcher")
-    assert walls["on"].blocked() == walls["report"].blocked()  # the same tries: 2 connections and 1 read
+        # bash opens the file itself. Not `cat`: on Ubuntu 26.04 (uutils) `cat` looks at the file first, finds nothing in the hidden
+        # folder of `on` and never opens it, so only `report` has a try to count (docs/security.md, "Limits")
+        runs.append(subprocess.run(w.argv(["/bin/bash", "-c", 'read -r l < "$0"; echo "$l"', key]), capture_output=True, text=True, timeout=60, env=env))
+        results[mode] = [r.stdout for r in runs]
+        shown[mode] = [f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}" for r in runs]
+    # one try for each connection that was made (`report` blocks nothing, so a connection that got the greeting was made) and one read:
+    # a runner whose bash makes no connection to ::1 (it has no IPv6 there) has nothing to count for it
+    made = sum("HELLO" in out for out in results["report"][:-1])
+    assert "HELLO" in results["report"][0], f"report did not reach the stand-in: {shown['report']}"
+    tries = made + 1
+
+    def seen(mode: str) -> str:
+        """The counter's notes that matter: the calls about the key, and every call it could not read."""
+        if not notes[mode].exists():
+            return "no notes"
+        keep = [l for l in notes[mode].read_text().splitlines() if "id_test" in l or "could not" in l or "no path" in l or "bwrap" in l or "answered '" in l]
+        return " // ".join(keep[-10:])
+
+    def detail() -> str:
+        return "\n".join(f"{m}: {w.blocked()} counted, log {w.log_path.read_text()!r}, count-failed {w.count_failed()!r}, runs {shown[m]}, notes {seen(m)}" for m, w in reversed(walls.items()))  # `on` last: a cut message keeps its end
+
+    until(lambda: all(w.blocked() >= tries for w in walls.values()), f"the denial log reached the watcher ({tries} tries)", detail=detail)
+    assert walls["on"].blocked() == walls["report"].blocked(), detail()  # the same tries: the connections and 1 read
+    if STATUS.kind == "bwrap":  # the Linux counter is exact: the command has returned, so the log is complete
+        assert walls["on"].blocked() == walls["report"].blocked() == tries, detail()
     lines = {m: sorted(w.log_path.read_text().splitlines()) for m, w in walls.items()}
     assert lines["on"] == lines["report"]
     assert any("mifal's address" in l for l in lines["on"]) and any(f"reading {wall.real(key)}" in l for l in lines["on"])
     assert all("HELLO" not in o for o in results["on"]) and any("HELLO" in o for o in results["report"][:1])  # `report` blocks nothing
-    assert secrets["ssh"][1] in results["report"][2] and secrets["ssh"][1] not in results["on"][2]
+    assert secrets["ssh"][1] in results["report"][-1] and secrets["ssh"][1] not in results["on"][-1]
 
 
 @counting
