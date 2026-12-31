@@ -299,7 +299,7 @@ def fail_squash_commit(monkeypatch, *, and_reset_hard: bool = False) -> dict:
         if args[:1] == ["commit"] and "One commit on" in args[-1]:
             seen["fails"] += 1
             raise GitError("`git commit` failed: Unable to create index.lock: File exists")
-        if and_reset_hard and args[:2] == ["reset", "--hard"]:
+        if and_reset_hard and args[:2] == ["reset", "--hard"] and "--no-recurse-submodules" not in args:  # not the one that fills a new worktree
             raise GitError("`git reset --hard` failed: Unable to create index.lock: File exists")
         return real(self, args, cwd=cwd, *a, **kw)
 

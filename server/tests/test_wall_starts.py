@@ -70,6 +70,7 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("vcs/git.py", "git_version"): READ_ONLY + " (`git --version`)",
     ("vcs/git.py", "_start"): "the one place of `GitCli` that starts git: hardened by `git_safe.harden`",
     ("vcs/git_safe.py", "_read"): "reads the config with `git config --list` (a read, starts no hook)",
+    ("vcs/git_safe.py", "_gitlink_overrides"): "reads the index of a nested repo with `git ls-files` (a read, hooks and fsmonitor off, starts no program of the repo)",
     ("vcs/git_safe.py", "run"): "the hardened git helper itself",
     ("vcs/git_safe.py", "popen"): "the hardened git helper itself",
 }
