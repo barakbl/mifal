@@ -452,10 +452,11 @@ class Vault:
             wt = self.worktree
             if not self.has_pending():
                 self.git("branch", PENDING, MAIN)
+            git_safe.drop_unfinished(wt)
             if not (wt / ".git").exists():
                 self.git("worktree", "prune")
                 wt.parent.mkdir(parents=True, exist_ok=True)
-                self.git("worktree", "add", "-q", str(wt), PENDING)
+                git_safe.add_worktree(lambda cwd, *a: self.git(*a, cwd=cwd), self.path, wt, PENDING, ["-q"])
             elif (why := self._merge(MAIN, cwd=wt)) is not None:
                 raise BrainError(f"the pending branch cannot be brought up to date with main ({why})")
             return wt

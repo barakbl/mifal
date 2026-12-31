@@ -11,6 +11,10 @@ command-line settings (`-c`, which win over every file) before the subcommand:
   user's own value (`global` and `system` scope, e.g. `git lfs install` writes its filter there) or by a harmless one;
 - `diff`, `show` and `log` get `--no-ext-diff` (an empty `diff.external` cannot be set).
 
+A new worktree is made in two steps (`add_worktree`, #1601): `git worktree add --no-checkout`, then a hardened `git reset
+--hard` run inside the new worktree. A conditional include (`includeIf.onbranch:`, `includeIf.gitdir:`) can match only there,
+and `worktree add` would start a second git process in it to write the files, where `harden` has not seen the setting.
+
 The list of the repository's settings is read with one `git config --list` per call and never kept, so a write by a
 program (also into an included file that did not exist before) shows up on the next call."""
 
@@ -18,11 +22,18 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 #: always set, whatever the config says
-STATIC = (("core.hooksPath", os.devnull), ("core.fsmonitor", "false"), ("protocol.ext.allow", "never"))
+STATIC = (
+    ("core.hooksPath", os.devnull), ("core.fsmonitor", "false"), ("protocol.ext.allow", "never"),
+    # git never goes into a nested repo or a submodule: its own settings (a filter) would apply there (#1601)
+    ("submodule.recurse", "false"), ("diff.ignoreSubmodules", "dirty"), ("diff.submodule", "short"),
+    ("status.submoduleSummary", "false"),
+)
 #: the settings that start a program (lower-case section and name; the subsection keeps its case)
 _PROGRAM = re.compile(
     r"^(?:core\.(?:sshcommand|askpass|gitproxy|alternaterefscommand|editor|pager|fsmonitor|hookspath)"
@@ -39,6 +50,10 @@ _NEUTRAL = {
 }
 _MULTI = re.compile(r"^credential\.(?:.+\.)?helper$", re.IGNORECASE)
 _NO_EXT = frozenset({"diff", "show", "log"})
+#: `status` and `diff` look into a nested repo for edits; `--ignore-submodules` wins over `submodule.<name>.ignore`
+_NO_SUBMODULE_DIRT = frozenset({"status", "diff"})
+_NO_RECURSE = frozenset({"fetch", "pull", "push"})
+_SUBMODULE_IGNORE = re.compile(r"^submodule\..+\.ignore$", re.IGNORECASE)
 _OPTIONS_WITH_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"})
 TIMEOUT_S = 30
 
@@ -87,6 +102,9 @@ def _overrides(rows: list[tuple[str, str, str, str]]) -> list[str]:
         if scope in ("system", "global", "unknown") and key.lower() in repo_keys:
             user.setdefault(key.lower(), []).append(value)
     out: list[str] = []
+    for scope, _origin, key, _value in rows:
+        if scope in ("local", "worktree") and _SUBMODULE_IGNORE.match(key) and "=" not in key:
+            out += ["-c", f"{key}=dirty"]
     for low, key in sorted(repo_keys.items()):
         if low in ("core.hookspath", "core.fsmonitor"):
             continue  # in STATIC
@@ -100,6 +118,32 @@ def _overrides(rows: list[tuple[str, str, str, str]]) -> list[str]:
             values = values[-1:]
         for v in values:
             out += ["-c", f"{key}={v}"]
+    return out
+
+
+_MAX_NESTING = 4
+
+
+def _gitlink_overrides(base: Path, git: str, env: dict[str, str] | None, depth: int = 1) -> list[str]:
+    """`git add` of a changed gitlink starts `git status` in the nested repo, and no option stops it. That child inherits the
+    `-c` settings, which win over the nested repo's files: so the program settings of every nested repo are replaced too (#1601)."""
+    try:
+        done = subprocess.run(
+            [git, "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", "ls-files", "-s", "-z"], cwd=base,
+            capture_output=True, timeout=TIMEOUT_S, env=env, stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise HardenError(f"git's index could not be read: {type(exc).__name__}") from None
+    if done.returncode != 0:
+        raise HardenError(f"git's index could not be read (exit {done.returncode})")
+    out: list[str] = []
+    for entry in done.stdout.decode("utf-8", "replace").split("\0"):
+        meta, _, name = entry.partition("\t")
+        if meta.startswith("160000 ") and (base / name / ".git").exists():
+            if depth >= _MAX_NESTING:
+                raise HardenError("repositories are nested too deep to read their settings")
+            out += _overrides(_read(base / name, git, env))
+            out += _gitlink_overrides(base / name, git, env, depth + 1)
     return out
 
 
@@ -142,7 +186,7 @@ def _remote_options(rows: list[tuple[str, str, str, str]]) -> dict[str, str]:
         user = [v for scope, _o, key, v in rows if scope in ("system", "global", "unknown") and pat.match(key)]
         program = "git-" + name.replace("pack", "-pack")
         if local_remote:
-            program = f"git -c core.hooksPath={os.devnull} -c core.fsmonitor=false " + program[4:]
+            program = f"git -c core.hooksPath={os.devnull} -c core.fsmonitor=false -c core.alternateRefsCommand=true " + program[4:]
         elif user:
             program = user[0]
         for sub in subs:
@@ -197,10 +241,16 @@ def harden(argv: list[str], cwd: Path | None = None, env: dict[str, str] | None 
     extra, options = _load(_base_of(rest, cwd), exe, env)
     sub = rest[idx]
     tail = rest[idx + 1:]
+    if sub == "add":
+        extra = extra + _gitlink_overrides(_base_of(rest, cwd), exe, env)
     if sub in options:
         tail = [options[sub], *tail]
     if sub in _NO_EXT and "--no-ext-diff" not in tail:
         tail = ["--no-ext-diff", *tail]
+    if sub in _NO_SUBMODULE_DIRT and not any(a.startswith("--ignore-submodules") for a in tail):
+        tail = ["--ignore-submodules=dirty", *tail]
+    if sub in _NO_RECURSE and "--no-recurse-submodules" not in tail:
+        tail = ["--no-recurse-submodules", *tail]
     return [exe, *rest[:idx], *extra, sub, *tail]
 
 
@@ -214,3 +264,68 @@ def popen(argv: list[str], **kwargs) -> "subprocess.Popen":
     """`subprocess.Popen` of a git command with `harden` applied."""
     cwd = kwargs.get("cwd")
     return subprocess.Popen(harden(argv, Path(cwd) if cwd is not None else None, kwargs.get("env")), **kwargs)
+
+
+def _undo_worktree(repo: Path, path: Path) -> None:
+    """Remove a worktree that was added but not filled; never raises (the first error is the one to report)."""
+    try:
+        gone = run(["git", "worktree", "remove", "--force", str(path)], cwd=repo, capture_output=True, text=True, timeout=TIMEOUT_S * 4)
+        if gone.returncode == 0:
+            return
+    except (OSError, subprocess.SubprocessError):
+        pass
+    shutil.rmtree(path, ignore_errors=True)
+    try:
+        run(["git", "worktree", "prune"], cwd=repo, capture_output=True, text=True, timeout=TIMEOUT_S * 4)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+_UNFINISHED = "mifal-unfinished"
+
+
+def _gitdir(path: Path) -> Path | None:
+    """The private git folder of a linked worktree (read from its `.git` file, no git process), else None."""
+    try:
+        text = (Path(path) / ".git").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not text.startswith("gitdir:"):
+        return None
+    folder = Path(text[len("gitdir:"):].strip())
+    return folder if folder.is_absolute() else Path(path) / folder
+
+
+def drop_unfinished(path: Path) -> bool:
+    """A worktree whose second step never ended (mifal stopped between the two) has no files and no index: remove the folder
+    (the caller prunes; a branch stays) and return True. A finished or missing worktree is not touched."""
+    gitdir = _gitdir(path)
+    if gitdir is None or not (gitdir / _UNFINISHED).exists():
+        return False
+    shutil.rmtree(path, ignore_errors=True)
+    return True
+
+
+def add_worktree(run_git: Callable, repo: Path, path: Path, commit: str | None = None, options: Sequence[str] = ()):
+    """`git worktree add [options] path [commit]` without a program of a setting that applies only in the new worktree.
+
+    `run_git(cwd, *args)` is the caller's own runner (it hardens, counts and maps errors as the caller does). The worktree is
+    added with `--no-checkout`, then `git reset --hard` runs in it, so `harden` reads the settings there. When that second
+    step fails the half-made worktree is removed and the failure is raised (or returned, for a runner that returns it).
+    Returns what the `add` returned when it failed, else the result of the `reset`."""
+    added = run_git(repo, "worktree", "add", "--no-checkout", *options, str(path), *([commit] if commit else []))
+    if getattr(added, "returncode", 0) != 0:
+        return added
+    gitdir = _gitdir(Path(path))
+    if gitdir is not None:
+        (gitdir / _UNFINISHED).write_text("the second step of a new worktree has not ended\n", encoding="utf-8")
+    try:
+        done = run_git(path, "reset", "--hard", "--no-recurse-submodules")
+    except BaseException:
+        _undo_worktree(Path(repo), Path(path))
+        raise
+    if getattr(done, "returncode", 0) != 0:
+        _undo_worktree(Path(repo), Path(path))
+    elif gitdir is not None:
+        (gitdir / _UNFINISHED).unlink(missing_ok=True)
+    return done

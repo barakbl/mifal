@@ -90,7 +90,7 @@ def checkout(project: Project, ref: str, issue: int, name: str) -> Iterator[Path
         _remove(root, tree)
     tree.parent.mkdir(parents=True, exist_ok=True)
     try:
-        done = _git(root, "worktree", "add", "--detach", "--force", str(tree), ref)
+        done = git_safe.add_worktree(lambda cwd, *a: _git(cwd, *a), root, tree, ref, ["--detach", "--force"])
     except (OSError, subprocess.SubprocessError) as exc:
         raise TreeError(f"git could not make the checkout: {exc}") from exc
     if done.returncode != 0:
