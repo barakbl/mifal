@@ -97,7 +97,7 @@ def throwaway_worktree(repo: Path, dest: Path, ref: str = "HEAD") -> Iterator[Pa
     if dest.exists():
         _forget(repo, dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    _git(repo, "worktree", "add", "--detach", str(dest), ref)
+    git_safe.add_worktree(_git, repo, dest, ref, ["--detach"])
     try:
         yield dest
     finally:

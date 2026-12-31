@@ -11,6 +11,10 @@ command-line settings (`-c`, which win over every file) before the subcommand:
   user's own value (`global` and `system` scope, e.g. `git lfs install` writes its filter there) or by a harmless one;
 - `diff`, `show` and `log` get `--no-ext-diff` (an empty `diff.external` cannot be set).
 
+A new worktree is made in two steps (`add_worktree`, #1601): `git worktree add --no-checkout`, then a hardened `git reset
+--hard` run inside the new worktree. A conditional include (`includeIf.onbranch:`, `includeIf.gitdir:`) can match only there,
+and `worktree add` would start a second git process in it to write the files, where `harden` has not seen the setting.
+
 The list of the repository's settings is read with one `git config --list` per call and never kept, so a write by a
 program (also into an included file that did not exist before) shows up on the next call."""
 
@@ -18,11 +22,18 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 #: always set, whatever the config says
-STATIC = (("core.hooksPath", os.devnull), ("core.fsmonitor", "false"), ("protocol.ext.allow", "never"))
+STATIC = (
+    ("core.hooksPath", os.devnull), ("core.fsmonitor", "false"), ("protocol.ext.allow", "never"),
+    # git never goes into a nested repo or a submodule: its own settings (a filter) would apply there (#1601)
+    ("submodule.recurse", "false"), ("diff.ignoreSubmodules", "dirty"), ("diff.submodule", "short"),
+    ("status.submoduleSummary", "false"),
+)
 #: the settings that start a program (lower-case section and name; the subsection keeps its case)
 _PROGRAM = re.compile(
     r"^(?:core\.(?:sshcommand|askpass|gitproxy|alternaterefscommand|editor|pager|fsmonitor|hookspath)"
@@ -39,6 +50,10 @@ _NEUTRAL = {
 }
 _MULTI = re.compile(r"^credential\.(?:.+\.)?helper$", re.IGNORECASE)
 _NO_EXT = frozenset({"diff", "show", "log"})
+#: `status` and `diff` look into a nested repo for edits; `--ignore-submodules` wins over `submodule.<name>.ignore`
+_NO_SUBMODULE_DIRT = frozenset({"status", "diff"})
+_NO_RECURSE = frozenset({"fetch", "pull", "push"})
+_SUBMODULE_IGNORE = re.compile(r"^submodule\..+\.ignore$", re.IGNORECASE)
 _OPTIONS_WITH_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"})
 TIMEOUT_S = 30
 
@@ -87,6 +102,9 @@ def _overrides(rows: list[tuple[str, str, str, str]]) -> list[str]:
         if scope in ("system", "global", "unknown") and key.lower() in repo_keys:
             user.setdefault(key.lower(), []).append(value)
     out: list[str] = []
+    for scope, _origin, key, _value in rows:
+        if scope in ("local", "worktree") and _SUBMODULE_IGNORE.match(key) and "=" not in key:
+            out += ["-c", f"{key}=dirty"]
     for low, key in sorted(repo_keys.items()):
         if low in ("core.hookspath", "core.fsmonitor"):
             continue  # in STATIC
@@ -201,6 +219,10 @@ def harden(argv: list[str], cwd: Path | None = None, env: dict[str, str] | None 
         tail = [options[sub], *tail]
     if sub in _NO_EXT and "--no-ext-diff" not in tail:
         tail = ["--no-ext-diff", *tail]
+    if sub in _NO_SUBMODULE_DIRT and not any(a.startswith("--ignore-submodules") for a in tail):
+        tail = ["--ignore-submodules=dirty", *tail]
+    if sub in _NO_RECURSE and "--no-recurse-submodules" not in tail:
+        tail = ["--no-recurse-submodules", *tail]
     return [exe, *rest[:idx], *extra, sub, *tail]
 
 
@@ -214,3 +236,38 @@ def popen(argv: list[str], **kwargs) -> "subprocess.Popen":
     """`subprocess.Popen` of a git command with `harden` applied."""
     cwd = kwargs.get("cwd")
     return subprocess.Popen(harden(argv, Path(cwd) if cwd is not None else None, kwargs.get("env")), **kwargs)
+
+
+def _undo_worktree(repo: Path, path: Path) -> None:
+    """Remove a worktree that was added but not filled; never raises (the first error is the one to report)."""
+    try:
+        gone = run(["git", "worktree", "remove", "--force", str(path)], cwd=repo, capture_output=True, text=True, timeout=TIMEOUT_S * 4)
+        if gone.returncode == 0:
+            return
+    except (OSError, subprocess.SubprocessError):
+        pass
+    shutil.rmtree(path, ignore_errors=True)
+    try:
+        run(["git", "worktree", "prune"], cwd=repo, capture_output=True, text=True, timeout=TIMEOUT_S * 4)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def add_worktree(run_git: Callable, repo: Path, path: Path, commit: str | None = None, options: Sequence[str] = ()):
+    """`git worktree add [options] path [commit]` without a program of a setting that applies only in the new worktree.
+
+    `run_git(cwd, *args)` is the caller's own runner (it hardens, counts and maps errors as the caller does). The worktree is
+    added with `--no-checkout`, then `git reset --hard` runs in it, so `harden` reads the settings there. When that second
+    step fails the half-made worktree is removed and the failure is raised (or returned, for a runner that returns it).
+    Returns what the `add` returned when it failed, else the result of the `reset`."""
+    added = run_git(repo, "worktree", "add", "--no-checkout", *options, str(path), *([commit] if commit else []))
+    if getattr(added, "returncode", 0) != 0:
+        return added
+    try:
+        done = run_git(path, "reset", "--hard", "--no-recurse-submodules")
+    except BaseException:
+        _undo_worktree(Path(repo), Path(path))
+        raise
+    if getattr(done, "returncode", 0) != 0:
+        _undo_worktree(Path(repo), Path(path))
+    return done

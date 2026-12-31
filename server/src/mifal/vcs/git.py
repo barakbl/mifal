@@ -321,11 +321,17 @@ class GitCli:
             path.rmdir()
         path.parent.mkdir(parents=True, exist_ok=True)
         if self._local_branch_exists(branch):
-            self._run(["worktree", "add", str(path), branch])
+            self._add_worktree(path, branch)
         elif not reset and self._remote_tracking_exists(branch) and self._remote_branch_alive(branch):
-            self._run(["worktree", "add", "-b", branch, str(path), f"origin/{branch}"])
+            self._add_worktree(path, f"origin/{branch}", ["-b", branch])
         else:
-            self._run(["worktree", "add", "-b", branch, str(path), base_ref])
+            self._add_worktree(path, base_ref, ["-b", branch])
+
+    def _add_worktree(self, path: Path, commit: str, options: list[str] | None = None) -> None:
+        """Every worktree of this class is made here (`git_safe.add_worktree`, #1601)."""
+        done = git_safe.add_worktree(lambda cwd, *a: self._run(list(a), cwd=cwd), self._root, path, commit, options or [])
+        if done.returncode != 0:  # not reached: `_run` raises
+            raise GitError(f"`git worktree add` failed ({done.returncode})")
 
     def merge_base(self, a: str, b: str, cwd: Path | None = None) -> str:
         return self._out(["merge-base", a, b], cwd=cwd).strip()
@@ -831,7 +837,7 @@ class GitCli:
         self._ensure_excluded()
         self.remove_worktree(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._run(["worktree", "add", "--detach", "--force", str(path), ref])
+        self._add_worktree(path, ref, ["--detach", "--force"])
 
     def ls_tree(self, ref: str, paths: list[str]) -> list[tuple[str, str]]:
         self.rev_parse(ref)  # GitError for an unknown ref
@@ -865,7 +871,7 @@ class GitCli:
         self._ensure_excluded()
         self.remove_worktree(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._run(["worktree", "add", "-b", branch, str(path), base_ref])
+        self._add_worktree(path, base_ref, ["-b", branch])
 
     def revert_commit(self, worktree: Path, sha: str) -> bool:
         """`git revert` of the merge commit `sha` (a squash or rebase merge has one parent; a real merge commit is

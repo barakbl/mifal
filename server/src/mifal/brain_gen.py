@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 from . import brain
+from .vcs import git_safe
 from .brain import GENERATED_MARKER, MAIN, PENDING, Vault, is_special, split_frontmatter, split_generated
 
 log = logging.getLogger("mifal.brain")
@@ -241,7 +242,7 @@ def _migrate_locked(vault: Vault) -> bool:
     if vault.has_pending() and not (wt / ".git").exists():  # a branch without a worktree: check it out
         vault.git("worktree", "prune")
         wt.parent.mkdir(parents=True, exist_ok=True)
-        vault.git("worktree", "add", "-q", str(wt), PENDING)
+        git_safe.add_worktree(lambda cwd, *a: vault.git(*a, cwd=cwd), vault.path, wt, PENDING, ["-q"])
     pending = vault.has_pending()
     pending_changed = False
     if pending:

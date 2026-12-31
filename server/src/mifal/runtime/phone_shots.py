@@ -78,7 +78,7 @@ class GitPhoneShooter:
     def base_tree(self, repo: Path, sha: str, dest: Path) -> Path:
         if dest.exists():
             self.drop_tree(repo, dest)
-        _git(repo, "worktree", "add", "--detach", str(dest), sha)
+        git_safe.add_worktree(_git, repo, dest, sha, ["--detach"])
         web, head_web = dest / "web", repo / "web"
         # the base may predate the audit: the shots use this checkout's audit files (`e2e/phone-*`: specs, rules, routes). The
         # base keeps its own seed, helpers and config (the ticket's seed code must not run against the old server, #1485);
