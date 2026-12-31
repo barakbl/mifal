@@ -11,18 +11,19 @@ import asyncio
 import logging
 import os
 import shlex
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import net_check
+from . import wall
 from ..net_config import NetConfigError, load_net_config
 from ..net_service import HARNESS_LABEL, NetService
 from ..net_surface import scan_surfaces, scenario_tags
 from ..schemas import CheckRunResult, NetCheckReport, StepRecord
 from . import proc_group
 from .contract_node import _skip, _write
+from ..vcs import git_safe
 
 if TYPE_CHECKING:
     from .executor import RunExecutor
@@ -34,7 +35,7 @@ HARNESS_TIMEOUT_S = 1800.0
 
 def diff_entries(worktree: Path, base_sha: str) -> list[tuple[str, str]]:
     """(status, path) of every file the branch changes against its base."""
-    done = subprocess.run(
+    done = git_safe.run(
         ["git", "diff", "--name-status", "--no-renames", base_sha, "HEAD"], cwd=worktree, capture_output=True, text=True, check=False,
     )
     if done.returncode != 0:
@@ -47,7 +48,7 @@ def base_surface_ids(worktree: Path, base_sha: str, files: list[str], folder: st
     with tempfile.TemporaryDirectory() as tmp:
         written: list[Path] = []
         for f in files:
-            shown = subprocess.run(["git", "show", f"{base_sha}:{f}"], cwd=worktree, capture_output=True, check=False)
+            shown = git_safe.run(["git", "show", f"{base_sha}:{f}"], cwd=worktree, capture_output=True, check=False)
             if shown.returncode != 0:
                 continue
             target = Path(tmp) / f
@@ -59,7 +60,7 @@ def base_surface_ids(worktree: Path, base_sha: str, files: list[str], folder: st
 
 def base_reach_text(worktree: Path, base_sha: str, folder: str) -> str:
     """`reach.json` as the base commit has it ("" when it has none): the Coder cannot narrow the check by editing it."""
-    shown = subprocess.run(
+    shown = git_safe.run(
         ["git", "show", f"{base_sha}:{folder.rstrip('/')}/{net_check.REACH_FILE}"], cwd=worktree, capture_output=True, text=True, check=False,
     )
     return shown.stdout if shown.returncode == 0 else ""
@@ -76,10 +77,11 @@ def recorded_reach_text(project) -> str:
 
 async def run_harness(command: str, worktree: Path, files: list[str]) -> tuple[int, str]:
     """Run the harness command on the scenario files: (exit code, output). Replaced in tests. It runs in a session of its
-    own with a `MIFAL_JOB` and the mark of the current `proc_group.work(...)`; at a timeout, a cancel and a normal end all of its job is ended (#1482)."""
+    own with a `MIFAL_JOB` and the mark of the current `proc_group.work(...)`; at a timeout, a cancel and a normal end all of its job is ended (#1482).
+    Inside the step's wall (#1472: the harness runs the Coder's scenarios)."""
     env, job = proc_group.job_env(dict(os.environ))
-    proc = await asyncio.create_subprocess_shell(
-        f"{command} {' '.join(shlex.quote(f) for f in files)}", cwd=worktree, env=env, stdin=asyncio.subprocess.DEVNULL,
+    proc = await asyncio.create_subprocess_exec(
+        *wall.wrapped(["/bin/sh", "-c", f"{command} {' '.join(shlex.quote(f) for f in files)}"]), cwd=worktree, env=env, stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True,
     )
     try:

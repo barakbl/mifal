@@ -20,6 +20,7 @@ from .. import phone_audit
 from . import proc_group
 from ..schemas.phone import PhoneSkip, PhoneState
 from ..util import atomic_write
+from ..vcs import git_safe
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ class PhoneShooter(Protocol):
 
 
 def _git(cwd: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+    return git_safe.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
 
 
 class GitPhoneShooter:
@@ -104,7 +105,7 @@ class GitPhoneShooter:
             _git(repo, "worktree", "remove", "--force", str(dest))
         except (subprocess.CalledProcessError, OSError):
             shutil.rmtree(dest, ignore_errors=True)
-            subprocess.run(["git", "worktree", "prune"], cwd=repo, capture_output=True)
+            git_safe.run(["git", "worktree", "prune"], cwd=repo, capture_output=True)
 
 
 # -- state -------------------------------------------------------------------------------------------

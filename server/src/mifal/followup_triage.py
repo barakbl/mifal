@@ -26,6 +26,7 @@ from . import triage as triage_mod
 from .db import FollowUp, IssueRow
 from .repo_base import base_branch_of
 from .settings import get_setting, load_settings, set_setting
+from .vcs import git_safe
 
 if TYPE_CHECKING:
     from .runtime.engine import Runtime
@@ -168,7 +169,7 @@ def _check_stop() -> None:
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes] | None:
     _check_stop()
     try:
-        return subprocess.run(
+        return git_safe.run(
             ["git", "-C", str(root), *args], capture_output=True, timeout=_GIT_TIMEOUT_S, stdin=subprocess.DEVNULL,
         )
     except (OSError, subprocess.TimeoutExpired):

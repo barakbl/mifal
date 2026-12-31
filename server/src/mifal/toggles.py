@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from . import envvars
 from .config import Project
 from .runtime.redact import Redactor
+from .vcs import git_safe
 
 if TYPE_CHECKING:
     from .hub import Hub, RepoContext
@@ -314,7 +315,7 @@ def _read_ticket_specs(ctx: RepoContext) -> set[int]:
     base = load_settings(ctx.project).base_branch
     if base is None:
         try:
-            out = subprocess.run(
+            out = git_safe.run(
                 ["git", "-C", str(root), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
                 capture_output=True, text=True, timeout=15, check=False,
             )
@@ -323,7 +324,7 @@ def _read_ticket_specs(ctx: RepoContext) -> set[int]:
             base = "main"
     for ref in (f"origin/{base}", base):
         try:
-            out = subprocess.run(
+            out = git_safe.run(
                 ["git", "-C", str(root), "ls-tree", "-r", "--name-only", ref, "--", TICKET_SPECS_DIR],
                 capture_output=True, text=True, timeout=15, check=False,
             )

@@ -169,7 +169,7 @@ def test_build_ports(tmp_path, monkeypatch):
     ports = build_ports(project, RuntimeSettings())
     assert ports.github is None and ports.git is None and not ports.fake
     ports = build_ports(project, RuntimeSettings(repo="acme/widgets"))
-    assert type(ports.github).__name__ == "GhCliGitHub" and type(ports.agents).__name__ == "SdkAgentRunner"
+    assert type(ports.github).__name__ == "GhCliGitHub" and type(ports.agents.inner).__name__ == "SdkAgentRunner"  # inside the wall of the repo (#1472)
     make_repo(project.root)
     assert type(build_ports(project, RuntimeSettings()).git).__name__ == "GitCli"
     monkeypatch.setenv("MIFAL_FAKE", "1")

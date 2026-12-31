@@ -43,6 +43,7 @@ from ..schemas import (
 from .deps import ApiError, CreatedNotPlaced, ctx_of, get_hub, resolve_ctx
 from .runtime_routes import _runtime
 from .workflow_routes import create_ticket
+from ..vcs import git_safe
 
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
 
@@ -358,7 +359,7 @@ _resolve_ref = followup_triage.resolve_ref
 def _show(root: Path, ref: str, path: str) -> tuple[bool, bytes | None]:
     """(ref resolves, file bytes at `ref:path`); the bytes are None when the ref has no such file."""
     try:
-        proc = subprocess.run(
+        proc = git_safe.run(
             ["git", "-C", str(root), "show", f"{ref}:{path}"], capture_output=True, timeout=_GIT_TIMEOUT_S,
             stdin=subprocess.DEVNULL,
         )

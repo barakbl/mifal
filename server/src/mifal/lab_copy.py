@@ -33,6 +33,7 @@ from . import home as home_mod
 from .lab_bench import PoolEntry
 from .runtime.paths import issue_branch
 from .service import pid_alive
+from .vcs import git_safe
 
 log = logging.getLogger(__name__)
 
@@ -79,7 +80,7 @@ def _env() -> dict[str, str]:
 
 def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     """A git call with the Lab's environment. With `check`, a failure is a `CopyError` with git's own words."""
-    p = subprocess.run(  # noqa: S603 - fixed git arguments
+    p = git_safe.run(  # noqa: S603 - fixed git arguments
         ["git", *args], cwd=cwd, capture_output=True, text=True, check=False, env=_env(), encoding="utf-8", errors="replace",
     )
     if check and p.returncode != 0:
@@ -134,11 +135,11 @@ def _build(source: Path, entry: PoolEntry | At, root: Path) -> None:
     branch = issue_branch(entry.ticket) if entry.ticket else "explore"
     git(repo, "init", "--quiet", "--template=", "--initial-branch", branch)
     git(repo, "config", "core.logAllRefUpdates", "false")
-    pack = subprocess.Popen(  # noqa: S603
+    pack = git_safe.popen(  # noqa: S603
         ["git", "pack-objects", "--revs", "--stdout", "--quiet", "--no-use-bitmap-index"], cwd=source,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env(),
     )
-    index = subprocess.Popen(  # noqa: S603
+    index = git_safe.popen(  # noqa: S603
         ["git", "index-pack", "--stdin"], cwd=repo, stdin=pack.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env(),
     )
     assert pack.stdin is not None and pack.stdout is not None  # noqa: S101

@@ -205,6 +205,13 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
               {step.max_attempts == null && step.attempt > 1 && (
                 <Badge variant="outline" className="h-[18px] px-1.5 font-mono text-[10.5px] font-normal text-muted-foreground">attempt {step.attempt}</Badge>
               )}
+              {step.wall_mode && (step.wall_blocked ?? 0) > 0 && (
+                <Hint focusable={false} text={step.wall_mode === 'on' ? 'The wall blocked programs of this step from reaching mifal or the owner’s logins, on purpose.' : 'Report only: nothing was blocked. The wall would have blocked this many tries.'}>
+                  <Badge data-testid="wall-count" variant="outline" className="h-[18px] px-1.5 font-mono text-[10.5px] font-normal text-status-warn-text">
+                    {step.wall_mode === 'on' ? `wall blocked ${step.wall_blocked}` : `wall would block ${step.wall_blocked}`}
+                  </Badge>
+                </Hint>
+              )}
               {step.role && !step.node_name.toLowerCase().startsWith(step.role) && step.node_type !== 'repair' && <RoleChip role={step.role} />}
               {step.node_type === 'check' && !skipped && <CheckSourceChip step={step} className="max-sm:hidden" />}
               {step.node_type === 'check' && <FailureCategoryBadge category={step.failure_category} base={base} />}

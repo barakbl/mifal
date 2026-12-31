@@ -44,6 +44,7 @@ from .challenges import ChallengeError, refusal
 from .db import ChallengeRow, FactCheckRow, FactCheckRunRow, utcnow
 from .runtime import leftovers, proc_group
 from .runtime.paths import RuntimePaths
+from .vcs import git_safe
 
 log = logging.getLogger("mifal.fact_checks")
 
@@ -310,7 +311,7 @@ def hold_from_thread(
 
 
 def _git(args: list[str], cwd: Path) -> None:
-    proc = subprocess.run(
+    proc = git_safe.run(
         ["git", *args], cwd=cwd, capture_output=True, text=True, timeout=120, check=False,
         env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
     )

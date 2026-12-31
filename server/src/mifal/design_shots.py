@@ -26,6 +26,7 @@ from urllib.parse import unquote, urlsplit
 
 from . import layout_rules
 from .runtime import design_state as ds
+from .runtime import wall
 from .runtime.runindex import now_iso
 from .schemas import DesignBrief, Shot
 
@@ -231,7 +232,9 @@ async def launched_browser() -> AsyncIterator[Any]:
         os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers_path())
     async with async_playwright() as pw:
         try:
-            browser = await pw.chromium.launch()
+            # #1472: inside a wall (the design acceptance's walk of a repo's app) the browser starts through it too
+            exe = wall.wrapped_program(pw.chromium.executable_path) if wall.current() is not None else None
+            browser = await (pw.chromium.launch(executable_path=exe) if exe else pw.chromium.launch())
         except PlaywrightError as exc:
             if "xecutable doesn't exist" in str(exc) or "playwright install" in str(exc):
                 raise ChromiumMissing(f"Chromium is not installed ({INSTALL_HINT})") from exc

@@ -39,7 +39,7 @@ from ..schemas import BlockerRef, FeedbackRef, RunRecord, StackHold
 from .executor import HOLD_REASONS
 from ..settings import load_settings
 from .check_slots import check_env, check_slot, slots_dir
-from . import integration, lane_waits, origin, port_blocks
+from . import integration, lane_waits, origin, port_blocks, wall_scope
 from .paths import issue_branch
 from .ports import GitError, GitHubError
 from .runindex import append_event, end_wait, now_iso, save_record
@@ -258,6 +258,8 @@ class Stacker:
         self._failed: dict[tuple[str, str], None] = {}  # insertion order: the oldest go first
         #: ticket -> the blocker's head that is the old one rebased: this ticket stays where it is (memory only)
         self._same: dict[str, str] = {}
+        #: ticket -> the text of the wall refusal already told in its run events (#1472): told once, not on each poll
+        self._refused: dict[str, str] = {}
         #: ticket -> the merged blocker whose commits its open PR still carries (#1489; memory only, filled by the tick;
         #: the board card offers `mifal issue rebase` for it)
         self.carried_from: dict[int, int] = {}
@@ -546,7 +548,32 @@ class Stacker:
         if (not tests and not opt_in) or command is None:
             return None  # nothing selected: no slot is taken either
         async with self._slot(rec):  # only the tests wait for a check slot, not the fetch, rebase and push (#780)
-            return await self._run_targeted(rec, wt, tests, command, changed, opt_in, profile)
+            # #1472: the tests run in the repo's wall; `on` and it cannot start raises WallRefused (the caller undoes the rebase)
+            async with wall_scope.around_runtime(
+                    rt, f"{rec.ticket}-{rec.seq}-stack",
+                    on_report=lambda line: self._event(rec, "info", f"Tests of the rebase: {line}")):
+                return await self._run_targeted(rec, wt, tests, command, changed, opt_in, profile)
+
+    async def _tested_or_undone(self, rec: RunRecord, base_ref: str, wt: Any, local: str, holder: str) -> str | None:
+        """`_targeted_failure`, and when it raises (a wall that cannot start, a crash) put the branch back on `local` so it
+        is not left rebased and unpushed, then raise again. A cancel keeps the rebase: the step record resumes it."""
+        rt = self.rt
+        try:
+            failure = await self._targeted_failure(rec, base_ref)
+        except Exception:  # (not CancelledError: that is a BaseException)
+            async with rt.git(holder):
+                await asyncio.to_thread(rt.ports.git.reset_hard, wt, local)  # type: ignore[union-attr]
+            raise
+        self._refused.pop(rec.ticket, None)
+        return failure
+
+    def _tell_refused(self, rec: RunRecord, what: str, refused: wall_scope.WallRefused) -> None:
+        """The wall is `on` and cannot start: say so once per text in the run's events. Nothing failed, so nothing is
+        remembered in `_failed` and the next poll tries again."""
+        text = str(refused)
+        if self._refused.get(rec.ticket) != text:
+            self._refused[rec.ticket] = text
+            self._event(rec, "error", f"{what}: the wall for the tests cannot start; the rebase was undone, mifal tries again later. {text}")
 
     async def _run_targeted(self, rec: RunRecord, wt: Any, tests: Any, command: Any, changed: list[str] | None = None,
                             opt_in: list[str] | None = None, profile: Any = None) -> str | None:
@@ -699,7 +726,7 @@ class Stacker:
                     rebased = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
                     if rebased != local:
                         self._add_step_sha(rec.ticket, rebased)
-                failure = await self._targeted_failure(rec, f"origin/{blocker_branch}")  # no git lock
+                failure = await self._tested_or_undone(rec, f"origin/{blocker_branch}", wt, local, holder)  # no git lock
                 async with rt.git(holder):  # lock B: re-check, then reset or push
                     if failure is not None:
                         await asyncio.to_thread(git.reset_hard, wt, local)
@@ -727,6 +754,9 @@ class Stacker:
                     self._working.discard(rec.ticket)
         except _Conflict:
             await self._conflict_run(rec, conflicts, blocker_branch)  # (the git lock is free again)
+            return False
+        except wall_scope.WallRefused as refused:  # #1472: not a test failure (that would send the ticket to Fix)
+            self._tell_refused(rec, "Not restacked", refused)
             return False
         except (GitError, GitHubError) as exc:
             self._fail(rec.ticket, head)
@@ -821,7 +851,7 @@ class Stacker:
                     if rebased != local:
                         self._add_step_sha(rec.ticket, rebased)
                 if tested:
-                    failure = await self._targeted_failure(rec, f"origin/{base}")  # no git lock
+                    failure = await self._tested_or_undone(rec, f"origin/{base}", wt, local, holder)  # no git lock
                 async with rt.git(holder):  # lock B: re-check, then reset or push
                     if failure is not None:
                         await asyncio.to_thread(git.reset_hard, wt, local)
@@ -856,6 +886,11 @@ class Stacker:
                 await asyncio.to_thread(gh.update_pr_base, rec.pr.number, base)
         except _RetargetFix as fix:
             await self._retarget_fix(rec, base, fix)  # (the git lock and the worktree guard are free again)
+            return False
+        except wall_scope.WallRefused as refused:  # #1472: not a test failure (that would send the ticket to Fix)
+            if force:
+                raise ValueError(str(refused)) from refused  # `unstack`: the route answers with the text
+            self._tell_refused(rec, "Not retargeted", refused)
             return False
         except (GitError, GitHubError) as exc:
             log.warning("stack: could not retarget #%s onto %s: %s", rec.ticket, base, exc)
@@ -987,14 +1022,12 @@ class Stacker:
                 if rebased != local:
                     self._add_step_sha(rec.ticket, rebased)
             try:
-                failure = await self._targeted_failure(rec, f"origin/{base}") if tested else None  # no git lock
+                failure = await self._tested_or_undone(rec, f"origin/{base}", wt, local, holder) if tested else None  # no git lock
             except asyncio.CancelledError:
                 stepped = False  # stopped in the middle (a restart): keep the record for the next start
                 raise
-            except Exception:
-                async with rt.git(holder):  # do not leave the branch rebased and unpushed
-                    await asyncio.to_thread(git.reset_hard, wt, local)
-                raise
+            except wall_scope.WallRefused as refused:  # #1472: the rebase is undone; the caller answers with the text
+                raise ValueError(str(refused)) from refused
             async with rt.git(holder):  # lock B: re-check, then reset or push
                 if failure is not None:
                     await asyncio.to_thread(git.reset_hard, wt, local)

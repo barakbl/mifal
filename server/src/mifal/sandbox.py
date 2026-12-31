@@ -14,6 +14,7 @@ import contextlib
 import logging
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -41,6 +42,7 @@ from .runtime.redact import Redactor, allowed_values, project_redactor
 from .schemas import (
     SANDBOX_NAME_PATTERN, SandboxConfig, SandboxJobRef, SandboxResult, SandboxTestResult, SandboxView,
 )
+from .runtime import wall, wall_scope
 from .settings import get_setting, set_setting
 from .util import atomic_write
 from .vcs.git import GitCli, GitError
@@ -293,11 +295,25 @@ def run(project: Project, target: Target, sub: str, args: Sequence[str] = (), cw
     if not script.is_file():
         return _failed(red, f"{SCRIPT} is missing in .mifal/sandbox/{target.name}/")
     timeout = timeout_s if timeout_s is not None else TIMEOUTS_S.get(sub, 60.0)
+    # #1472: the script, and the app it starts, are code of the repo: they run inside the repo's wall (the caller's when it
+    # has one). `on` and the wall cannot start: a failed result with the refusal text; the script never runs without it.
+    try:
+        with wall_scope.ensure_sync(
+            project, f"preview-{secrets.token_hex(4)}", on_report=lambda line: log.warning("preview %s: %s", target.name, line),
+        ):
+            return _run_script(project, target, red, script, sub, args, cwd, timeout)
+    except wall_scope.WallRefused as refused:
+        return _failed(red, str(refused))
+
+
+def _run_script(
+    project: Project, target: Target, red: Redactor, script: Path, sub: str, args: Sequence[str], cwd: Path | None, timeout: float,
+) -> SandboxResult:
     # output goes to files, not pipes: an app the script left running must not hold the read open
     with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
         try:
             proc = subprocess.Popen(
-                ["bash", str(script), sub, *args], cwd=cwd or folder_of(project, target),
+                wall.wrapped(["bash", str(script), sub, *args]), cwd=cwd or folder_of(project, target),
                 env=_env(project, target), stdin=subprocess.DEVNULL, stdout=out_f, stderr=err_f, start_new_session=True,
             )
         except OSError as exc:

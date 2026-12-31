@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .config import Project
+from .vcs import git_safe
 
 log = logging.getLogger("mifal.net")
 
@@ -26,7 +27,7 @@ class TreeError(Exception):
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=GIT_TIMEOUT, check=False)  # noqa: S603, S607
+    return git_safe.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=GIT_TIMEOUT, check=False)  # noqa: S603, S607
 
 
 def _ref(root: Path, base: str) -> str | None:

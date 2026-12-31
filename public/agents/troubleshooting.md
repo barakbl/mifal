@@ -152,6 +152,12 @@ Symptom: `fact_check_isolation` is `warn`: "fact checks cannot run isolated". A 
 Cause: fact check scripts run with no network and no access to the home folder, and writes only in their own copy. That needs `sandbox-exec` (macOS, part of the system) or `bwrap` (Linux, the package `bubblewrap`), and it must be able to start (not inside another sandbox, user namespaces allowed). There is no way to run a script without it.
 Fix: on Linux install it (`sudo apt-get install -y bubblewrap`, needs a person), then run `mifal doctor` again. On macOS run mifal outside another sandbox.
 
+## wall
+
+Symptom: `wall` is `warn`: "the wall did not start" or "sandbox-exec / bwrap is missing". A repo whose `agent_wall` is `on` then fails its steps with `error: the step did not run, because the wall around its programs cannot start`.
+Cause: the wall around the programs agents start (it closes mifal's address, mifal's home and the login folders) needs `sandbox-exec` (macOS, part of the system, cannot start inside another sandbox) or `bwrap` (Linux, the package `bubblewrap`, user namespaces allowed, kernel 6.7 or newer for Landlock). `doctor` starts it for real and tries to reach a closed port.
+Fix: on Linux install it (`sudo apt-get install -y bubblewrap`, needs a person) and use a newer kernel; on macOS run mifal outside another sandbox. Or set the repo's `agent_wall` to `report` or `off` in the repo settings (needs a person: it decides what agents' programs may reach). Then run `mifal doctor` again.
+
 ## leftover_programs
 
 Symptom: `leftover_programs` is `warn`: "N programs left running", with the oldest age and the memory they hold. Test servers (`mifal serve`, `vite`, a Playwright `webServer`) that nobody uses keep memory, watch files and hold the lock of the uv cache, so `uv cache clean` waits forever.

@@ -10,6 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from ..runtime import wall
 from .models import Artifacts, CheckResult, Kind
 
 HARNESS = Path(__file__).parent / "node" / "harness.mjs"
@@ -39,8 +40,10 @@ def browsers_path() -> Path:
 
 def _run_node(cmd: list[str], env: dict[str, str], cwd: Path, timeout_s: float) -> subprocess.CompletedProcess[str]:
     """Run node in its own process group; on timeout kill the whole group (node and the Chromium it started)."""
+    # #1472: the specs are code of the repo (and `--allow-child-process` lets them start any program): inside the wall of
+    # the caller (`run_smoke` enters it), as everything else that runs repo code
     proc = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=cwd, start_new_session=True
+        wall.wrapped(cmd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=cwd, start_new_session=True
     )
     try:
         out, err = proc.communicate(timeout=timeout_s)

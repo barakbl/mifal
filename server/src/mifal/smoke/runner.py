@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import io
 import json
+import secrets
 from collections.abc import Collection, Mapping
 import zipfile
 from pathlib import Path
 
 import httpx
 
+from ..runtime import wall_scope
 from ..runtime.redact import Redactor
 from ..util import atomic_write
 from .api_checks import Auth, run_checks
 from .config import ProdConfig, SmokeConfigError, SmokeSuite, load_prod, load_suite
 from .flows import run_flows
 from .http import ProdClient
-from .models import CheckResult, PassResult, SmokeReport, Summary
+from .models import NOT_RUN_PREFIX, CheckResult, PassResult, SmokeReport, Summary
 from .toggle import ToggleClient, ToggleError, toggle_session, validate_toggle_name
 
 REPORT = "smoke.json"
@@ -56,6 +58,37 @@ def _redact_artifacts(root: Path, red: Redactor) -> None:
 
 
 def run_smoke(
+    repo_root: Path,
+    out_dir: Path,
+    *,
+    repo: str = "",
+    ticket: str | None = None,
+    toggle: str | None = None,
+    suites: Collection[str] | None = None,
+    env: Mapping[str, str] | None = None,
+    project: object | None = None,
+) -> SmokeReport:
+    """`_run_smoke` inside the repo's wall (#1472): the flow specs are code of the repo. `project` is the repo whose wall
+    it is (`repo_root` is often a snapshot folder). `on` and the wall cannot start: the report says the smoke tests did not
+    run (`not_run`), which is not a failing service, and nothing runs without the wall. None: no wall (a caller already in one
+    keeps its own)."""
+    if project is None:
+        return _run_smoke(repo_root, out_dir, repo=repo, ticket=ticket, toggle=toggle, suites=suites, env=env)
+    try:
+        with wall_scope.ensure_sync(project, f"smoke-{secrets.token_hex(4)}") as w:
+            report = _run_smoke(repo_root, out_dir, repo=repo, ticket=ticket, toggle=toggle, suites=suites, env=env)
+        line = w.report_line() if w is not None and w.mode == "report" else ""
+        if line:  # `report`: what `on` would have blocked; a warning, so the result does not change
+            report.warnings.append(Redactor().text(line))
+            report = _write(report, out_dir, Redactor())
+        return report
+    except wall_scope.WallRefused as refused:
+        report = SmokeReport(repo=repo, ticket=ticket, toggle=toggle, errors=[f"{NOT_RUN_PREFIX}{refused}"])
+        out_dir.mkdir(parents=True, exist_ok=True)
+        return _write(report, out_dir, Redactor())
+
+
+def _run_smoke(
     repo_root: Path,
     out_dir: Path,
     *,

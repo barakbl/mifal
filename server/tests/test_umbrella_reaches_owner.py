@@ -30,13 +30,32 @@ from mifal.runtime.runindex import now_iso
 from mifal.schemas import BoardCard, CheckRunResult, UmbrellaDropRequest, UmbrellaFixRequest
 
 
+class _Refusal:
+    """The bare origin cannot take a ref update: its ref folders are read-only. (A `pre-receive` hook would not do: mifal's git
+    calls switch hooks off, #1472.) `unlink()` lets pushes through again, `exists()` says whether it is still in force."""
+
+    def __init__(self, bare: Any) -> None:
+        self.folders = [bare, *[p for p in (bare / "refs").rglob("*") if p.is_dir()], bare / "refs"]
+        self.on = False
+        self.refuse()
+
+    def refuse(self) -> None:
+        for folder in self.folders:
+            folder.chmod(0o555)
+        self.on = True
+
+    def exists(self) -> bool:
+        return self.on
+
+    def unlink(self) -> None:
+        for folder in self.folders:
+            folder.chmod(0o755)
+        self.on = False
+
+
 def refuse_pushes(h: Any) -> Any:
-    """A `pre-receive` hook in the bare origin that refuses every push. Returns the hook (remove it to let pushes through)."""
-    hook = h.bare / "hooks" / "pre-receive"
-    hook.parent.mkdir(parents=True, exist_ok=True)
-    hook.write_text("#!/bin/sh\necho 'remote: refused for the test' >&2\nexit 1\n")
-    hook.chmod(hook.stat().st_mode | stat.S_IXUSR)
-    return hook
+    """Make the bare origin refuse every push. Returns the refusal (`unlink()` lets pushes through)."""
+    return _Refusal(h.bare)
 
 
 def stored(h: Any, out: Any) -> tuple[Any, ...]:

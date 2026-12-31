@@ -44,7 +44,7 @@ from .bash_guard import PATH_HINT, UNKNOWN_CWD, command_denial, strip_quoted_her
 from .childenv import masked_markers
 from .context_report import COMPACTION_DROP, estimate_tokens
 from .coder_tip import SYNTHETIC_MODEL
-from . import leftovers, step_time, usage_limit
+from . import leftovers, step_time, usage_limit, wall
 from .ports import SCHEMA_FAILED, SCHEMA_FAILED_MESSAGE, UNFINISHED_TESTS_SUMMARY, AgentRequest, AgentResult, TraceSink
 from .read_only_shell import is_read_only
 from .roles import DENIED_TOOLS, READ_ONLY_TOOLS, builtin_tools
@@ -1195,7 +1195,7 @@ def _host_kwargs(req: AgentRequest) -> dict[str, Any]:
         hook = HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker, nonomatch="Bash" in req.tools, open_dirs=req.open_dirs, deny_secrets=req.deny_secrets, bash_only=req.bash_only, reads_shell="Bash" not in req.tools and set(READ_ONLY_TOOLS) <= set(req.tools), owns_pid=_owns_pid(req))], timeout=_hook_timeout(req))
     return dict(
         # Claude Code's own system prompt (tool use, editing and git conventions) + the agent's instructions
-        system_prompt={"type": "preset", "preset": "claude_code", "append": req.system_prompt},
+        system_prompt={"type": "preset", "preset": "claude_code", "append": req.system_prompt + _wall_note(req)},
         cwd=str(req.cwd),
         model=req.model,
         allowed_tools=tools,
@@ -1209,11 +1209,34 @@ def _host_kwargs(req: AgentRequest) -> dict[str, Any]:
         setting_sources=["project"],
         plugins=[] if doors is not None else _brain_plugins(),
         # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
-        env={**masked_markers(), **connectors_off(tools), **req.env, "MIFAL_AGENT": "1"},
+        env={**masked_markers(), **connectors_off(tools), **req.env, "MIFAL_AGENT": "1", **_wall_env(req)},
         hooks=_hooks(hook, req),
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         resume=req.resume_session,
     )
+
+
+def _wall_note(req: AgentRequest) -> str:
+    """#1472: one paragraph for the prompt, so the agent does not try a blocked program again and again."""
+    w = wall.current()
+    return wall.PROMPT_NOTE if w is not None and w.mode == "on" and req.closed_doors is None else ""
+
+
+def _wall_env(req: AgentRequest) -> dict[str, str]:
+    """#1472: every shell command of this agent runs inside the step's wall (`CLAUDE_CODE_SHELL_PREFIX`). Set after
+    `req.env`, so nothing of the request can replace it. Closed doors keep their own isolation. A repo's own
+    `.claude/settings.json` that sets the prefix would replace ours: with the wall `on` the step stops, with `report` it warns."""
+    w = wall.current()
+    if w is None or req.closed_doors is not None:
+        return {}
+    clash = wall.settings_clash(Path(req.cwd))
+    if clash:
+        text = f"{', '.join(clash)} in the repo's .claude/settings.json would replace the wall around the agent's programs"
+        if w.mode == "on":
+            raise ValueError(f"error: {text}. next: remove it from that file, or set the wall to report or off")
+        wall.log.warning("%s", text)
+        return {}
+    return w.shell_env()
 
 
 def _owns_pid(req: AgentRequest) -> Callable[[int], bool]:

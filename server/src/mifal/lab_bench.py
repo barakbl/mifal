@@ -34,6 +34,7 @@ from .config import Project
 from .dashboard_planner import _coder_rounds, planner_step
 from .repo_base import base_branch_of
 from .runtime.paths import PLANNER_JSON, RuntimePaths
+from .vcs import git_safe
 
 #: why a run is not in the pool, in the order they are checked, with the plain sentence the bench shows
 REASONS: dict[str, str] = {
@@ -143,7 +144,7 @@ def _env() -> dict[str, str]:
 
 
 def _git(root: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 - fixed git arguments
+    return git_safe.run(  # noqa: S603 - fixed git arguments
         ["git", "-C", str(root), *args], input=stdin, capture_output=True, text=True, check=False, env=_env(),
         encoding="utf-8", errors="replace",
     )

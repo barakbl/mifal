@@ -331,6 +331,9 @@ class VerifyExecutor:
         if report.ok:
             self._end(step, "succeeded", line)
             return None
+        if report.not_run:  # the wall could not start (#1472): a problem of this computer, not of the code: Retry, not Fix
+            self._end(step, "failed", report.errors[0])
+            return "cannot_start", report.errors[0], "", []
         info.failed_pass = failed_pass_of(report) if info.toggle else None  # type: ignore[assignment]
         checks = [f"{p.name}: {c.name}: {c.error or c.status}" for p in report.passes for c in p.results
                   if c.status not in ("pass", "skipped")]
@@ -425,7 +428,9 @@ class VerifyExecutor:
         if result.status != "ok":
             self._notify("deploy_finished")
             self._fail_step(step, f"The deploy failed: {result.summary or 'deploy.sh reported a failure'}")
-        self._end(step, "succeeded", f"Deployed {info.sha[:7]} as {info.release or 'a new release'}")
+        hint = (result.logs_hint or "").strip()  # e.g. what the wall would have blocked under `report` (#1472)
+        summary = f"Deployed {info.sha[:7]} as {info.release or 'a new release'}"
+        self._end(step, "succeeded", f"{summary}. {hint}" if hint else summary)
         self._after_deploy()
         self._notify("deploy_finished")
 
@@ -484,7 +489,7 @@ class VerifyExecutor:
         env = load_allowed_env(self.env.project)
         report = await asyncio.to_thread(
             run_smoke, self.env.project.root, step_dir, repo=self.env.project.root.name, ticket=r.ticket,
-            toggle=info.toggle, suites=info.suites, env=env,
+            toggle=info.toggle, suites=info.suites, env=env, project=self.env.project,
         )
         step.files.smoke = "smoke.json" if (step_dir / "smoke.json").is_file() else None
         s = report.summary
@@ -492,7 +497,8 @@ class VerifyExecutor:
         if not report.ok:
             info.failed_pass = failed_pass_of(report) if info.toggle else None  # type: ignore[assignment]
             reason = report.errors[0] if report.errors else line
-            self._fail_step(step, f"The smoke tests failed: {reason}")
+            # a wall that cannot start is not a failing service: the same stop for a person, with its own words
+            self._fail_step(step, reason if report.not_run else f"The smoke tests failed: {reason}")
         self._end(step, "succeeded", line)
 
     # ---- outcome -----------------------------------------------------------------------------

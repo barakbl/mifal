@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -17,8 +16,9 @@ from .. import part_checks
 from .. import parts as parts_mod
 from .. import profile as repo_profile
 from ..settings import load_settings
-from . import part_trial
+from . import part_trial, wall_scope
 from .check_slots import check_env, check_slot, slots_dir
+from ..vcs import git_safe
 
 if TYPE_CHECKING:  # pragma: no cover
     from .engine import Runtime
@@ -117,7 +117,13 @@ class PartsSync:
         settings = load_settings(rt.project)
         allowed = load_allowed_env(rt.project)
         env = {**allowed, **check_env(allowed, check_slots=settings.max_concurrent_checks), "MIFAL_PROJECT": str(rt.project.root)}
-        async with check_slot(slots_dir(rt.project.home), settings.max_concurrent_checks, None, None, None):
+        # #1472: the trial runs a repo's own test command: it runs inside the repo's wall (`on` and it cannot start: WallRefused,
+        # which `sync` logs as the clear error and tries again at the next base move)
+        async with wall_scope.around_runtime(
+            rt, "parts-trial", on_report=lambda line: log.warning("parts trial: %s", line),
+        ), check_slot(
+            slots_dir(rt.project.home), settings.max_concurrent_checks, None, None, None,
+        ):
             for row, command in untried:
                 part = parts_mod.Part(row.part, row.language, "x")
                 trial = await part_trial.try_command(tree, part, command, env, settings.limits.check_timeout_s)
@@ -130,6 +136,6 @@ class PartsSync:
 
 
 def _branch_exists(root: Path, branch: str) -> bool:
-    done = subprocess.run(["git", "rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}"], cwd=root,
+    done = git_safe.run(["git", "rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}"], cwd=root,
                           capture_output=True, check=False)
     return done.returncode == 0

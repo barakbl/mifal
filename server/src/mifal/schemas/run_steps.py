@@ -173,6 +173,10 @@ class StepRecord(StepOriginFields):
     node_name: str
     #: `git` processes started while the step ran (issue #257); approximate when steps or runs overlap
     git_calls: int | None = None
+    #: #1472: the wall around the programs of this step (off | report | on) and how many tries it blocked (`on`) or would
+    #: have blocked (`report`); None when the step had no wall
+    wall_mode: Literal["report", "on"] | None = None
+    wall_blocked: int | None = None
     agent: str | None = None
     check_id: int | None = None
     check_path: str | None = None

@@ -14,6 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import net_mutate
+from .runtime import wall  # #1472: the Coder's tests run in the step's wall
 from .schemas import Mutant
 
 log = logging.getLogger("mifal.net")
@@ -31,7 +32,7 @@ Runner = Callable[[list[str], Path, float], int]
 
 def subprocess_runner(argv: list[str], cwd: Path, timeout: float) -> int:
     """Run in its own session so a timeout kills the whole process group (node, browsers, servers), not only the child."""
-    proc = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    proc = subprocess.Popen(wall.wrapped(argv), cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             start_new_session=True)
     try:
         return proc.wait(timeout=timeout)

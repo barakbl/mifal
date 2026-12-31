@@ -28,9 +28,10 @@ from typing import TYPE_CHECKING, Awaitable, Callable
 
 from .. import flaky, stability
 from ..schemas.fix_proof import FixProof
-from . import checks_runner, junit, leftovers, proc_group, targeted_tests
+from . import checks_runner, junit, leftovers, proc_group, targeted_tests, wall  # #1472: the Coder's tests run in the step's wall
 from .check_slots import check_env, check_slot, slots_dir
 from .childenv import child_environ
+from ..vcs import git_safe
 
 if TYPE_CHECKING:
     from ..schemas.workflow import Outcome
@@ -117,7 +118,7 @@ async def run_shell(command: str, cwd: Path, env: dict[str, str], timeout_s: flo
     At a timeout, a cancel and a normal end everything of its job is ended: SIGTERM, up to 10 s, SIGKILL (#1482)."""
     full, job = proc_group.job_env(env)
     proc = await asyncio.create_subprocess_exec(
-        "bash", "-c", command, cwd=str(cwd), env=full, stdin=asyncio.subprocess.DEVNULL,
+        *wall.wrapped(["bash", "-c", command]), cwd=str(cwd), env=full, stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
     try:
         code = await asyncio.wait_for(checks_runner.wait_exited(proc), max(timeout_s, 0.1))
@@ -133,7 +134,7 @@ async def run_shell(command: str, cwd: Path, env: dict[str, str], timeout_s: flo
 
 
 def git(cwd: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+    return git_safe.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
 def _is_fixture(node: ast.AST) -> bool:
@@ -282,7 +283,7 @@ class Prover:
             git(self.repo, "worktree", "remove", "--force", str(self.work))
         except (subprocess.CalledProcessError, OSError):
             shutil.rmtree(self.work, ignore_errors=True)
-            subprocess.run(["git", "worktree", "prune"], cwd=self.repo, capture_output=True)
+            git_safe.run(["git", "worktree", "prune"], cwd=self.repo, capture_output=True)
         for leftover in self.work.parent.glob(f"{self.work.name}-*.xml"):
             leftover.unlink(missing_ok=True)
 

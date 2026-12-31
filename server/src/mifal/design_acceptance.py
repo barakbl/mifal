@@ -50,7 +50,8 @@ from .design_layout_checks import SIZES as LAYOUT_CHECK_SIZES, Collector, check_
 from .design_shots import PAGE_TIMEOUT_MS, ChromiumMissing, ShotItem, launched_browser, plan_shots
 from .runtime.design_wiring import load_map
 from .runtime import design_state as ds
-from .runtime import leftovers, proc_group, spec_review, temp_folders
+from .runtime.runindex import append_event
+from .runtime import leftovers, proc_group, spec_review, temp_folders, wall, wall_scope
 from . import design_spec_run, tree_env
 from .schemas.studio import Flow
 from .workflows import claim_label
@@ -385,7 +386,7 @@ async def _run_guarded(rt: Runtime, gh: GitHub, umbrella: Any, source: DesignSou
         log.warning("design acceptance of #%s failed", umbrella.number, exc_info=True)
         st = state(rt, umbrella.number) or {}
         errors = int(st.get("errors", 0)) + 1
-        error = f"{type(exc).__name__}: {exc}"[:500]
+        error = (str(exc) if isinstance(exc, wall_scope.WallRefused) else f"{type(exc).__name__}: {exc}")[:500]
         _save(rt, umbrella.number, {**st, "status": ERROR, "round": round_no, "errors": errors, "error": error})
         if errors == MAX_ERRORS:  # the last try: say once why the umbrella stays open
             try:
@@ -405,6 +406,15 @@ def _accepted(rt: Runtime, number: int) -> bool:
     return (state(rt, number) or {}).get("status") == ACCEPTED
 
 
+def _tell_report(rt: Runtime, number: int, line: str) -> None:
+    """#1472: a `report` wall counted tries in the check: one info event on the umbrella's latest run."""
+    run = rt.index.latest_for_issue(number)
+    if run is not None:
+        append_event(rt.paths, run.ticket, run.seq, "info", line)
+    else:
+        log.warning("design check of #%s: %s", number, line)
+
+
 async def run(rt: Runtime, gh: GitHub, umbrella: Any, source: DesignSource, round_no: int) -> None:
     """One check, in a throwaway worktree at `origin/<base>` (removed afterwards, whatever happens)."""
     git = rt.ports.git
@@ -414,7 +424,13 @@ async def run(rt: Runtime, gh: GitHub, umbrella: Any, source: DesignSource, roun
     try:
         await asyncio.to_thread(git.ensure_detached_worktree, wt, source.sha)
         # #1482: every program of the check carries a mark, and a cancel or a timeout ends all of them
-        async with proc_group.work(f"design-check/{umbrella.number}", round_no, "design-check", rt.project.root, rt.project.home):
+        # #1472: the repo's tests, app and browser run inside the repo's wall; `on` and it cannot start: WallRefused
+        async with wall_scope.around_runtime(
+            rt, f"design-check-{umbrella.number}-{round_no}",
+            on_report=lambda line: _tell_report(rt, umbrella.number, f"Design check, round {round_no}: {line}"),
+        ), proc_group.work(
+            f"design-check/{umbrella.number}", round_no, "design-check", rt.project.root, rt.project.home,
+        ):
             await _check(rt, gh, umbrella, source, round_no, wt)
     finally:
         try:
@@ -900,8 +916,9 @@ async def _playwright_walker(ctx: Ctx) -> Walk:
         shutil.rmtree(scratch, ignore_errors=True)
         raise
     try:
-        proc = await asyncio.create_subprocess_shell(
-            ctx.command, cwd=ctx.cwd, env=env, stdin=asyncio.subprocess.DEVNULL, stdout=log_file, stderr=asyncio.subprocess.STDOUT,
+        # #1472: the app of the repo runs inside the repo's wall (its scratch home is in the temp folder: open)
+        proc = await asyncio.create_subprocess_exec(
+            *wall.wrapped(["/bin/sh", "-c", ctx.command]), cwd=ctx.cwd, env=env, stdin=asyncio.subprocess.DEVNULL, stdout=log_file, stderr=asyncio.subprocess.STDOUT,
             start_new_session=True,
         )
     except OSError as exc:

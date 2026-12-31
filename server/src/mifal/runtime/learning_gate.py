@@ -37,6 +37,7 @@ from ..util import atomic_write
 from . import learning_match, learning_route
 from .paths import TRACE_JSONL, RuntimePaths
 from .redact import Redactor, default_redactor
+from ..vcs import git_safe
 
 log = logging.getLogger("mifal.learning_gate")
 
@@ -105,7 +106,7 @@ def supports(item: str) -> bool:
 def _git(cwd: Path, *args: str) -> str | None:
     """stdout of a git command, None when it fails (missing repo, path or commit)."""
     try:
-        done = subprocess.run(  # noqa: S603
+        done = git_safe.run(  # noqa: S603
             ["git", *args], cwd=cwd, capture_output=True, text=True, timeout=_GIT_TIMEOUT_S, check=False,
         )
     except (OSError, subprocess.SubprocessError):

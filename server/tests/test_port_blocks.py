@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from engine_stubs import Harness, wait_for
 
+from mifal.config import load_project
 from mifal.runtime import port_blocks
 from mifal.runtime.baseline import BaselineService
 from mifal.runtime.port_blocks import BASE_ENV, BLOCK_SIZE, FIRST_PORT, TMP_ENV, Lease, held, lease, sweep
@@ -306,14 +307,14 @@ def test_a_cancelled_step_gives_its_block_back(tmp_path, home) -> None:
 
 def test_the_baseline_test_run_has_a_block_and_gives_it_back(home) -> None:
     # the baseline service leases around the run itself, after the worktree is set up; a stand-in for the run shows what it was handed
-    (home / "checks").mkdir()
+    (home / ".mifal" / "checks").mkdir(parents=True)
     for name in ("run-tests.sh", "lint.sh"):
-        (home / "checks" / name).write_text("#!/bin/sh\n")
+        (home / ".mifal" / "checks" / name).write_text("#!/bin/sh\n")
 
     class Probe(BaselineService):
         def __init__(self) -> None:
-            self.project = type("P", (), {"home": home, "checks_dir": home / "checks"})()
-            self.ports = type("Ports", (), {"git": object()})()
+            self.project = load_project(home, home=home)
+            self.ports = type("Ports", (), {"git": object(), "fake": True})()
             self.paths = type("Paths", (), {"root": home})()
             self._ready_sha: str | None = "abc"
             self._install_failed: set[str] = set()

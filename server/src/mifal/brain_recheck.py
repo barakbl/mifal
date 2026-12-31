@@ -30,6 +30,7 @@ from .brain import RETIRED_DIR, BrainError, Vault, make_note, split_frontmatter
 from .db import BrainRecheck, utcnow
 from .runtime import brain_usage
 from .schemas import BrainRetiredNote, RepoProfile
+from .vcs import git_safe
 
 log = logging.getLogger("mifal.brain_recheck")
 
@@ -68,7 +69,7 @@ def repo_notes(vault: Vault, repo: str, hubs: bool = False) -> list[tuple[str, d
 def changed_files(repo_root: Path, base: str, head: str) -> list[str]:
     """The files that differ between two commits of the repo (real git); [] when git cannot tell."""
     try:
-        proc = subprocess.run(
+        proc = git_safe.run(
             ["git", "-c", "core.quotepath=false", "diff", "--name-only", f"{base}..{head}"],
             cwd=repo_root, capture_output=True, text=True, timeout=60, check=False,
         )
@@ -386,7 +387,7 @@ def fetch_base(repo_root: Path) -> bool:
     """Best effort: bring the base branch up to date, so the diff includes the PR that was just merged on GitHub.
     False when there is no remote or the fetch fails (the checkout is then used as it is)."""
     try:
-        r = subprocess.run(["git", "fetch", "--quiet", "origin"], cwd=repo_root, capture_output=True, text=True, timeout=30)
+        r = git_safe.run(["git", "fetch", "--quiet", "origin"], cwd=repo_root, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
         log.info("recheck: git fetch failed: %s", exc)
         return False
@@ -400,7 +401,7 @@ def base_sha(repo_root: Path) -> str | None:
     if base is None:
         return None
     try:
-        proc = subprocess.run(["git", "rev-parse", base], cwd=repo_root, capture_output=True, text=True, timeout=30, check=False)
+        proc = git_safe.run(["git", "rev-parse", base], cwd=repo_root, capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         log.info("recheck: git rev-parse failed: %s", exc)
         return None
@@ -414,7 +415,7 @@ def code_tree(repo_root: Path, sha: str, dest: Path) -> Path:
     if dest.exists():
         drop_code_tree(repo_root, dest)
     try:
-        proc = subprocess.run(
+        proc = git_safe.run(
             ["git", "worktree", "add", "--detach", str(dest), sha], cwd=repo_root, capture_output=True, text=True, timeout=120, check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -427,7 +428,7 @@ def code_tree(repo_root: Path, sha: str, dest: Path) -> Path:
 def drop_code_tree(repo_root: Path, dest: Path) -> None:
     """Remove the worktree made by `code_tree`; never raises."""
     try:
-        proc = subprocess.run(
+        proc = git_safe.run(
             ["git", "worktree", "remove", "--force", str(dest)], cwd=repo_root, capture_output=True, text=True, timeout=120, check=False,
         )
         if proc.returncode == 0:
@@ -435,7 +436,7 @@ def drop_code_tree(repo_root: Path, dest: Path) -> None:
     except (OSError, subprocess.SubprocessError) as exc:
         log.info("recheck: git worktree remove failed: %s", exc)
     shutil.rmtree(dest, ignore_errors=True)
-    subprocess.run(["git", "worktree", "prune"], cwd=repo_root, capture_output=True, check=False)
+    git_safe.run(["git", "worktree", "prune"], cwd=repo_root, capture_output=True, check=False)
 
 
 def code_diff(repo_root: Path, files: list[str], limit: int = 4) -> tuple[str, str]:
@@ -445,10 +446,10 @@ def code_diff(repo_root: Path, files: list[str], limit: int = 4) -> tuple[str, s
     if base is None:
         return "", ""
     try:
-        sha = subprocess.run(["git", "rev-parse", base], cwd=repo_root, capture_output=True, text=True, timeout=30).stdout.strip()
+        sha = git_safe.run(["git", "rev-parse", base], cwd=repo_root, capture_output=True, text=True, timeout=30).stdout.strip()
         diff = ""
         if files:
-            diff = subprocess.run(
+            diff = git_safe.run(
                 ["git", "log", f"--max-count={limit}", "-p", "--format=commit %h %s", base, "--", *files[:30]],
                 cwd=repo_root, capture_output=True, text=True, timeout=60,
             ).stdout

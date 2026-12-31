@@ -7,12 +7,12 @@ Session notes (`raw/sessions/`, untracked) are copied as they are so the librari
 from __future__ import annotations
 
 import re
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import brain
 from .brain import BrainError, Vault, make_note, split_frontmatter
+from .vcs import git_safe
 
 MOVED = "MOVED.md"
 _SKIP_NAMES = frozenset({"_hub.md", "how-to-run.md"})
@@ -44,7 +44,7 @@ def _read_blobs(old: Path, names: list[str]) -> dict[str, str]:
     """The text of `main:<name>` for each name, from one `git cat-file --batch` process."""
     if not names:
         return {}
-    proc = subprocess.run(
+    proc = git_safe.run(
         ["git", "cat-file", "--batch"], cwd=old, input="".join(f"{brain.MAIN}:{n}\n" for n in names).encode(),
         capture_output=True, timeout=120, check=False,
     )

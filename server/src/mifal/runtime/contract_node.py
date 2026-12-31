@@ -22,7 +22,7 @@ import httpx
 import yaml
 
 from ..schemas import CheckRunResult, StepRecord
-from . import contract_check, proc_group
+from . import contract_check, proc_group, wall
 from .paths import RESULT_JSON
 
 if TYPE_CHECKING:
@@ -92,8 +92,8 @@ async def open_client(config: Any, worktree: Path) -> AsyncIterator[httpx.AsyncC
     timeout = float(config.get("ready_timeout_s") or READY_TIMEOUT_S)
     base = f"http://127.0.0.1:{port}"
     try:
-        proc = await asyncio.create_subprocess_shell(
-            command, cwd=worktree, env=env, start_new_session=True,
+        proc = await asyncio.create_subprocess_exec(  # #1472: the app of the Coder's code runs in the step's wall
+            *wall.wrapped(["/bin/sh", "-c", command]), cwd=worktree, env=env, start_new_session=True,
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
         )
     except OSError as exc:

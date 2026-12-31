@@ -31,6 +31,7 @@ from .smoke.runner import run_smoke
 from .toggles_setup import TOGGLE_NO_LABEL, SetupError, Sources, _labels, _ticket_view, sources_of
 from .util import atomic_write
 from .vcs.git import GitCli, GitError
+from .vcs import git_safe
 
 if TYPE_CHECKING:
     from .hub import RepoContext
@@ -349,7 +350,7 @@ def prune_runs(project: Project, keep: int = KEEP_RUNS) -> list[str]:
 def _fetch(project: Project, base: str) -> None:
     """Best effort: the newest default branch (a failure keeps what is local)."""
     try:
-        subprocess.run(["git", "-C", str(project.root), "fetch", "--quiet", "origin", base],
+        git_safe.run(["git", "-C", str(project.root), "fetch", "--quiet", "origin", base],
                        capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         pass
@@ -366,7 +367,7 @@ def _job(project: Project, git: GitCli, ref: str, run_id: str, started_at: str) 
         if src_prod.is_file():
             (tmp / ".mifal" / "prod").mkdir(parents=True)
             shutil.copyfile(src_prod, tmp / ".mifal" / "prod" / CONFIG)
-        run_smoke(tmp, out_dir, repo=project.root.name, ticket=None, toggle=None, env=load_allowed_env(project))
+        run_smoke(tmp, out_dir, repo=project.root.name, ticket=None, toggle=None, env=load_allowed_env(project), project=project)
         _write_state(out_dir, state="done", started_at=started_at, finished_at=_now())
     except Exception as exc:  # noqa: BLE001 - run_smoke reports a failing service itself; this is a crash
         log.exception("manual smoke run %s crashed", run_id)

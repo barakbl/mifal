@@ -279,6 +279,40 @@ def test_failed_post_deploy_smoke_notifies_and_suggests_but_never_rolls_back(rep
     assert again.status_code == 409
 
 
+def test_a_post_deploy_smoke_the_wall_refused_does_not_suggest_a_rollback(repo, tmp_path, smoke, monkeypatch):
+    """#1472: the wall could not start, so no spec ran: the release is live and unverified, not a failing service."""
+    root = root_of(repo)
+    first = commit(root, "one (#1)")
+    setup_prod(ctx_of(repo).project, tmp_path / "st")
+    sent: list[str] = []
+    monkeypatch.setattr(type(repo.app.state.hub.chat), "notify_text", lambda self, text: sent.append(text))
+    smoke.result = {"summary": {"total": 0, "passed": 0, "failed": 0}, "errors": ["The smoke tests did not run: error: no wall next: x"]}
+    job = wait_job(repo, start(repo, "deploy", first).json()["id"])
+    assert job["state"] == "failed" and "did not run" in job["summary"]
+    assert job["rollback_suggested"] is False and job["rollback_to"] is None and not job["smoke_ok"] and sent == []
+
+
+def test_a_successful_deploy_shows_the_walls_report_lines_in_the_job_log(repo, tmp_path, smoke, monkeypatch):
+    """#1472: under `report` the wall counts what it would block; the count must reach the job log of a good deploy."""
+    from mifal.prod import ProdService
+
+    root = root_of(repo)
+    first = commit(root, "one (#1)")
+    setup_prod(ctx_of(repo).project, tmp_path / "st")
+    real = ProdService.deploy
+
+    async def deploy(self, *a, **k):
+        entry, result = await real(self, *a, **k)
+        return entry, result.model_copy(update={"logs_hint": "The wall would block 2 tries of the deploy script."})
+
+    monkeypatch.setattr(ProdService, "deploy", deploy)
+    smoke.result = {**OK_REPORT, "warnings": ["The wall would block 1 try of the smoke run."]}
+    job = wait_job(repo, start(repo, "deploy", first).json()["id"])
+    assert job["state"] == "passed" and job["smoke_ok"] is True
+    assert "would block 2 tries of the deploy script" in job["log"]
+    assert "would block 1 try of the smoke run" in job["log"]
+
+
 def test_a_crashing_post_deploy_smoke_still_notifies_and_suggests_a_rollback(repo, tmp_path, smoke, monkeypatch):
     root = root_of(repo)
     first, second = commit(root, "one (#1)"), commit(root, "two (#2)")

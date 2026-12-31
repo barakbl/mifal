@@ -155,6 +155,15 @@ def monkeypatch(suite_patch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
+def stop_wall_watcher():
+    """A test that starts a real wall (a deploy under `report`) leaves the denial-log watcher thread: stop it (#1472)."""
+    yield
+    from mifal.runtime import wall_watch
+
+    wall_watch.watcher.stop()
+
+
+@pytest.fixture(autouse=True)
 def no_ui_process_markers(suite_patch: pytest.MonkeyPatch) -> None:
     """Tests started from inside `mifal serve` (a check or an agent on this repo) must not inherit its process markers:
     with them the test apps start the self-updater and the Host check. Tests that need one set it themselves."""

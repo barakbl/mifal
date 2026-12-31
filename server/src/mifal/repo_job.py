@@ -30,6 +30,7 @@ from .runtime.ports import GitHubError
 from .runtime.redact import default_redactor
 from .schemas import AddJob, AddJobRequest, AddJobStep, JobKind, JobStepId
 from .util import atomic_write, iso
+from .vcs import git_safe
 
 log = logging.getLogger("mifal.add_job")
 
@@ -77,7 +78,7 @@ def steps_for(kind: JobKind) -> tuple[JobStepId, ...]:
 def _git(folder: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
     try:
-        out = subprocess.run(
+        out = git_safe.run(
             ["git", *args], cwd=folder, env=env, capture_output=True, text=True, timeout=GIT_TIMEOUT_S, check=False,
         )
     except subprocess.TimeoutExpired:

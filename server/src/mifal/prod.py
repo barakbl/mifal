@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import signal
 import threading
 from collections.abc import Callable
@@ -27,6 +28,7 @@ from pydantic import ValidationError
 
 from . import envvars
 from .config import Project
+from .runtime import wall, wall_scope
 from .runtime.redact import Redactor, project_redactor
 from .schemas import PROD_RELEASE_PATTERN, PROD_SHA_PATTERN, ProdConfig, ProdRelease, ProdResult, ProdStatus
 from .util import atomic_write, iso
@@ -40,6 +42,9 @@ HISTORY_CAP = 200
 LOGS_TIMEOUT_S = 30
 LOGS_CAP = 12000
 _TAIL = 2000
+WALL_DEPLOY_HINT = "The wall of agent programs blocked it on purpose. To go on, set the wall of this repo to `off` (Settings)."
+#: Linux cannot count what the wall stopped, so a failed deploy only may have been the wall
+WALL_DEPLOY_MAYBE = "If it failed because it could not read a login folder or reach mifal, that is the wall (on purpose): set the wall of this repo to `off` (Settings) to go on."
 _SHA_RE = re.compile(PROD_SHA_PATTERN)
 _RELEASE_RE = re.compile(PROD_RELEASE_PATTERN)
 
@@ -228,9 +233,31 @@ class ProdService:
         cfg = load_config(self.project)
         script = prod_dir(self.project) / SCRIPT
         timeout = timeout_s if timeout_s is not None else cfg.deploy_timeout_s
+        # #1472: the script is code of the repo: it runs inside the repo's wall. `on` and the wall cannot start: a failed
+        # result with the refusal text, the script never runs without it.
+        try:
+            async with wall_scope.ensure(self.project, f"deploy-{secrets.token_hex(4)}", fake=False) as w:
+                before = w.blocked() if w is not None and w.counts else 0
+                result = await self._run_walled(args, cfg, script, timeout)
+                if w is not None and w.mode == "on" and result.status != "ok":
+                    note = await wall.note_after(w, before, True)
+                    if note:  # a block is certain only when the system counts; else it may have been anything
+                        hint = WALL_DEPLOY_HINT if w.counts else WALL_DEPLOY_MAYBE
+                        result = result.model_copy(update={
+                            "summary": f"{result.summary} {hint}",
+                            "logs_hint": ((result.logs_hint or "") + "\n" + note).strip()})
+        except wall_scope.WallRefused as refused:
+            return self._failed(f"{refused} {WALL_DEPLOY_HINT}")
+        # `report` (and `on`): the tries counted while it ran, read when the wall was left. The status is not changed.
+        line = w.report_line() if w is not None and w.mode == "report" else ""
+        if line:
+            result = result.model_copy(update={"logs_hint": ((result.logs_hint or "") + "\n" + self.redactor().text(line)).strip()})
+        return result
+
+    async def _run_walled(self, args: list[str], cfg: ProdConfig, script: Path, timeout: float) -> ProdResult:
         try:
             proc = await asyncio.create_subprocess_exec(
-                "bash", str(script), *args, cwd=self.project.root, env=self._env(cfg),
+                *wall.wrapped(["bash", str(script), *args]), cwd=self.project.root, env=self._env(cfg),
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 start_new_session=True,
             )
@@ -348,22 +375,27 @@ class ProdService:
             return f"(logs unavailable: {exc})"
         if not cfg.logs or not cfg.logs.strip():
             return ""
+        # #1472: the logs command is code of the repo: inside the wall, never without it when it is `on`.
         try:
-            proc = await asyncio.create_subprocess_exec(
-                "bash", "-c", cfg.logs, cwd=self.project.root, env=self._env(cfg), stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True,
-            )
-        except OSError as exc:
-            return f"(logs unavailable: could not start the command: {exc})"
-        try:
-            out_b, _ = await asyncio.wait_for(proc.communicate(), timeout_s)
-        except asyncio.TimeoutError:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            with contextlib.suppress(Exception):
-                await proc.wait()
-            return f"(logs unavailable: the command timed out after {timeout_s:g}s)"
-        return self.redactor().text(out_b.decode("utf-8", errors="replace"))[-LOGS_CAP:]
+            async with wall_scope.ensure(self.project, f"logs-{secrets.token_hex(4)}", fake=False):
+                try:
+                    proc = await asyncio.create_subprocess_exec(
+                        *wall.wrapped(["bash", "-c", cfg.logs]), cwd=self.project.root, env=self._env(cfg), stdin=asyncio.subprocess.DEVNULL,
+                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True,
+                    )
+                except OSError as exc:
+                    return f"(logs unavailable: could not start the command: {exc})"
+                try:
+                    out_b, _ = await asyncio.wait_for(proc.communicate(), timeout_s)
+                except asyncio.TimeoutError:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    with contextlib.suppress(Exception):
+                        await proc.wait()
+                    return f"(logs unavailable: the command timed out after {timeout_s:g}s)"
+                return self.redactor().text(out_b.decode("utf-8", errors="replace"))[-LOGS_CAP:]
+        except wall_scope.WallRefused as refused:
+            return f"(logs unavailable: {refused})"
 
     def record_toggle(self, toggle: str, state: str, ticket: str | None = None, run: int | None = None,
                       ok: bool = True, summary: str = "") -> ProdRelease:

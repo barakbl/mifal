@@ -95,6 +95,23 @@ def test_a_passed_sandbox_comes_before_the_deploy(live, prod, sandbox_env):
     assert "sandbox_hold" not in [e for e, _ in seen]
 
 
+def test_a_smoke_the_wall_refused_holds_as_cannot_start_not_as_a_failed_smoke(live, prod, sandbox_env, monkeypatch):
+    """#1472: the wall could not start, so no spec ran: Retry (not Fix), and nothing is deployed."""
+    from mifal.smoke.models import NOT_RUN_PREFIX, SmokeReport
+
+    refused = SmokeReport(repo="r", errors=[f"{NOT_RUN_PREFIX}error: the wall did not start next: fix it"]).finish()
+
+    def fake(project, git, sha, out_dir, url, ticket=None, toggle=None, suites=None):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        return refused
+
+    monkeypatch.setattr("mifal.runtime.verify.smoke_in_snapshot", fake)
+    start(live, 603)
+    sbx = held(live, 603).verify.sandbox
+    assert sbx.hold == "cannot_start" and sbx.result == "cannot_start" and "did not run" in sbx.reason
+    assert calls(prod) == []
+
+
 def test_a_failed_smoke_parks_the_run_and_deploys_nothing(live, prod, sandbox_env):
     seen = events(live)
     sandbox_env.ok = False

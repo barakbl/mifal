@@ -31,12 +31,207 @@ you press a gate.
   call from this computer's own tailnet address does not count either. The secret path is not hidden from every program:
   `tailscale serve status` and `ps` show it to any program of the same user. mifal's agents may not run `tailscale` or `ps`
   (their shell refuses it), but a program that is not an agent can, and then it can pass a gate with a made-up login header.
-  This is part of the open point below: only the ticket that isolates the agents' programs closes it.
+  This is part of the open point below: only the wall around the agents' programs (next section) closes it, and only when it
+  is `on`.
 - **CLI:** signs `method`, path, time, a nonce and a hash of the body (valid 60 seconds, a nonce counts once). It uses the
   key of its own `--home` / `$MIFAL_HOME`: run it with the same home as `mifal serve`.
 - **Turn it off:** `MIFAL_OWNER_KEY=off` in the environment of `mifal serve`, for test environments only. The UI and
   `mifal doctor` (`owner_key`) show a warning.
 - **New key:** delete `owner.key` and restart; every browser has to connect again.
+
+## The wall around the programs agents start (#1472)
+
+An agent's own tools are checked (no `gh`, no `git push`, no reading of mifal's private folders). But the Coder also runs
+programs: tests, scripts, build tools. They run as you and are not checked, so without a wall they could open mifal's address
+on this computer and read your logins and the owner key. The wall closes that for everything an agent starts, child
+processes included.
+
+**Setting per repo** (Repo settings, Security: `agent_wall`): `report` (the default: nothing is blocked; what the wall
+*would* block is counted), `on` or `off`. Switch it to `on` when the counts on the run page look right.
+
+**Closed** to the programs of an agent:
+
+- mifal's address: its port (the default 8765, `MIFAL_PORT`, the port in the global settings, the port the running server
+  wrote to `server.json`, so `mifal serve --port N` is closed too) and the Tailscale https port 8443, **on every address**: `127.0.0.1`, `::1`, `localhost`, the computer's own addresses and the Tailscale name all end in
+  the same port, so one rule closes them all.
+- mifal's home folder (`~/.mifal`: the owner key, the database), for reading and writing.
+- the folders with logins: `~/.ssh`, `~/.claude`, `~/.claude.json`, `~/.config/gh`, `~/.gnupg`, `~/.aws`, the keychain folders
+  (`~/Library/Keychains`, `/Library/Keychains`), and the socket of the SSH agent (`SSH_AUTH_SOCK`, macOS).
+- a link to any of these (the system resolves the real path) and every child process.
+
+**Open:** the worktree, the step's folder, temporary folders, the tool caches (`~/.cache`, `~/.npm`, `~/.cargo`), every other
+local port (a test server works), and the internet, as it is today for each role. Opened again inside the closed folders: the
+step's own temp folder (`MIFAL_TEST_TMP`, `<home>/tmp/port-block-N`, see `docs/port-blocks.md`), the brain (reading only, so
+`mifal brain search` works), and what Claude Code needs to start a shell (`~/.claude/shell-snapshots`, `session-env`, and the
+user's `rm-guard` shim, reading only).
+
+**How it works.** macOS: a `sandbox-exec` profile, allow by default and then close the above. Every shell command of an agent
+goes through it: mifal sets `CLAUDE_CODE_SHELL_PREFIX` to a small script that runs the command line inside the wall. Everything
+else that mifal starts to run code of a repo goes through the same wall when a step (or one of the callers below) has one:
+the check scripts and setup commands (`run_shell`, the checks runner), the proof of a fix, the app of the contract check, the
+harness of the net check (`net_node`, which runs in a step), the parts' commands, the phone audit (its tree environment, `uv sync` and `uv run python`, its WebKit probe, its runs) and the **install command**
+of the repo (`run_install`: `npm ci` and its lifecycle scripts are code of the repo; used by the explorer, the baseline and the
+umbrella's gate and contract run, which have the wall of their step or pass). Outside a step the wall is
+entered by the same code (`runtime/wall_scope.py`) around the **merge stage** (its Coder and its test runs), the **checks of
+an umbrella's shared branch** (integration checks, the gate) and the **tests after a stack rebase**, and, since the owner decided
+on 30 Dec 2026 that everything that runs code of a repo or a shell of an agent is inside the wall, around these too:
+
+| Place | Where it enters the wall | With `on` and a wall that cannot start |
+|---|---|---|
+| **Chat, setup and Board manager agents** (and every other agent of a repo that has a shell tool and is no step: the idea, draft and follow-up chats, the setup agents) | `WalledAgents` (`runtime/wall_agents.py`), around the repo's agent runner in `build_ports`: a call with a shell tool and no wall of its own runs in the repo's wall for that one call | the call returns an error result with the refusal text; the agent does not start |
+| **Previews** (`sandbox.sh` and the app it starts) | `sandbox.run` | a failed result with the refusal text; the script does not start |
+| **Design acceptance**: the repo's screenshot tests, its app and the browser of its walk | `design_acceptance.run` | the check fails with the refusal text (the umbrella stays open; tried again) |
+| **The base commit's baseline**: its install and its checks | `BaselineService._compute` | the baseline is unavailable and the log says why; the base commit's code does not run |
+| **The parts' trial runs** (`parts_sync`) | `PartsSync._try_tests` | the sync logs the refusal and tries at the next base move |
+| **The net check's harness, reach and mutation runs** (`HubLoopEnv`) | `HubLoopEnv._walled`; `net_proc.run_command` puts the command in | each program, the reach and the mutation say the refusal text as their reason |
+| **The flow specs of the smoke tests** (`smoke/flows/*.spec.ts`, `smoke/tickets/<n>.spec.ts`: the Node that imports them and the Chromium it starts; the verify stage, the failure recovery's confirm pass, the sandbox smoke, the Deploy screen, `mifal smoke`) | `run_smoke(project=...)` enters the repo's wall (`wall_scope.ensure_sync`) and `flows._run_node` starts Node through `wall.wrapped` | the report says "The smoke tests did not run: error: ..." (`not_run`: not a failing service, so nothing is toggled off or rolled back because of it); no spec starts |
+| **A repo's deploy script and its logs command** (`prod.py`: `deploy.sh deploy / rollback / restore-backup / current`, and `logs` of `prod.yaml`) | `ProdService._run` and `ProdService.logs`, each in its own wall of the repo (`wall_scope.ensure`) | the deploy fails with the refusal text and says how to go on; the logs say "(logs unavailable: ...)"; the script does not start |
+
+With `on` and a wall that cannot start the others fail with the error below: the merge stage as an `error` (never as a conflict or
+failing tests, which would send the ticket back to the Coder), the umbrella pass with an event and a retry on the next pass, the
+stack rebase undone. The browser of the design acceptance is Playwright's Chromium, started through a small script of the wall
+(`wall.wrapped_program`), so the pages of the repo's app run inside the wall too: a page of another local port cannot `fetch`
+mifal's port (`tests/test_wall_places.py`).
+Linux: `bwrap` (bubblewrap) hides the closed folders and a small launcher closes the ports with Landlock (kernel 6.7 or newer).
+mifal's own server, `git` and GitHub calls are outside the wall: only what an agent starts is inside. No Docker is needed.
+
+On Linux the closed folders are hidden, not refused: a program that writes into `~/.ssh` writes into an empty throwaway folder
+and the real one is untouched; reading finds nothing.
+
+**Report and the count.** On macOS each rule has a twin: `on` denies and `report` allows with a report, both marked with the
+step's tag in the system log. mifal reads that log (`log stream`, one for the whole server, stopped when the server stops) and
+counts a try for each report, so `report` counts exactly the tries that `on` blocks. The run page shows "wall blocked N"
+(`on`) or "wall would block N" (`report`) on the step. **Linux has no such log:** `report` runs the step without a wall and
+says so in an event (nothing is counted, nothing is blocked), and `on` blocks but counts nothing (the run page shows no number).
+This is a known gap: the kernel (Landlock, bwrap) tells a program "refused" but does not log it where mifal could count it.
+
+**Where a `report` count is shown.** A step: its run page. A deploy: the deploy job log, and a verify run's deploy step summary. The
+merge stage, the tests of a stack rebase, an umbrella pass (once per new text) and a design check: one `info` event on the run.
+The previews, the net check's runs, the parts trial and the chat, setup and manager agents have no run to show it in: the line goes
+to the server log (`mifal.wall` / the module's own logger) only.
+
+**Report still starts programs inside the wall.** On macOS `report` runs every program in the same `sandbox-exec` profile, only
+without denying. A program that needs `sandbox-exec` itself cannot start there: a system refuses to nest sandboxes
+(`sandbox_apply: Operation not permitted`). SwiftPM, a program that calls `sandbox-exec`, and an app that builds its own Seatbelt
+sandbox are examples (Chrome's own sandbox too; Playwright starts it with `--no-sandbox`). Setuid programs (`sudo`, `su`) also
+do not start inside a profile; `ps` and `top` are started outside it on purpose (they only list processes). Use `off` for a
+repo that needs one of these.
+
+**Every program start (guard test).** `server/tests/test_wall_starts.py` reads the code of `server/src/mifal` and finds every call
+that starts a program (`subprocess.*`, `asyncio.create_subprocess_*`, `os.exec*`, `proc_group.run`). Each one must go through the
+wall (`wall.wrapped`, `wall.wrapped_program`) or through the hardened git (below), or be on a short list in the test with its
+reason: fixed read-only system commands (`ps`, `lsof`, `tail`, `--version` probes), mifal's own `gh` calls, its service manager,
+its update of its own checkout, its ssh to the owner's sandbox host, the wall's own launcher and probes, the fact checks and the
+Lab. A new start that is on neither fails the test, and so does a list entry that matches no start. The scan does not see a
+start inside a script that is written to a file or a heredoc (`check_parts.py`, `sandbox.sh`): those were read by hand.
+
+**Git hooks and settings.** A program inside the wall may write in the worktree and in `.git` (a hook, `config`). The next git call
+of mifal runs outside the wall, and git starts programs by itself, so every git call of mifal (`vcs/git.py` and the other places that
+run `git`, all through `vcs/git_safe.py`) puts these in front of the subcommand (`-c` wins over every file):
+
+- no hooks (`core.hooksPath` is `/dev/null`), `core.fsmonitor=false`, `protocol.ext.allow=never`;
+- every program setting that the **repository's own** config (`local` and `worktree` scope, includes followed) has is replaced by the
+  value from the user's own config (global or system) or by a harmless one: `core.sshCommand`, `core.askPass`, `core.gitProxy`,
+  `core.alternateRefsCommand`, `core.editor`, `credential.*.helper`, `filter.*.clean/smudge/process`, `diff.*.textconv/command`,
+  `merge.*.driver`, `gpg.*.program`, `remote.*.vcs`, and others (the list is in `git_safe._PROGRAM`);
+- `remote.<name>.uploadpack` and `receivepack` are read first-one-wins, so for them `fetch`, `pull`, `ls-remote` and `push` get
+  `--upload-pack` / `--receive-pack`; for a remote that is a folder on this computer the other repository's hooks are switched off
+  the same way (`-c` does not reach a local remote);
+- `diff`, `show` and `log` get `--no-ext-diff`.
+
+The settings are read with one `git config --list` per call and never kept, so a
+setting that a program writes (also in an included file that did not exist before) shows up on the next call. If they cannot be read, the git call fails. A hook that the owner wants
+to run for mifal's calls does not run; the owner's own `git commit` is not touched.
+
+**Git LFS.** `git lfs install` writes its filter into the user's global config, which is kept: the filter still works for mifal's
+calls. A filter that is only in the repository's own `.git/config` (`git lfs install --local`) is ignored by mifal's git calls:
+run `git lfs install` once without `--local`. LFS's hooks (`pre-push` uploads the objects, `post-checkout`, `post-merge`) do not
+run for mifal's calls, so mifal's `push` does not upload LFS objects; a repo that needs that must push them another way.
+
+**What the agent sees.** The system prompt tells an agent that its programs run in a wall on purpose. A command that was
+blocked also prints one line: "mifal's wall blocked <what>. This is on purpose ... Do not try again", so it does not try again
+and again. That line follows the output of the agent's shell command, of a check script (in its summary) and of `run_shell`
+(the setup and test commands). On Linux nothing says *what* was blocked: a failing command is followed by one generic line
+("if this failed because it could not reach mifal's address or the login folders, that is the wall, on purpose") and the
+system prompt says the same.
+
+**When it can't start.** With `on` the step **fails** with `error: the step did not run, because the wall around its
+programs cannot start: <why>. next: <what to do>`. It never runs without the wall in silence. `report` and `off` run as
+before (`report` adds a warning event). `mifal doctor` (`wall`) says whether the wall works on this computer; it starts the
+wall for real and tries to reach a closed port. Inside another sandbox (`sandbox-exec` cannot nest) the wall does not start:
+mifal's own tests that need it skip there. CI has a job of its own for the Linux half, `wall-linux` (`.github/workflows/ci.yml`):
+it installs bubblewrap on `ubuntu-latest`, runs `tests/test_wall.py`, `tests/test_wall_scope.py` and `tests/test_wall_places.py` with `MIFAL_REQUIRE_WALL=1`,
+so a wall that cannot start there **fails** the job instead of skipping the tests, and it is part of the required `test` check.
+It passed on commit `907acf6` (30 Dec 2026): the Linux wall blocks mifal's port and the closed folders there, in Python, node and shell, through a link and a child process.
+
+**Time.** Measured on an M-series Mac: a program started in the wall takes about 17 ms longer (`true`: 5.5 ms to 22.7 ms;
+`python -c pass`: 36 ms to 55 ms). A shell command of an agent through the prefix script takes about 40 ms longer
+(`bash -c true`: 6 ms to 46 ms). Chromium of the design acceptance started through the wall: a page loaded and read
+(stand-in server, 30 Dec 2026) in 3.4 s instead of 1.7 s, and a preview that starts `python -m http.server` came up in 1.0 s
+instead of 0.5 s: the wall's own start costs about 0.5 s a call for the wall's folder, its counter and the profile. On Linux (bwrap, CI job `wall-linux` on `907acf6`, `scripts/wall_timing.py`, median of 30 runs) a program
+takes about 106 ms longer in the wall: `true` 0.5 ms bare, 106.4 ms in the wall; `python -c pass` 11.0 ms and 117.3 ms;
+`bash -c true` 1.1 ms and 105.6 ms.
+
+**Deploys.** A deploy is inside the wall (owner, 30 Dec 2026). With `on`, a deploy that needs a closed folder (for example an SSH
+key in `~/.ssh`) fails, and the failed deploy says that the wall blocked it on purpose and how to go on: set the wall of that
+repo to `off`. If the wall cannot start, the deploy does not run and says why. With `report` the deploy works as today and the
+tries are counted (macOS): the deploy job log gets one line, "The wall would block N try(ies) ...", and a smoke report gets the same line as a warning; the status does not change. There is no exception and no setting only for deploys.
+
+**What it can't stop.**
+
+- **The Lab, and the fact checks.** The Lab's box has its own design (`docs/lab.md`). The fact checks (`fact_checks.py`) run in a
+  sandbox of their own (`fact_check_sandbox.py`: `sandbox-exec` on macOS, `unshare` on Linux; no network, limited files), **not** in
+  the wall. These two are the only code of a repo or an agent that mifal starts outside the wall. Everything else that starts
+  outside is mifal's own tools (see "Every program start" below).
+- **Programs that need what the wall closes.** A preview that is an `ssh` sandbox, a program that needs `~/.ssh`, `~/.claude`
+  or the keychain, and a tool that needs its own `sandbox-exec` do not work with `on` (and `report` starts them inside the same
+  profile): set the wall of that repo to `off`. Telegram skill turns run in the repo's wall like the other chats; skill summaries have no tools.
+- **Programs that ask the system to start something else for them**: `open`, `osascript` (Apple events), `launchctl`, the
+  `security` tool (it asks the keychain service, not the folder), `ssh-add` when the agent socket is not in
+  `SSH_AUTH_SOCK`, `tailscale serve status` (it shows the secret path of mifal's phone entry), and `ps` / `top` (they run
+  outside the profile on macOS; they list processes only).
+- **The Docker socket**: a program that can talk to Docker can start a container that mounts anything. It stays open because
+  mifal's own checks may need Docker; set the wall to `on` only for repos where that is acceptable.
+- **Ports are closed by number, on every address.** A program of the agent also cannot reach the same port number on the
+  internet, and a test server that picks 8765 or 8443 for itself cannot be reached by its own client.
+- **A repo's own `.claude/settings.json`** that sets `CLAUDE_CODE_SHELL_PREFIX` or `CLAUDE_CODE_SHELL` would replace the wall:
+  mifal checks for it when the step starts (`on` stops the step, `report` warns), but an agent that edits that file in the
+  middle of a session is not stopped.
+- **Network other than TCP**, and **a secret a program already has** (in its environment).
+- **Linux:** the Unix socket of the SSH agent is not closed; `report` cannot count and runs without a wall; **`on` blocks but
+  counts nothing** and names nothing that was blocked (only the generic line). Counting there comes later (#1578). The setting's
+  help text and `mifal doctor` (`wall`) say so.
+
+**What was tried inside the wall (macOS, `on`, the real policy: the real `~/.mifal` closed, 28 Dec 2026).**
+
+| What | Result inside the wall |
+|---|---|
+| Python tests of mifal (net check, schemas, CLI json, fix proof, merge stage with real git and a fake GitHub, doctor, runtime API: 245 tests) | all pass (345 s) |
+| Web unit tests (`vitest`: settings, runs, lib: 748 tests) | 746 pass; the 2 that fail (chat error timing) pass alone inside and outside, so they are load, not the wall |
+| Browser tests (`playwright`: board and backlog specs, 25 tests, its own backend on another port) | the same 11 pass and the same 2 fail inside and outside the wall |
+| Chromium of the design acceptance, started through the wall (`launched_browser`, 30 Dec 2026) | loads a page of another local port; a `fetch` of mifal's port from that page fails inside the wall and works outside it (`tests/test_wall_places.py`) |
+| The smoke runner (Node with `--permission` plus the Chromium it starts, one flow spec that loads a page, `on`, 30 Dec 2026) | passes inside the wall (the spec ran in 326 ms; Chromium starts as a child of the walled Node) |
+| A preview (`sandbox.sh up` that starts `python -m http.server`, then `down`) | comes up and goes down inside the wall (1.0 s instead of 0.5 s) |
+| The chat, setup and manager agents | tested with a stand-in runner: the call has the wall, the probe reads no closed file and reaches no mifal port. A real chat turn was not run (it costs a Claude call) |
+| The design acceptance's whole check, the net check's reach and mutation runs on a real repo | not run end to end; each start is tested by itself (`tests/test_wall_places.py`) |
+| Package installs (`npm install`, `uv pip install --dry-run`) | work (the internet stays open) |
+| Docker (`docker version`) | works: the socket is not closed (see below) |
+| Tests that start `sandbox-exec` themselves (mifal's fact-check sandbox and wall tests) | skip: a sandbox cannot nest |
+| `ps`, `top` | work (started outside the profile); `sudo`, `su` do not start |
+
+Linux (bwrap, Landlock) runs the wall tests of `tests/test_wall.py`, `tests/test_wall_scope.py` and `tests/test_wall_places.py`
+in the CI job `wall-linux` (see above). The whole server suite and the whole web suite were **not** run inside the wall: only the
+subsets in the table (a step of the factory may not run the whole suite; CI runs it outside the wall). What breaks on
+Linux (package installs, browsers, Docker) is not measured here. The `wall-linux` job ran 64 wall tests on `907acf6`
+(5 skipped).
+
+**Not tried, left to the owner (31 Dec 2026).** Four things need a long run or a paid Claude call, so no step of the factory did them.
+Run each once with `agent_wall: on` and write the result in the table above, or accept them as untried:
+
+1. The whole server suite inside the wall: `cd server && env -u MIFAL_BIND_HOST uv run pytest -q`, started through `mifal`'s wall.
+2. The whole web suite inside the wall: `cd web && npm test`.
+3. One real chat turn and one real setup turn (each costs a Claude call), then one whole design check.
+4. One reach run and one mutation run of the net check on a real repo, with the wall on (they are walled by `HubLoopEnv`, but were not run end to end).
 
 ## One list of gate routes
 
@@ -61,8 +256,8 @@ A ticket of another author can hold text that tries to steer an agent. This is n
 Be honest about the limits:
 
 - **A program that can read your files** (it runs as you, and can read `owner.key`) can pass every gate. The key only stops
-  programs that cannot read it. Isolating the programs that agents run is a separate ticket (#1472); the key protects only
-  when an agent's programs cannot read it.
+  programs that cannot read it. The wall (next section) keeps the programs that agents start away from the key, but only
+  when the repo's wall is `on`, and not from everything (see "What the wall can't stop").
 - **Comments** on a ticket are not pinned: only the title and body are. The GitHub adapter already drops the comments of strangers (`docs/workflows.md`); a comment of a collaborator still reaches the agents.
 - **Anyone who can act as you on GitHub** (your `gh` login) can still change labels and comments. What strangers can do on
   GitHub is in `docs/workflows.md`, "Who can steer mifal on GitHub".

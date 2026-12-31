@@ -199,10 +199,11 @@ def test_the_score_and_the_hit_rate_match_a_fixture(client, on, monkeypatch):
     for i in (ids[0], ids[1], ids[2], own):
         apply(client, i, baseline=(0.4, 12))
     assert fx.sweep(engine, numbers((0.4, 12), (0.1, 12)), NOW + timedelta(days=14)) == [ids[0], ids[1], ids[2], own]
-    s = client.get(f"{R}/manager/scoreboard", params={"role": "challenger"})
+    # the fixture's dates are fixed: a wide window keeps them inside it as the real clock moves on
+    s = client.get(f"{R}/manager/scoreboard", params={"role": "challenger", "days": 365})
     assert s.status_code == 200
     body = s.json()
-    assert body == client.get(f"{C}/score").json()
+    assert body == client.get(f"{C}/score", params={"days": 365}).json()
     assert {k: body[k] for k in ("opened", "proven", "not_proven", "accepted", "dismissed", "own_actions", "undone")} == {
         "opened": 7, "proven": 5, "not_proven": 2, "accepted": 4, "dismissed": 1, "own_actions": 1, "undone": 0}
     assert body["hit_rate"] == {"n": 4, "k": 4, "rate": 1.0, "few": True}

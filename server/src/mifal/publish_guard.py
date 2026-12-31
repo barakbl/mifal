@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 from .runtime.redact import _STATIC_RE
+from .vcs import git_safe
 
 ALLOWED_EXTENSIONS = frozenset(
     {"html", "css", "js", "mjs", "json", "svg", "png", "jpg", "jpeg", "webp", "gif", "woff2", "md", "txt"})
@@ -37,7 +38,7 @@ class GuardError(RuntimeError):
 
 def _git(worktree: Path, *args: str) -> bytes:
     try:
-        proc = subprocess.run(["git", "-C", str(worktree), *args], capture_output=True, timeout=120,
+        proc = git_safe.run(["git", "-C", str(worktree), *args], capture_output=True, timeout=120,
                               stdin=subprocess.DEVNULL, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise GuardError(f"git {args[0]} failed: {exc}") from exc
@@ -63,7 +64,7 @@ def _batch(worktree: Path, mode: str, shas: list[str]) -> bytes:
     if not shas:
         return b""
     try:
-        proc = subprocess.run(["git", "-C", str(worktree), "cat-file", mode], input=("\n".join(shas) + "\n").encode(),
+        proc = git_safe.run(["git", "-C", str(worktree), "cat-file", mode], input=("\n".join(shas) + "\n").encode(),
                               capture_output=True, timeout=300, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise GuardError(f"git cat-file failed: {exc}") from exc

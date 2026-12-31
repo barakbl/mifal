@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from .config import Project
 from .net_config import NetConfigError, load_net_config
 from .schemas import NetLoopState
+from .vcs import git_safe
 
 log = logging.getLogger("mifal.net")
 
@@ -98,7 +99,7 @@ def git_reader(root: Path, sha: str, pr_number: int):
     """Reads a file as it is at the PR's head commit from the local clone (fetching the PR head when the commit is missing).
     Returns None for a file it cannot read: the gate then refuses."""
     def run(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=60, check=False)  # noqa: S603, S607
+        return git_safe.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=60, check=False)  # noqa: S603, S607
 
     def read(path: str) -> str | None:
         try:

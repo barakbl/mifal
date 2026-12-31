@@ -40,5 +40,5 @@ def smoke_in_snapshot(
 
         return run_smoke(
             root, out_dir, repo=project.root.name, ticket=ticket, toggle=toggle, suites=suites,
-            env=load_allowed_env(project),
+            env=load_allowed_env(project), project=project,
         )

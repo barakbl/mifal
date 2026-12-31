@@ -67,6 +67,10 @@ class PassResult(BaseModel):
     summary: Summary = Field(default_factory=Summary)
 
 
+#: starts an error of a report whose smoke tests did not start (the wall is `on` and cannot start)
+NOT_RUN_PREFIX = "The smoke tests did not run: "
+
+
 class SmokeReport(BaseModel):
     repo: str = ""
     base_url: str = ""
@@ -80,6 +84,11 @@ class SmokeReport(BaseModel):
     @property
     def ok(self) -> bool:
         return not self.errors and self.summary.failed == 0 and self.summary.total > 0
+
+    @property
+    def not_run(self) -> bool:
+        """The specs never started: the wall refused (#1472). Not a failing service or failing code."""
+        return any(e.startswith(NOT_RUN_PREFIX) for e in self.errors)
 
     def finish(self) -> SmokeReport:
         results = [r for p in self.passes for r in p.results]

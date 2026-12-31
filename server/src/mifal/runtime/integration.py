@@ -25,7 +25,7 @@ from sqlmodel import Session, col, select
 from ..db import IssueRow, SettingRow
 from ..schemas import FeedbackRef, PrRef
 from ..settings import load_settings
-from . import port_blocks, proc_group
+from . import port_blocks, proc_group, wall_scope
 from .checks_runner import run_shell
 from .ports import GitError, GitHubError
 from .runindex import append_event, now_iso
@@ -484,6 +484,17 @@ async def advance_all(rt: Runtime) -> None:
 
 
 _RUNNING: set[tuple[int, int]] = set()  # (id of the engine, umbrella): the passes in flight
+_REFUSED: dict[tuple[int, int], str] = {}  # (id of the engine, umbrella) -> the wall refusal already told in its run events
+
+
+_REPORTED: dict[tuple[int, int], str] = {}  # (id of the engine, umbrella) -> the `report` line already told in its run events
+
+
+def _tell_report(rt: Runtime, key: tuple[int, int], number: int, line: str) -> None:
+    """#1472: a `report` wall counted tries in this pass: one event per new text, not one per polled pass."""
+    if _REPORTED.get(key) != line:
+        _REPORTED[key] = line
+        _event(rt, number, f"Umbrella checks: {line}")
 
 
 async def advance(rt: Runtime, number: int) -> str:
@@ -494,7 +505,16 @@ async def advance(rt: Runtime, number: int) -> str:
         return str(state(rt.engine, number).get("phase") or "")
     _RUNNING.add(key)
     try:
-        return await _advance(rt, number)
+        # #1472: the repo's checks and tests of the umbrella run in the repo's wall
+        async with wall_scope.around_runtime(rt, f"umbrella-{number}", on_report=lambda line: _tell_report(rt, key, number, line)):
+            _REFUSED.pop(key, None)  # the wall starts again: a later refusal is news
+            return await _advance(rt, number)
+    except wall_scope.WallRefused as refused:  # `on` and the wall cannot start: nothing runs; the next pass tries again
+        log.warning("integrated umbrella #%s: %s", number, refused)
+        if _REFUSED.get(key) != str(refused):  # told once, not on each pass
+            _REFUSED[key] = str(refused)
+            _event(rt, number, str(refused))
+        return str(state(rt.engine, number).get("phase") or "")
     finally:
         _RUNNING.discard(key)
 

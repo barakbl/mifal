@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 from .home import load_global_settings
 from .schemas import UpdateCommit, UpdateState
 from .util import atomic_write
+from .vcs import git_safe
 
 if TYPE_CHECKING:
     from .hub import Hub
@@ -95,7 +96,11 @@ def _run(args: list[str], cwd: Path, *, timeout: float = GIT_TIMEOUT_S) -> str:
 
 
 def _git(root: Path, *args: str, timeout: float = GIT_TIMEOUT_S) -> str:
-    return _run(["git", *args], root, timeout=timeout)
+    try:
+        argv = git_safe.harden(["git", *args], root)  # no hooks, none of the repo's program settings (#1472)
+    except git_safe.HardenError as exc:
+        raise UpdateError(str(exc)) from exc
+    return _run(argv, root, timeout=timeout)
 
 
 def find_checkout() -> Path | None:
@@ -104,7 +109,7 @@ def find_checkout() -> Path | None:
 
     here = Path(mifal.__file__).resolve().parent
     try:
-        proc = subprocess.run(
+        proc = git_safe.run(
             ["git", "-C", str(here), "rev-parse", "--show-toplevel"],
             capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL,
         )
@@ -523,7 +528,7 @@ class SelfUpdater:
 
     @staticmethod
     def fast_forward(root: Path, base: str) -> None:
-        if subprocess.run(
+        if git_safe.run(
             ["git", "merge-base", "--is-ancestor", "HEAD", f"origin/{base}"], cwd=root, stdin=subprocess.DEVNULL
         ).returncode != 0:
             raise UpdateError(f"local {base} is not a fast-forward of origin/{base}")

@@ -14,6 +14,7 @@ from engine_stubs import Harness
 from sqlmodel import Session, select
 
 from mifal import followup_triage as ft
+from mifal.vcs import git_safe
 from mifal.db import FollowUp, IssueRow, create_tables, make_engine
 from mifal.settings import get_setting
 from mifal.schemas import RepoSettings
@@ -579,7 +580,7 @@ def test_a_stopped_pass_judges_no_more_rows_writes_nothing_and_the_next_pass_doe
     commit(root, {f"src/{n}.py": None for n in names}, "Remove them")
     before = ft._state(h.engine)
 
-    real, asked = subprocess.run, []
+    real, asked = git_safe.run, []
     in_git, release = threading.Event(), threading.Event()
 
     def run(cmd, *args, **kw):
@@ -590,8 +591,7 @@ def test_a_stopped_pass_judges_no_more_rows_writes_nothing_and_the_next_pass_doe
                 assert release.wait(30)
         return real(cmd, *args, **kw)
 
-    monkeypatch.setattr(ft, "subprocess", SimpleNamespace(
-        run=run, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL))
+    monkeypatch.setattr(ft, "git_safe", SimpleNamespace(run=run))
     worker = threading.Thread(target=ft.tick_blocking, args=(h.rt, MON), name="test-followup-pass")
     worker.start()
     try:

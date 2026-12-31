@@ -51,11 +51,11 @@ from . import merge_manager as mm
 from . import merge_parts
 from . import profile as repo_profile
 from .runtime.brief import stop_rule, time_limit_text
-from .runtime import explore_after_merge, integration, killed_outside, leftovers, local_tests, port_blocks, proc_group, targeted_tests, test_outcome, testmap
+from .runtime import explore_after_merge, integration, killed_outside, leftovers, local_tests, port_blocks, proc_group, targeted_tests, test_outcome, testmap, wall_scope
 from .runtime.checks_runner import run_shell, start_progress, stop_progress
 from .runtime.ports import AgentRequest, AgentResult, GhPr, GitError, GitHubError, GitHubRateLimited
 from .runtime.roles import denied_tools_for, step_limits, tools_for
-from .runtime.runindex import now_iso
+from .runtime.runindex import append_event, now_iso
 from .runtime.stack import carried_anywhere
 from .runtime.trace import TraceWriter
 from .schemas import MergeOutcome, Risk, TokenUsage
@@ -321,14 +321,26 @@ class MergeStage:
 
     # ---- the stage -------------------------------------------------------------------------
 
+    def _tell_wall_report(self, line: str) -> None:
+        """#1472: a `report` wall counted tries in this stage: say so in the run's events (the stage's result stays as it is)."""
+        append_event(self.rt.paths, str(self.req.number), self.req.run_seq, "info", f"Merge stage: {line}")
+
     async def run(self) -> None:
         try:
-            # #1482: the tests, the checks and the Coder of the stage carry its mark; the sweep leaves them alone while it runs
-            async with proc_group.work(
-                str(self.req.number), self.req.run_seq, MERGE_TESTS_STEP, self.project.root, self.project.home,
-                also=(MERGE_CODER_STEP,),
-            ):
-                await self._run()
+            try:
+                # #1472: the Coder's programs and the test runs of this stage run in the repo's wall; `on` and it cannot
+                # start: the stage fails as an error that says why (not as a conflict or failing tests)
+                async with wall_scope.around_runtime(
+                        self.rt, f"{self.req.number}-{self.req.run_seq}-merge", warn=lambda text: log.warning("merge: #%s: %s", self.req.number, text),
+                        on_report=self._tell_wall_report):
+                    # #1482: the tests, the checks and the Coder of the stage carry its mark; the sweep leaves them alone while it runs
+                    async with proc_group.work(
+                        str(self.req.number), self.req.run_seq, MERGE_TESTS_STEP, self.project.root, self.project.home,
+                        also=(MERGE_CODER_STEP,),
+                    ):
+                        await self._run()
+            except wall_scope.WallRefused as refused:
+                raise StageFailed("error", str(refused)) from refused
         except StageWaiting as w:
             await self._step_aside(str(w))
         except StageFailed as f:

@@ -118,6 +118,7 @@ def effective_settings(
         brain_approval=repo.brain_approval or "everything",
         worktree_keep_days=repo.worktree_keep_days if repo.worktree_keep_days is not None else 3,
         answer_first=bool(repo.answer_first),
+        agent_wall=repo.agent_wall or "report",
         phone_audit_max_routes=repo.phone_audit_max_routes if repo.phone_audit_max_routes is not None else 6,
         phone_audit_timeout_s=repo.phone_audit_timeout_s if repo.phone_audit_timeout_s is not None else 240,
         integration_checks=list(repo.integration_checks),

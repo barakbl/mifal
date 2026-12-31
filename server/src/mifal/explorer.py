@@ -33,7 +33,7 @@ from .check_parts import is_generated as parts_check_is_generated
 from .check_parts import parts_check_script
 from .checks import scan_checks
 from .config import Project
-from .runtime import test_outcome
+from .runtime import test_outcome, wall
 from .runtime.checks_runner import wait_exited
 from .runtime.check_slots import UNSLOTTED_KINDS
 from .runtime.childenv import child_environ
@@ -53,6 +53,7 @@ from .schemas import (
 from .templates import load_template
 from .util import atomic_write, iso
 from .workflows import WorkflowStore
+from .vcs import git_safe
 
 if TYPE_CHECKING:  # pragma: no cover
     from .brain import Vault
@@ -131,7 +132,7 @@ def _read(path: Path, limit: int | None = None) -> str:
 
 def _git(root: Path, *args: str) -> str:
     try:
-        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+        r = git_safe.run(["git", "-C", str(root), *args], capture_output=True, text=True,
                            timeout=10, check=False)
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -786,13 +787,16 @@ async def run_install(
 ) -> tuple[int | None, str, str | None]:
     """(exit code, combined output, error). Own session with a `MIFAL_JOB`; at a timeout or a cancel everything of the job
     is ended (SIGTERM, up to 10 s, SIGKILL: #1482). A normal end ends it too unless `keep_running`: an install that is
-    a worktree setup may start what later checks need (a database), so the default leaves it."""
+    a worktree setup may start what later checks need (a database), so the default leaves it. Inside the wall of the
+    step or umbrella pass that calls it (#1472: lifecycle scripts of `npm ci` are code of the repo); as it is with none."""
     from .runtime import proc_group
 
+    w = wall.current()
+    blocked_before = await asyncio.to_thread(w.blocked) if w is not None else 0
     full, job = proc_group.job_env(child_environ(env))
     try:
         proc = await asyncio.create_subprocess_exec(
-            "bash", "-c", command, cwd=str(cwd), env=full, stdin=asyncio.subprocess.DEVNULL,
+            *wall.wrapped(["bash", "-c", command]), cwd=str(cwd), env=full, stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True,
         )
     except OSError as e:
@@ -831,7 +835,12 @@ async def run_install(
     finally:
         if not reader.done():
             reader.cancel()
-    return proc.returncode, buf.decode("utf-8", errors="replace"), error
+    text = buf.decode("utf-8", errors="replace")
+    if proc.returncode != 0 or error:
+        line = await wall.note_after(w, blocked_before, True)  # "blocked on purpose" (or the generic line) after a failure
+        if line:
+            text = f"{text.rstrip()}\n{line}\n"
+    return proc.returncode, text, error
 
 
 @dataclass

@@ -213,6 +213,8 @@ export interface RepoSettings {
   labels_locked?: boolean | null
   /** "Local tests": null = inherit (everything) */
   local_tests?: 'everything' | 'near_change' | null
+  /** #1472: the wall around the programs agents start; null = inherit (report) */
+  agent_wall?: 'off' | 'report' | 'on' | null
   merge_tests?: 'local' | 'ci' | null
   tests_in?: 'local' | 'ci' | null
   reuse_agent_tests?: boolean | null
