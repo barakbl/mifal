@@ -75,6 +75,8 @@ def test_two_lanes_and_a_ticket_outside_them_open_three_tickets_and_a_second_pas
         body = h.gh.get_issue(l1).body
         order = [body.index(x) for x in ("## Step 1 of 2: Ticket T1", "Do the work of T1", f"## Step 2 of 2: Work 1 (#{a})", "Please fix.", "## Files this lane owns", "`web/a/**`")]
         assert order == sorted(order) and ut.LANE_MARK in body and f"autonomous ticket {out.umbrella} L1" in body
+        assert [lane_units.part_mark(1), lane_units.part_mark(2)] == [m for m in (lane_units.part_mark(i) for i in (1, 2)) if m in body]  # #1583
+        assert [(p.n, p.title) for p in __import__("mifal.runtime.umbrella_lanes", fromlist=["x"]).parse(body)[0]][0] == (1, "Ticket T1")
         assert [b.number for b in h.gh.list_blocked_by(l2)] == [l1]  # L2 waits for L1
         assert [b.number for b in h.gh.list_blocked_by(t3)] == [l1]  # T1 is a step of L1: the ticket outside waits for the lane
         assert h.gh.list_blocked_by(l1) == []

@@ -477,8 +477,10 @@ async def _sweep_ticket(rt: Any, umbrella: int, n: int) -> None:
         data["tries"][str(n)] = {"seq": latest.seq, **_why(record, failure, output_excerpt(rt.paths, record, failure.step))}
         _save(rt.engine, umbrella, data)
     _stronger(rt, n)
+    states = [x.status == "succeeded" for x in record.lane_steps]  # #1583: a lane with built steps goes on at the first one that is not
+    mode = "resume" if any(states) and not all(states) else "scratch"  # (a scratch run resets the branch and loses their commits)
     try:
-        await rt.retry_issue(n, "scratch", ask_replace=False)
+        await rt.retry_issue(n, mode, ask_replace=False)
     except Exception as exc:  # noqa: BLE001 - no second run could be made: the ticket is set aside, the umbrella goes on
         await _end_aside(rt, env, _load(rt.engine, umbrella), umbrella, record, f"the second try could not start: {str(exc)[:200]}")
         return

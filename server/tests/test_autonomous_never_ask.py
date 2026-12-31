@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Any, get_args
 
 import pytest
-from engine_stubs import Harness, ScriptedChecks, wait_for
+from engine_stubs import Harness, ScriptedChecks, sh, wait_for
 from timing import limit
 from sqlmodel import Session
 from test_autonomous_umbrella import ctx_of, profile, req
@@ -382,6 +382,28 @@ def test_a_ticket_that_fails_twice_is_set_aside_and_the_umbrella_goes_on_to_its_
         h.gh.merge_pr(final.number)
         await advance_to(h, out.umbrella, "done")
         assert h.gh.get_issue(a).state == "open" and h.gh.get_issue(b).state == "closed"  # the gate tries it once more
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_the_second_try_of_a_lane_goes_on_at_its_first_unfinished_step_and_keeps_the_commits(tmp_path):
+    """#1583: a scratch run would reset the branch and throw the finished steps away."""
+    from test_umbrella_lane_steps import lane_body, step_rule
+
+    async def main():
+        h = build(tmp_path, [step_rule("BUILD-ALPHA", "alpha", "ALPHA-NOTE"), {"match": {"role": "coder", "prompt_has": "BUILD-BETA"}, "error": "beta crashed"}], autonomy=2)
+        h.issue = lambda title, labels=(), **kw: h.gh.add_issue(title, body=lane_body(), labels=labels).number  # type: ignore[method-assign]
+        out, (a,) = await started(h, 1)
+        await until(h, lambda: status_of(h, a) == "cancelled")
+        assert seqs(h, a) == [1, 2]
+        first, second = h.record(a, 1), h.record(a, 2)
+        assert first.status == "failed" and second.error.reason == "set_aside"
+        assert second.resume_of is not None and second.resume_of.seq == 1  # a resume, not a fresh start
+        assert [s.status for s in second.lane_steps] == ["succeeded", "failed", "pending"]
+        alpha = [p for node, p, _s in h.agents.prompts_seen if node == "Coder" and "BUILD-ALPHA" in p]
+        assert len(alpha) == 1  # the first step did not run again
+        assert any("Step 1 of 3" in t for t in sh("git", "log", "--format=%s", f"mifal/issue-{a}", cwd=h.root).splitlines())
         await h.rt.stop()
 
     asyncio.run(main())

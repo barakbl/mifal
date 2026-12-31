@@ -18,6 +18,7 @@ from .run_origin import RunOriginFields
 from .stubs import Handoff, RoundNotes, Stub  # noqa: F401 - re-exported for `.runs.Stub`
 from .verify_sandbox import SandboxStage
 from .step_time import StepTimeRunState, StepTimeView
+from .lane_steps import LaneStepsRunState
 from .web import WebRunState
 from .settings import RuntimeLimits
 from .shots import AcceptedFinding, ShotsWaiver
@@ -115,7 +116,7 @@ class CiRerunNote(BaseModel):
     tests: list[str] = Field(default_factory=list)
 
 
-class RunRecord(WebRunState, StepTimeRunState, RunOriginFields):
+class RunRecord(WebRunState, StepTimeRunState, LaneStepsRunState, RunOriginFields):
     """`.mifal/runtime/<ticket>/runs/<seq>/run.json`."""
     schema_version: Literal[1] = 1
     ticket: str

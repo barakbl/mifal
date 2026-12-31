@@ -326,12 +326,12 @@ async def _lane_text(rt: Any, gh: Any, umbrella: int, contract: Any, key: str, t
         "that change the same files, built one after the other in this one ticket, in the order below.\n\n"
     )
     tail = f"\n\n## Files this lane owns\n\n{owns}"
-    fixed = len(head) + len(tail) + sum(len(f"## Step {i} of {len(steps)}: {t}\n\n\n\n") + 120 for i, t in enumerate(titles, 1)) + 2000
+    fixed = len(head) + len(tail) + sum(len(f"## Step {i} of {len(steps)}: {t}\n\n\n\n") + 120 + len(lane_units.part_mark(i)) + 1 for i, t in enumerate(titles, 1)) + 2000
     cut = _fit(texts, max(MAX_LANE_BODY - fixed, 1000))
     parts = []
     for i, (title, text, was_cut) in enumerate(zip(titles, texts, cut), 1):
         more = f"\n\n[Cut here: the rest is in {where[i - 1]}.]" if was_cut else ""
-        parts.append(f"## Step {i} of {len(steps)}: {title}\n\n{text}{more}")
+        parts.append(f"{lane_units.part_mark(i)}\n## Step {i} of {len(steps)}: {title}\n\n{text}{more}")
     return head + "\n\n".join(parts) + tail
 
 

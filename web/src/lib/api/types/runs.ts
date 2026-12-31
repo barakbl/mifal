@@ -1,5 +1,6 @@
 import type { FixProof } from './merge'
 import type { BaselineRef, CheckKind, CheckSource, RepairRecord, RetroRecord, SetupRecord, StepFailureCategory, StepNodeType } from './knowledge'
+import type { LaneStep } from './lane-steps'
 import type { VerifyInfo } from './prod'
 import type { CoderTip, ModelChange, DecisionChange, EffectiveRisk, ExploreResult, ResearchAgentRecord, Risk, StepReview, WebHostRequest } from './review'
 import type { RuntimeLimits } from './runtime'
@@ -183,6 +184,8 @@ export interface RunRecord {
   kind: RunKind
   status: RunStatus
   /** #1405: per agent node, the time of its step (the count of extensions, the open question) */
+  /** #1583: the steps of a lane's ticket, in order (empty for any other ticket) */
+  lane_steps?: LaneStep[]
   step_time?: Record<string, { step_id: string; base_s: number; limit_s: number; extra_s: number; extensions: number; ask: { asked_at: string; until: string; reason: string } | null }>
   /** phase 4: null for explore runs */
   workflow_id: string | null

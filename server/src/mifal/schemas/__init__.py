@@ -1175,6 +1175,8 @@ from .lab_trial import LabTicketRow as LabTicketRow
 from .lab_trial import LabTicketSide as LabTicketSide
 from .step_time import ParkReason as ParkReason
 from .step_time import StepTime as StepTime
+from .lane_steps import LaneStep as LaneStep
+from .lane_steps import LaneStepsRunState as LaneStepsRunState
 from .step_time import StepTimeAsk as StepTimeAsk
 from .step_time import StepTimeFacts as StepTimeFacts
 from .step_time import StepTimeRequest as StepTimeRequest
