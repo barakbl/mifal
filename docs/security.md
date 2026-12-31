@@ -106,11 +106,12 @@ writes nothing mifal can read), so it counts with a launcher of its own: see "Co
 possible (an old kernel), `report` runs the step without a wall and says why in an event, and `on` blocks but shows no number,
 as after #1472.
 
-**Counting on Linux (#1578).** What was tried, on `ubuntu-latest` without root and without a new service:
+**Counting on Linux (#1578).** What was tried, without root and without a new service (on GitHub's `ubuntu-latest`, kernel 7.0, and on
+a machine with kernel 7.3.7; see "What it costs"):
 
 | Idea | Works? | Why |
 |---|---|---|
-| The messages Landlock writes (the audit log, kernel trace events) | **No** | They need elevated privileges and are system-wide; Landlock has no "count only" mode, so `report` could never use them either. On the machine tried (kernel 7.3.7, a non-root user) neither the audit log nor `dmesg` could be read. |
+| The messages Landlock writes (the audit log, kernel trace events) | **No** | They need elevated privileges and are system-wide; Landlock has no "count only" mode, so `report` could never use them either. On both machines tried (GitHub's runner, kernel 7.0, and kernel 7.3.7; a non-root user) neither the audit log nor `dmesg` could be read. |
 | A launcher in front of the command that watches the calls (seccomp user notification) and lets every one pass | **Yes**, from Linux 5.9 | A filter hands `connect()` and the file opens and changes to a watcher, which reads the path or the address, writes one line and answers "continue". No root is needed (`no_new_privs`). Before 5.9 it cannot answer "continue" (5.5) and cannot tell that the last program has ended (5.9), so the counter refuses to start there (from kernel history; not tried on such a kernel): those stay as after #1472. The kernel the wall needs for the ports (Linux 6.7, Landlock) is newer, so this only matters when the wall itself runs. |
 
 The launcher is `runtime/wall_count.py` (standard library only). It **only counts and always lets the call go on**: bwrap and
@@ -130,13 +131,31 @@ still counted). If the filter cannot be installed (kernel older than 5.9, anothe
 **without** the counter and the reason goes to `count-failed` next to the log; `wall.check()` runs the counter once for real
 (both modes, made-up connection and file) and the doctor says why when it cannot count.
 
-*What it costs.* Each command starts a small Python launcher (`python -S`, about 26 ms of start) and each watched call (a file
-open or a connection) is one round trip to the watcher. On the machine tried (an OrbStack container, kernel 7.3.7, aarch64,
-10 cores; **not** GitHub's runner, `scripts/wall_count_experiment.py`, a median of a few runs): `true` 0.2 ms bare, 46 ms in the wall
-of #1472, 14 ms behind the counter, 64 ms in the wall and the counter; `python -c pass` 5.7, 54, 20 and 72 ms; a worst case of 20 000
-file opens in one process 48 ms bare, 98 ms in the wall, 192 ms counted and 248 ms in the wall and counted (`connect` alone: 64 ms).
-The numbers of GitHub's runner (`ubuntu-latest`, its kernel and the cost of a test run) are printed by the CI job `wall-linux`;
-they are copied here by the next change, and the owner's limit for a test run (10%) is checked against them.
+*What it costs.* Each command starts a small Python launcher (`python -S`, about 24 ms of start) and each watched call (a file
+open or a connection) is one round trip to the watcher. Connections are rare and cost nothing that shows; **file opens are the cost**.
+
+Measured on GitHub's runner (`ubuntu-latest`, kernel 7.0.0-1024-azure x86_64, Landlock ABI 8, `ptrace_scope=1`, 4 CPUs,
+bubblewrap 0.11.1, 31 Dec 2026; median of a few runs, milliseconds; "wall"
+is the wall of #1472 without the counter, "counter" the launcher alone, which is `report`; "connections only" is a counter that
+watches only `connect`, tried to see where the time goes):
+
+| Command | bare | wall (#1472) | counter, connections only | counter (`report`) | wall + counter (`on`) |
+|---|---|---|---|---|---|
+| `true` (18 runs) | 0.9 | 90.2 | 24.3 | 24.2 | 118.0 |
+| `python -c pass` (18 runs) | 11.0 | 100.1 | 35.3 | 36.5 | 130.6 |
+| `pytest -q tests/test_git_safe.py` (3 runs) | 4231 | 4266 | 4045 | 4966 | 5233 |
+| 20 000 file opens, 1 process (3 runs) | 75 | 183 | 105 | 879 | 1034 |
+| 20 000 file opens, 4 processes (3 runs) | 44 | 137 | 66 | 411 | 510 |
+
+What the same made-up tries (2 connections to mifal's port, 1 read and 1 write in a closed folder) gave there: `report` counted 4
+and let all of them pass; `on` counted 4 and refused them (the two connections `EACCES`, the read "not found" and the write into
+the hidden folder, as the wall does today). The same number in both. Neither the audit log nor `dmesg` can be read there without root
+("Operation not permitted"), as on the machine with kernel 7.3.7.
+
+So a command costs about 25 ms more for the launcher, about 20 µs per file open (a test run that opens many files: **+17% in
+`report`, +23% in `on` against the wall of #1472**, 3 runs each, so the figures wobble by some percent), and connections alone cost
+nothing that shows. This is more than the 10% the owner was asked about (d1 of the plan of #1578); the owner decides if that is
+accepted. The cost is the round trip, and it grows with the opens, not with the time a command runs.
 
 *Limits.* Counting needs a wall that works (Linux 6.7 or newer for the ports), also in `report`. In `report` a counted command
 cannot gain privileges (`no_new_privs`): `sudo`, `su` and rootless Podman do not start there (`on` has this already). A program that

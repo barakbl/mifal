@@ -1,6 +1,7 @@
 """How much longer does a command take inside the wall? (#1472, docs/security.md, "Time")
 
-Starts each command bare and inside the wall, many times, and prints the median of both. It only prints: nothing
+Starts each command bare and inside the wall, many times, and prints the median of both. On Linux it also prints the rows
+behind the counter of #1578 (`report`: the counter alone; `on`: the wall with the counter). It only prints: nothing
 asserts on seconds. Run it as the CI job `wall-linux` does:
 
     cd server && uv run python ../scripts/wall_timing.py [--runs N]
@@ -43,10 +44,20 @@ def main() -> int:
         home.mkdir()
         w = wall.Wall(wall.default_policy("on", home=home), Path(tmp) / "wall")
         w.write()
+        counted = None
+        if sys.platform.startswith("linux") and status.counts:
+            counted = wall.Wall(wall.default_policy("on", home=home), Path(tmp) / "wall-counted", linux_counter=True)
+            counted.write()
+            report = wall.Wall(wall.default_policy("report", home=home), Path(tmp) / "report-counted", linux_counter=True)
+            report.write()
         print(f"wall: {status.kind}; median of {args.runs} runs")
         for name, argv in COMMANDS.items():
             bare, inside = median_ms(argv, args.runs), median_ms(w.argv(argv), args.runs)
             print(f"{name}: {bare:.1f} ms bare, {inside:.1f} ms in the wall, {inside - bare:+.1f} ms")
+            if counted is not None:
+                rep, on = median_ms(report.argv(argv), args.runs), median_ms(counted.argv(argv), args.runs)
+                print(f"{name}: {rep:.1f} ms in report with the counter ({rep - bare:+.1f} ms), "
+                      f"{on:.1f} ms in on with the counter ({on - bare:+.1f} ms)")
     return 0
 
 

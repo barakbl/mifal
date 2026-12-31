@@ -299,6 +299,8 @@ class Watch:
         if name in ("open", "creat", "openat", "openat2"):
             write = opens_for_write(flags)
         path, existed = found
+        if (name in ("mkdir", "mkdirat") and existed) or (name in ("unlink", "unlinkat", "rmdir") and not existed):
+            return None  # `mkdir -p` on a folder that is there, or a delete of nothing: the kernel only says EEXIST / ENOENT
         if not judge(path, write, self.closed, self.reopen, self.reopen_read, exists=lambda _p: existed):
             return None
         return words("write" if write else "read", path, self.ports)

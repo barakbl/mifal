@@ -573,23 +573,25 @@ def test_report_counts_the_same_tries_that_on_blocks(tmp_path, scene, standin):
     for w in walls.values():
         wall_watch.watcher.register(w)
     key = str(secrets["ssh"][0])
+    hosts = ["127.0.0.1", "::1"] if standin.has_v6 else ["127.0.0.1"]  # a runner without IPv6 makes no connection to ::1
+    tries = len(hosts) + 1  # the connections and one read
     results = {}
     for mode, w in walls.items():
         outs = [
             subprocess.run(w.argv(["/bin/bash", "-c", f'exec 3<>/dev/tcp/{host}/{standin.port}; read -r l <&3; echo "$l"']), capture_output=True, text=True, timeout=60).stdout
-            for host in ("127.0.0.1", "::1")
+            for host in hosts
         ]
         outs.append(subprocess.run(w.argv(["/bin/cat", key]), capture_output=True, text=True, timeout=60).stdout)
         results[mode] = outs
-    until(lambda: all(w.blocked() >= 3 for w in walls.values()), "the denial log reached the watcher")
-    assert walls["on"].blocked() == walls["report"].blocked()  # the same tries: 2 connections and 1 read
+    until(lambda: all(w.blocked() >= tries for w in walls.values()), "the denial log reached the watcher")
+    assert walls["on"].blocked() == walls["report"].blocked()  # the same tries: the connections and 1 read
     if STATUS.kind == "bwrap":  # the Linux counter is exact: the command has returned, so the log is complete
-        assert walls["on"].blocked() == walls["report"].blocked() == 3
+        assert walls["on"].blocked() == walls["report"].blocked() == tries
     lines = {m: sorted(w.log_path.read_text().splitlines()) for m, w in walls.items()}
     assert lines["on"] == lines["report"]
     assert any("mifal's address" in l for l in lines["on"]) and any(f"reading {wall.real(key)}" in l for l in lines["on"])
     assert all("HELLO" not in o for o in results["on"]) and any("HELLO" in o for o in results["report"][:1])  # `report` blocks nothing
-    assert secrets["ssh"][1] in results["report"][2] and secrets["ssh"][1] not in results["on"][2]
+    assert secrets["ssh"][1] in results["report"][-1] and secrets["ssh"][1] not in results["on"][-1]
 
 
 @counting

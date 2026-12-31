@@ -290,6 +290,29 @@ os.makedirs({str(place.home / 'sub')!r})
 
 
 @real
+def test_mkdir_of_a_folder_that_is_there_and_a_delete_of_nothing_are_no_try(place):
+    """`mkdir -p` calls mkdir on every folder above; the kernel only says EEXIST, and `on` blocks nothing."""
+    code = f"""
+import os
+for path in ({str(place.home)!r}, {str(place.home / 'brain')!r}, {str(place.ssh)!r}):
+    try: os.mkdir(path)
+    except FileExistsError: pass
+for path in ({str(place.ssh / 'nothing')!r},):
+    try: os.unlink(path)
+    except FileNotFoundError: pass
+"""
+    proc = place.run(python(code))
+    assert proc.returncode == 0, proc.stderr
+    assert place.lines() == []
+    made = place.run(["mkdir", "-p", str(place.home / "tmp-block" / "x" / "y"), str(place.home / "new" / "z")])
+    assert made.returncode == 0, made.stderr
+    real_home = os.path.realpath(place.home)
+    # only the folders that did not exist are tries (the reopened one holds none); `mkdir` also opens the new folder to read it
+    assert [ln.partition("\t")[2] for ln in place.lines()] == [
+        f"writing {real_home}/new", f"reading {real_home}/new", f"writing {real_home}/new/z"]
+
+
+@real
 def test_the_exit_code_and_a_signal_end_pass_through(place):
     assert place.run(["sh", "-c", "exit 7"]).returncode == 7
     assert place.run(["sh", "-c", "kill -TERM $$"]).returncode == -signal.SIGTERM
