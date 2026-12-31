@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 from .board import NewTask
 from .common import MAX_BATCH_TASKS
 
-LogKind = Literal["start", "decided", "set_aside", "contract", "estimate", "gate", "limit"]
+LogKind = Literal["start", "decided", "set_aside", "contract", "estimate", "gate", "limit", "lane"]
 CheckId = Literal["test_command", "base_green", "author_ok"]
 
 

@@ -28,6 +28,7 @@ from ..schemas.umbrella_contract import ContractRequest
 from . import (
     integration,
     lane_units,
+    lane_waits,
     never_ask,
     umbrella_contract,
     umbrella_gate,
@@ -220,6 +221,7 @@ def result(rt: Any, number: int) -> dict[str, Any]:
                      for p in end.get("problems", []) if p.get("kind") != "promise"],
         "contract_changes": changes, "decided": _decided(rt, number),
         "set_aside": [{"ticket": t, "reason": str(v.get("reason") or "")} for t, v in sorted(never_ask.set_aside_of(rt.engine, number).items())],
+        "not_built": [{"ticket": t, "reason": f"Waits for lane #{lane}, which was not built"} for t, lane in lane_waits.not_built(rt.engine, rt.index, number)],
         "base_red": list(end.get("base_red") or []), "tickets": tickets,
         "remarks": remarks, "remarks_nice": nice, "review_seq": review_seq,
         "last_check": umbrella_remarks.last_check(rt, number, gate, st.get("pr")) if remarks else None,

@@ -32,7 +32,7 @@ from sqlmodel import Session
 from ..db import SettingRow
 from ..profile import load_profile
 from ..schemas import FeedbackRef, PrRef
-from . import integration, never_ask, port_blocks, umbrella_contract, umbrella_money
+from . import integration, lane_waits, never_ask, port_blocks, umbrella_contract, umbrella_money
 from .checks_runner import run_shell
 from .ports import GitError, GitHubError
 from .runindex import now_iso
@@ -581,6 +581,7 @@ async def decide(rt: Any, number: int, st: dict[str, Any], branch: str, cur: dic
         return end(rt, number, st, "limit", problems, commit, base_red, counters)
     fixable = [p for p in problems if p["state"] == "not_met"]
     aside = [] if row.get("retried") else sorted(never_ask.set_aside_of(rt.engine, number))
+    fixable = [p for p in fixable if not _cut_off(rt, number, p)]  # #1584: no fix ticket builds what has no base
     if not fixable and not aside:
         return end(rt, number, st, "no_progress", problems, commit, base_red, counters)
     if rnd >= MAX_ROUNDS:
@@ -593,6 +594,19 @@ async def decide(rt: Any, number: int, st: dict[str, Any], branch: str, cur: dic
     seen = {"problems": problems, "commit": commit, "base_red": base_red}  # what the gate ends with when the limit stops the fixing
     save_plan(rt, number, groups, {t: _seq_of(rt, t) for t in aside}, rnd, counters, seen)
     return integration._set_phase(rt, number, st, "fixing")  # noqa: SLF001
+
+
+def _cut_off(rt: Any, number: int, problem: dict[str, Any]) -> bool:
+    """#1584: every ticket that should keep this problem's promises is set aside or waits for a lane that was (and at least one
+    waits): a fix ticket would build a follower without its base. The result page lists such tickets as not built."""
+    cut = lane_waits.stranded(rt.engine, rt.index, number)
+    if not cut:
+        return False
+    contract = umbrella_contract.contract_of(umbrella_contract.read(rt.engine, number))
+    tickets_of = {p.id: p.tickets for p in contract.promises} if contract is not None else {}
+    own = [t for pid in problem.get("promises") or [] for t in tickets_of.get(pid, [])]
+    aside = never_ask.set_aside_of(rt.engine, number)
+    return bool(own) and all(t in cut or t in aside for t in own) and any(t in cut for t in own)
 
 
 def _seq_of(rt: Any, ticket: int) -> int:

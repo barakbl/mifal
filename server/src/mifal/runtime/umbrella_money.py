@@ -22,7 +22,7 @@ from sqlmodel import Session, col, select
 
 from .. import challenger_cost
 from ..db import RunRow, SettingRow
-from . import integration, lane_units, umbrella_contract
+from . import integration, lane_units, lane_waits, umbrella_contract
 from .runindex import now_iso
 from .states import is_active
 
@@ -297,8 +297,9 @@ def left(rt: Any, umbrella: int, branch: str) -> str:
     contract_ticket = integration.state(rt.engine, umbrella).get("contract_ticket")
     steps = lane_units.held_steps(umbrella_contract.read(rt.engine, umbrella))  # #1582: a step has no run of its own
     held = False
+    cut_off = lane_waits.stranded(rt.engine, rt.index, umbrella)  # #1584: they wait for a lane that was set aside
     for n in integration.sub_numbers(rt.engine, umbrella):
-        if n in steps:
+        if n in steps or n in cut_off:
             continue
         with Session(rt.engine) as s:
             row = s.get(IssueRow, n)
@@ -306,6 +307,8 @@ def left(rt: Any, umbrella: int, branch: str) -> str:
             continue
         if integration.merged_into_branch(rt.index, n, branch) or never_ask.is_set_aside(rt.engine, n):
             continue
+        if lane_waits.clash_is_waiting(rt.engine, rt.index, umbrella, n):
+            continue  # #1584: paused for a lane that is not merged yet; that lane is counted itself
         if rt.merge_stage_active(n):
             return "busy"
         latest = rt.index.latest_for_issue(n)

@@ -63,6 +63,13 @@ class ResultAside(BaseModel):
     reason: str = ""
 
 
+class ResultNotBuilt(BaseModel):
+    """#1584: a ticket that was not built because the lane it waits for was set aside."""
+
+    ticket: int
+    reason: str = ""
+
+
 class ResultTicket(BaseModel):
     number: int
     title: str = ""
@@ -129,6 +136,7 @@ class UmbrellaResult(BaseModel):
     contract_changes: list[ResultChange] = Field(default_factory=list)
     decided: list[ResultDecision] = Field(default_factory=list)
     set_aside: list[ResultAside] = Field(default_factory=list)
+    not_built: list[ResultNotBuilt] = Field(default_factory=list)
     base_red: list[str] = Field(default_factory=list)
     tickets: list[ResultTicket] = Field(default_factory=list)
     remarks: list[ResultRemark] = Field(default_factory=list)

@@ -262,6 +262,16 @@ export function PausedPanel({ hold, held }: { hold: StackHold; held: number }) {
   )
 }
 
+/** A lane that waits for another lane because both change a file (#1584): one line, no button. It goes on by itself when that lane merged. */
+export function LaneHold({ hold, ticket }: { hold: StackHold; ticket: number }) {
+  return (
+    <p data-testid={`lane-hold-${ticket}`} className="mx-3 mb-3 flex items-start gap-1.5 rounded-md bg-status-warn/10 p-2 text-xs text-status-warn-text ring-1 ring-status-warn/25 ring-inset">
+      <PauseCircleIcon className="mt-px size-3.5 shrink-0" aria-hidden />
+      <span className="min-w-0 break-words" data-testid="lane-hold-text">{hold.reason}</span>
+    </p>
+  )
+}
+
 /** A run the umbrella inspector paused (#829): the reason and Resume. */
 export function InspectorHold({ hold, ticket }: { hold: StackHold; ticket: number }) {
   const repo = useOptionalRepoId() ?? ''
@@ -313,7 +323,8 @@ export function StackSection({
   subTickets, hold, waitingForSlot = 0, onOpen, className,
 }: { subTickets: SubTicket[]; hold?: StackHold | null; waitingForSlot?: number; onOpen: (n: number) => void; className?: string }): ReactNode {
   if (subTickets.length === 0) return null
-  const held = subTickets.find((t) => t.stack_hold && t.stack_hold.kind !== 'inspector') // (the inspector's pause has its own strip)
+  // (the inspector's pause has its own strip, and a lane that waits for another lane has nothing to retry, unstack or cancel)
+  const held = subTickets.find((t) => t.stack_hold && t.stack_hold.kind !== 'inspector' && t.stack_hold.kind !== 'lane')
   const reason = hold ?? held?.stack_hold ?? null
   return (
     <div data-testid="stack-section" className={cn('flex flex-col gap-2', className)}>

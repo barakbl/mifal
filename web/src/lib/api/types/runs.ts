@@ -267,8 +267,9 @@ export type RunEventType =
   | 'inspector.note' | 'inspector.note_hidden' | 'umbrella.log' | 'run.held' | 'run.released'
 /** stacked umbrellas: why a stacked run is paused ("Blocker #N failed") */
 export interface StackHold {
-  /** `stack`: a blocker failed; `inspector`: the umbrella inspector's pause, approved by the owner (#829). Missing = `stack`. */
-  kind?: 'stack' | 'inspector'
+  /** `stack`: a blocker failed; `inspector`: the umbrella inspector's pause, approved by the owner (#829); `lane`: the lane waits for
+   *  another lane that changes the same file (#1584). Missing = `stack`. */
+  kind?: 'stack' | 'inspector' | 'lane'
   blocker: number
   reason: string
   since: string

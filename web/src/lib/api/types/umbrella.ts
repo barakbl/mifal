@@ -32,6 +32,7 @@ export interface ResultProblem { id: string; kind: string; title: string; detail
 export interface ResultChange { id: string; promise: string; old_text: string; new_text: string; why: string; dropped: boolean }
 export interface ResultDecision { id: string; ticket: number | null; text: string; yours: boolean }
 export interface ResultAside { ticket: number; reason: string }
+export interface ResultNotBuilt { ticket: number; reason: string }
 export interface ResultRemark { id: string; text: string; places: string[]; reviewers: string[]; detail: string; fix: string }
 export interface ResultLastCheck { usd: number | null; minutes: number | null }
 export type TicketDoing = '' | 'running' | 'merging' | 'merge_failed' | 'waiting' | 'in_lane'
@@ -70,6 +71,7 @@ export interface UmbrellaResult {
   contract_changes: ResultChange[]
   decided: ResultDecision[]
   set_aside: ResultAside[]
+  not_built: ResultNotBuilt[]
   base_red: string[]
   tickets: ResultTicket[]
   remarks: ResultRemark[]
@@ -77,7 +79,7 @@ export interface UmbrellaResult {
   review_seq: number | null
   last_check: ResultLastCheck | null
 }
-export type UmbrellaLogKind = 'start' | 'decided' | 'set_aside' | 'contract' | 'estimate' | 'gate' | 'limit'
+export type UmbrellaLogKind = 'start' | 'decided' | 'set_aside' | 'contract' | 'estimate' | 'gate' | 'limit' | 'lane'
 export interface UmbrellaLogEntry { id: string | null; at: string; kind: UmbrellaLogKind; text: string; ticket: number | null; usd: number | null }
 export interface UmbrellaLog {
   autonomous: boolean

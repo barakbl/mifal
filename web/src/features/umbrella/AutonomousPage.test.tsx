@@ -232,6 +232,25 @@ describe('when it is the owner’s turn', () => {
     await waitFor(() => expect(m.dropPromise).toHaveBeenCalledWith('test', UMBRELLA, 'C7'))
   })
 
+  it('lists the tickets that were not built because the lane they wait for was set aside, and says so in the hint of Set aside (#1584)', async () => {
+    setup('some_not_met', { ...resultOf('some_not_met'), not_built: [{ ticket: 1530, reason: 'Waits for lane #1526, which was not built' }] })
+    await screen.findByTestId('umbrella-result')
+    const part = screen.getByTestId('part-not-built')
+    const rows = within(part).getAllByTestId('result-row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent('#1530')
+    expect(rows[0]).toHaveTextContent('Waits for lane #1526, which was not built')
+    expect(within(rows[0]).queryByRole('checkbox')).toBeNull() // nothing to choose: trying the lane again releases it
+    expect(screen.getByTestId('part-aside')).toHaveTextContent('Tickets that wait for them were not built')
+  })
+
+  it('shows no "Not built" part when nothing was left out, and the old hint', async () => {
+    setup('some_not_met')
+    await screen.findByTestId('umbrella-result')
+    expect(screen.queryByTestId('part-not-built')).toBeNull()
+    expect(screen.getByTestId('part-aside')).toHaveTextContent('Nothing waits for them.')
+  })
+
   it('stuck: shows the reason and Check again', async () => {
     m.getUmbrellaResult.mockResolvedValue({ ...resultOf('running'), phase: 'stuck', now: 'Stopped: Every ticket was set aside', failure: 'Every ticket was set aside' })
     m.getUmbrellaLog.mockResolvedValue(logOf())

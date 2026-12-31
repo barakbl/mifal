@@ -1,0 +1,51 @@
+openapi: 3.1.0
+info: {title: Lane waits, version: '1'}
+paths:
+  /api/repos/{repo}/umbrella/{number}/result:
+    get:
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The result, with the tickets that were not built.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [not_built]
+                properties:
+                  not_built:
+                    type: array
+                    items:
+                      type: object
+                      required: [ticket, reason]
+                      properties:
+                        ticket: {type: integer}
+                        reason: {type: string}
+              example:
+                not_built:
+                  - {ticket: 125, reason: 'Waits for lane #124, which was not built'}
+  /api/repos/{repo}/umbrella/{number}/log:
+    get:
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The log; entries may now have kind lane.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        kind: {type: string, enum: [start, decided, set_aside, contract, estimate, gate, limit, lane]}
+                        text: {type: string}
+              example:
+                entries:
+                  - {kind: lane, text: 'Waits for lane #124: both change web/src/post.css'}

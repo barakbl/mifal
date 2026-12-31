@@ -943,7 +943,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 no_stack=umbrellas_on and issue.no_stack,
                 sub_tickets=subs,
                 stack_enabled=(stack_setting and not issue.no_stack) if is_umbrella else None,
-                stack_hold=next((t.stack_hold for t in subs if t.stack_hold is not None), None),
+                stack_hold=next((t.stack_hold for t in subs if t.stack_hold is not None and t.stack_hold.kind != "lane"), None),
             )
         )
 

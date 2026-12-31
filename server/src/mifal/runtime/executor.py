@@ -287,7 +287,7 @@ _poll_s = 2.0
 log = logging.getLogger("mifal.runtime")
 
 #: the failure reason of each hold kind (a hold ends the run `waiting`, see `pause_with_hold`)
-HOLD_REASONS = {"stack": "stack_paused", "inspector": "run_held"}
+HOLD_REASONS = {"stack": "stack_paused", "inspector": "run_held", "lane": umbrella_lanes.LANE_WAIT}
 _MIFAL_AUTONOMOUS = "mifal (autonomous)"
 
 #: cap on a saved follow-up's summary and detail (reviewer text is untrusted and ends up in an issue body)

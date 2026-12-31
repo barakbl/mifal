@@ -248,8 +248,9 @@ def holds_close(engine: Any, number: int) -> bool:
 
 def sub_unblocked(engine: Any, index: Any, ticket: int, blocked_by: list[int]) -> bool:
     """A sub-ticket of an integrated umbrella is not held by a blocker whose PR merged into the branch, or that an autonomous
-    umbrella set aside (it goes on as if the blocker were done, and is told what is missing)."""
-    from . import never_ask  # late: it imports this module
+    umbrella set aside (it goes on as if the blocker were done, and is told what is missing). Not a lane that was set aside
+    (#1584): what waits for it has no base, and stays on hold."""
+    from . import lane_waits, never_ask  # late: they import this module
 
     parent = umbrella_of_sub(engine, ticket)
     if parent is None or not blocked_by:
@@ -257,8 +258,9 @@ def sub_unblocked(engine: Any, index: Any, ticket: int, blocked_by: list[int]) -
     from . import lane_units  # late: it imports this module
 
     return all(
-        merged_into_branch(index, n, branch_name(parent)) or never_ask.is_set_aside(engine, n) or lane_units.lane_settled(engine, index, parent, n)
-        for n in blocked_by  # #1582: a step counts as done when its lane is merged or set aside
+        merged_into_branch(index, n, branch_name(parent)) or lane_units.lane_settled(engine, index, parent, n)
+        or (never_ask.is_set_aside(engine, n) and not lane_waits.applies(engine, n))
+        for n in blocked_by  # #1582: a step counts as done when its lane is merged
     )
 
 
@@ -591,7 +593,10 @@ async def _phase_subs(rt: Runtime, number: int, st: dict[str, Any], branch: str)
         return "subs"  # #1529: the tickets the contract lists are not all open yet: no final PR in between
     from . import never_ask  # late: it imports this module
 
-    if open_subs and all(merged_into_branch(rt.index, n, branch) or never_ask.is_set_aside(rt.engine, n) for n in open_subs):
+    from . import lane_waits  # late: it imports this module
+
+    cut_off = lane_waits.stranded(rt.engine, rt.index, number) if st.get("autonomous") is True else {}  # #1584: no base: never built
+    if open_subs and all(merged_into_branch(rt.index, n, branch) or never_ask.is_set_aside(rt.engine, n) or n in cut_off for n in open_subs):
         return _set_phase(rt, number, st, "pr")
     if open_subs and st.get("autonomous") is True:
         from . import umbrella_money  # late: it imports this module
@@ -623,6 +628,11 @@ def _pr_body(rt: Runtime, number: int, branch: str, subs: list[int], goal: str) 
 
     if aside := never_ask.set_aside_lines(rt.engine, number):
         lines += ["", "## Set aside", "", "These tickets failed twice and are not in this PR:", *aside]
+    from . import lane_waits  # late: it imports this module
+
+    if cut := lane_waits.not_built(rt.engine, rt.index, number):
+        lines += ["", "## Not built", "", "These tickets wait for a lane that was set aside, so they were not built:",
+                  *(f"- #{n}: waits for lane #{lane}" for n, lane in cut)]
     return "\n".join(lines) + "\n"
 
 
@@ -638,7 +648,7 @@ async def _phase_pr(rt: Runtime, number: int, st: dict[str, Any], branch: str) -
 
             return umbrella_gate.end(rt, number, st, "limit", [], "")
         _event(rt, number, "No ticket was merged into the shared branch: waiting for a person")
-        return _set_phase(rt, number, st, "stuck", failure="Every ticket of the umbrella was set aside: nothing was merged into the shared branch.")
+        return _set_phase(rt, number, st, "stuck", failure="Every ticket of the umbrella was set aside, or waited for a lane that was: nothing was merged into the shared branch.")
     base = await _default_branch(rt)
     detail = await asyncio.to_thread(gh.get_issue, number)
     pr = await asyncio.to_thread(gh.find_pr, branch)

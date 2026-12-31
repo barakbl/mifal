@@ -26,7 +26,7 @@ import { useBoardCtx } from './context'
 import { CardModelChip } from '@/features/modelpicker/ModelChip'
 import { CarriedNote } from './CarriedNote'
 import { ManagerNote } from './ManagerNote'
-import { InspectorHold, InspectorSuggestionBadge, StackBadge, FinalPrRow, StackSection, UmbrellaModeBadge } from './stack'
+import { InspectorHold, InspectorSuggestionBadge, LaneHold, StackBadge, FinalPrRow, StackSection, UmbrellaModeBadge } from './stack'
 import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel, sendBackBlock } from './lib'
 
 const MAX_LABELS = 3
@@ -575,6 +575,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
         (card.blocked_by?.length ?? 0) > 0 && <BlockedBy card={card} repo={ctx.repo} />
       )}
       {!overlay && run?.stack_hold?.kind === 'inspector' && <InspectorHold hold={run.stack_hold} ticket={card.number} />}
+      {!overlay && run?.stack_hold?.kind === 'lane' && <LaneHold hold={run.stack_hold} ticket={card.number} />}
       {!overlay && card.lane && <LaneLine card={card} />}
       {!overlay && card.autonomous && <AutonomousLine card={card} />}
       {!overlay && card.umbrella && card.final_pr && (

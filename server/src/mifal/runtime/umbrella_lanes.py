@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 from ..schemas.lane_steps import LaneStep
 from ..schemas.stubs import Handoff
 from ..util import atomic_write, utc_now_iso
+from . import integration, lane_waits, never_ask
 from .deliver import RunFailure
 from .lane_units import LANE_MARK
 from .ports import AgentResult
@@ -35,6 +36,8 @@ if TYPE_CHECKING:  # pragma: no cover
 log = logging.getLogger(__name__)
 
 LANE_DIR = "lane"
+#: the failure reason of a run that pauses for another lane (`executor.HOLD_REASONS["lane"]`)
+LANE_WAIT = "lane_wait"
 HANDOVER_TOTAL = 16 * 1024  # the handovers in one brief share this
 HANDOVER_EACH = 4 * 1024
 HANDOVER_FLOOR = 600
@@ -154,9 +157,17 @@ async def load(ex: "RunExecutor", role: str) -> Lane | None:
         for ls in steps:
             if ls.status == "running":
                 ls.status = "interrupted"
+    waiting = False
     if role == "coder":
         r.lane_steps = steps
-    applies = role == "coder" and r.kind == "issue" and r.feedback is None and any(s.status != "succeeded" for s in steps)
+        if r.issue is not None and lane_waits.pending(ex.env.engine, r.issue.number) is not None:
+            if any(s.status == "succeeded" for s in steps):
+                waiting = True  # #1584: paused for another lane: the shared branch is taken in first
+            else:
+                lane_waits.clear(ex.env.engine, r.issue.number)  # the branch was reset: nothing is left to wait for
+    applies = (
+        role == "coder" and r.kind == "issue" and r.feedback is None and (waiting or any(s.status != "succeeded" for s in steps))
+    )
     return Lane(parts, owns, steps, applies)
 
 
@@ -299,9 +310,17 @@ async def run_steps(ex: "RunExecutor", step: "StepRecord", lane: Lane, ctx: "Bri
     sessions this Coder step has run already). A failure ends the run as a Coder step does; the finished commits stay."""
     r, git = ex.record, ex.env.ports.git
     run_dir = ex.run_dir
+    number = r.issue.number if r.issue is not None else 0
     sessions = 0
     last: Any = None
     unfinished = ctx.unfinished_tests
+    took_in = False
+    if number and lane_waits.pending(ex.env.engine, number) is not None:  # #1584: paused for another lane
+        hold = lane_waits.hold_for(ex.env.engine, ex.env.index, number)
+        if hold is not None:  # a crash between saving the pause and parking: pause again
+            await _park(ex, step, hold)
+        sessions, last, took_in = await take_in(ex, step, lane, ctx, call)
+        unfinished = bool(last.unfinished_tests) if last is not None else unfinished
     for ls in r.lane_steps:
         if ls.status == "succeeded":
             continue
@@ -354,7 +373,7 @@ async def run_steps(ex: "RunExecutor", step: "StepRecord", lane: Lane, ctx: "Bri
             first = r.lane_steps[0].before
             await ex._commit_step(  # noqa: SLF001
                 step, ex.paths.step_dir(r.ticket, r.seq, step.id), ls.before,
-                lane_step=(len(r.lane_steps), ls.n, ls.title), diff_from=first,
+                lane_step=(len(r.lane_steps), ls.n, ls.title), diff_from=r.base_sha or first,
             )
             if ls.before is not None and git is not None:
                 head = await ex._head_before("coder")  # noqa: SLF001
@@ -376,13 +395,86 @@ async def run_steps(ex: "RunExecutor", step: "StepRecord", lane: Lane, ctx: "Bri
         ex._killed_once.discard((step.id, None))  # noqa: SLF001
         if any(s.status != "succeeded" for s in r.lane_steps):
             r.step_time.pop(step.node_id, None)  # the next session has the Coder's full time limit again
+        if ls.commit and ls.before and git is not None and number and lane_waits.applies(ex.env.engine, number):
+            changed = await ex._git(git.changed_between, ex.worktree, ls.before, ls.commit)  # noqa: SLF001
+            verdict = lane_waits.after_step(ex.env.engine, ex.env.index, number, changed)
+            for line in verdict.lines:
+                never_ask.log_row(ex.env, number, "lane", line)
+            if verdict.hold is not None:
+                await _park(ex, step, verdict.hold)
     committed = [s for s in r.lane_steps if s.commit]
     if committed:
         step.commit = committed[-1].commit
+    if took_in and git is not None:
+        step.commit = await ex._head_before("coder") or step.commit  # noqa: SLF001  - the merge is the newest commit
     step.handoff = merge_handoffs(r.lane_steps)
     parts = [f"## Step {s.n}: {s.title}\n\n{read_handover(run_dir, s.n).strip()}" for s in r.lane_steps]
     text = "\n\n".join(parts)
     return replace(last, text=text) if last is not None else AgentResult(status="ok", text=text)  # None: only commits were left
+
+
+async def _park(ex: "RunExecutor", step: "StepRecord", hold: Any) -> None:
+    """Stop this run for `hold` (#1584): it ends `waiting` with the hold, as a run of a stack does, and `stack.py` resumes it when
+    the lane it waits for has merged. The abort cancels this task at its next await; the raise is for a cancel that did not come."""
+    ex.pause_with_hold(hold)
+    await asyncio.sleep(0)
+    raise RunFailure(LANE_WAIT, hold.reason, step.id)
+
+
+def _taking_in_body(base: str) -> str:
+    return (
+        f"{LANE_MARK}\n## Taking in the shared branch\n\nAnother lane merged into `{base}`, the shared branch. Merging it into this "
+        "lane conflicts. Resolve the conflicts as the task says and build nothing new in this session."
+    )
+
+
+async def take_in(ex: "RunExecutor", step: "StepRecord", lane: Lane, ctx: "BriefContext", call: Call) -> tuple[int, Any, bool]:
+    """The lane waited for another lane and it has merged (#1584): merge the shared branch into the worktree, keep the lines both
+    sides added, and let one extra Coder session resolve what is left. Returns (sessions run, the last result, took in). A merge
+    that a restart found half done is finished, not started again."""
+    r, git = ex.record, ex.env.ports.git
+    number = r.issue.number if r.issue is not None else 0
+    if git is None:
+        lane_waits.clear(ex.env.engine, number)
+        return 0, None, False
+    base = integration.target_base(ex.env.engine, number) or r.base_branch or ""
+    partners = (lane_waits.pending(ex.env.engine, number) or {}).get("on", [])
+    kept: list[str] = []
+    async with ex.env.git("taking in the shared branch"):
+        await ex._git(git.fetch, base)  # noqa: SLF001
+        main_sha = await ex._git(git.rev_parse, f"origin/{base}", ex.worktree)  # noqa: SLF001
+        if await ex._git(git.merging, ex.worktree):  # noqa: SLF001
+            conflicted = await ex._git(git.unmerged_files, ex.worktree)  # noqa: SLF001
+        else:
+            conflicted, kept = await ex._merge_main(git, base)  # noqa: SLF001
+        behind = await ex._git(git.behind_commits, f"origin/{base}", "HEAD", ex.worktree) if conflicted else []  # noqa: SLF001
+    sessions, last = 0, None
+    if conflicted:
+        ex._event("info", f"Merging {base} into the lane conflicts in {len(conflicted)} file(s): the Coder resolves them", step=step.id)  # noqa: SLF001
+        task = ex._merge_main_task(base, behind, conflicted, [], kept)  # noqa: SLF001
+        steps = "\n".join(_state_line(ls, len(r.lane_steps), None) for ls in r.lane_steps)
+        c = replace(
+            ctx, issue=ctx.issue.model_copy(update={"body": _taking_in_body(base)}) if ctx.issue is not None else None,
+            lane_section="## The steps of this lane\n\nThis session only resolves the merge; the steps that are to do follow in sessions of their own.\n\n"
+            + steps + (f"\n\n### Files this lane owns\n\n{lane.owns}" if lane.owns else ""),
+            issue_change=task, stopped=None,
+        )
+        last, _ = await call(c, 0)
+        sessions = 1
+        await ex._require_conflicts_resolved(step)  # noqa: SLF001
+        await ex.contract_before_commit()  # #1527: the session that resolves the merge cannot change the contract files either
+        await ex._git(git.commit_all, ex.worktree, f"mifal(#{number}): Merge {base} into the lane")  # noqa: SLF001
+    r.base_sha = main_sha  # the diff of the run starts at the new base: the other lane's change is not this lane's
+    ex._diff_snap = None  # noqa: SLF001
+    problem = await ex._ensure_setup()  # noqa: SLF001
+    if problem is not None:
+        ex._event("warning", f"The worktree setup after taking in {base} failed: {problem[0]}", step=step.id)  # noqa: SLF001
+    lane_waits.clear(ex.env.engine, number)
+    names = ", ".join(f"#{p}" for p in partners)
+    never_ask.log_row(ex.env, number, "lane", f"#{number}: lane {names} is merged; #{number} takes in the shared branch and goes on")
+    ex._event("info", f"Took in {base} ({main_sha[:7]}): lane {names} is merged", step=step.id)  # noqa: SLF001
+    ex._save(step)  # noqa: SLF001
+    return sessions, last, True
 
 
 def _pause(exc: BaseException) -> bool:
