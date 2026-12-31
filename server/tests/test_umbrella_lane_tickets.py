@@ -584,3 +584,24 @@ def test_a_long_lane_in_a_two_byte_language_reaches_the_coder_whole(tmp_path, pr
     prompt = build_brief(_ctx(project, tmp_path, [plan], cur, issue=issue)).prompt
     assert "LAST-LINE-3" in prompt and "## Files this lane owns" in prompt
     assert "Left out to fit" not in prompt
+
+
+# -- #1585: the helpers a lane must use ---------------------------------------------------------------
+
+
+def test_a_lane_with_helpers_gets_them_in_the_owns_section_that_every_session_reads(tmp_path, monkeypatch):
+    from mifal.runtime import umbrella_lanes
+
+    def with_helpers(a: int) -> str:
+        lanes = f'  - {{key: L1, title: Lane L1, owns: ["web/a/**"], steps: [T1, {a}], blocked_by: [], helpers: ["web/lib/date.ts (ticket T3)"]}}\n'
+        return text_of(a, lanes, row("T1", promises="[C2]") + row("T2", "[]", "[C3]") + row("T3", "[]", "[]"))
+
+    async def main():
+        h, out, a, data = await opened_scenario(tmp_path, monkeypatch, text_fn=with_helpers)
+        body = h.gh.get_issue(data["opened"]["L1"]).body
+        parts, owns = umbrella_lanes.parse(body)
+        assert "### Shared helpers to use" in owns and "web/lib/date.ts (ticket T3)" in owns and "`web/a/**`" in owns
+        assert len(parts) == 2
+        await h.rt.stop()
+
+    asyncio.run(main())

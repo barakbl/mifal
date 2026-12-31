@@ -184,8 +184,11 @@ def test_markers_list_applied_challenges(client, on):
     assert body[0]["metric"] == "rework_share" and body[0]["direction"] == "down" and body[0]["undone"] is False
 
 
-def test_the_score_and_the_hit_rate_match_a_fixture(client, on):
+def test_the_score_and_the_hit_rate_match_a_fixture(client, on, monkeypatch):
     engine = ctx_of(client).engine
+    # The score looks back 30 days from "now": pin both clocks to the fixture's day, or the cards age out of the window.
+    ctx_of(client).runtime.manager_clock = lambda: NOW + timedelta(days=14)
+    monkeypatch.setattr("mifal.api.challenge_routes._now", lambda: NOW + timedelta(days=14))
     ids = [card(client, subject=f"s{i}", state=None, proposal="none") for i in range(6)]
     own = card(client, subject="own", state=None, proposal="own_action")  # 7th: a proposal waits in your_call at once
     for i in ids[:4]:

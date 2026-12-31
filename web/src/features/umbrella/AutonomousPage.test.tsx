@@ -7,7 +7,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { api, HttpError } from '@/lib/api/client'
 import { AutonomousPage } from './AutonomousPage'
 import type { UmbrellaResult } from '@/lib/api/types'
-import { logOf, resultOf, UMBRELLA, type Scenario } from './fixtures'
+import { lanesOf, logOf, resultOf, UMBRELLA, type Scenario } from './fixtures'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
@@ -308,5 +308,39 @@ describe('#1571: a lost request, too many rows, an umbrella on hold', () => {
     setup('running', { ...resultOf('running'), on_hold: true, now: 'On hold: move it to Ready to go on' })
     expect(await screen.findByTestId('umbrella-now')).toHaveTextContent('On hold: move it to Ready to go on')
     expect(screen.getByTestId('umbrella-now').querySelector('.animate-spin')).toBeNull()
+  })
+})
+
+describe('the numbers for each lane (#1585)', () => {
+  const phases: Array<[string, Scenario]> = [['your_turn', 'everything_met'], ['merging', 'everything_met'], ['done', 'everything_met']]
+  it.each(phases)('shows a card for each lane in %s', async (phase, scenario) => {
+    setup(scenario, { ...resultOf(scenario), phase, lanes: lanesOf() })
+    const cards = await screen.findAllByTestId('umbrella-lane')
+    expect(cards).toHaveLength(2)
+    const posts = cards[0]
+    expect(within(posts).getByTestId('lane-steps')).toHaveTextContent('3')
+    expect(within(posts).getByTestId('lane-time')).toHaveTextContent('1 h 30 min')
+    expect(within(posts).getByTestId('lane-cost')).toHaveTextContent('$12')
+    expect(within(posts).getByTestId('lane-rounds')).toHaveTextContent('4')
+    expect(within(posts).getByTestId('lane-review')).toHaveTextContent('2 blocking, 3 smaller')
+    expect(within(posts).getByTestId('lane-final')).toHaveTextContent('1 blocking, 0 smaller')
+    expect(within(posts).getByRole('link', { name: '#1530' })).toHaveAttribute('href', '/r/test/runs/1530/1')
+    // a lane that was not reviewed says so, and has no link to a run it does not have
+    expect(within(cards[1]).getByTestId('lane-review')).toHaveTextContent('not reviewed')
+    expect(within(cards[1]).getByTestId('lane-final')).toHaveTextContent('not reviewed')
+    expect(within(cards[1]).queryByRole('link')).toBeNull()
+    expect(screen.getByTestId('umbrella-lanes')).toHaveTextContent("what the lane's own review missed")
+  })
+
+  it('shows nothing without lanes', async () => {
+    setup('everything_met')
+    expect(await screen.findByTestId('autonomous-page')).toBeInTheDocument()
+    expect(screen.queryByTestId('umbrella-lanes')).toBeNull()
+  })
+
+  it('does not show the lanes while the umbrella runs', async () => {
+    setup('running', { ...resultOf('running'), lanes: lanesOf() })
+    expect(await screen.findByTestId('autonomous-page')).toBeInTheDocument()
+    expect(screen.queryByTestId('umbrella-lanes')).toBeNull()
   })
 })

@@ -62,6 +62,8 @@ class Lane(BaseModel):
     steps: list[str | int]
     #: other lanes (keys), or tickets in no lane (keys or numbers)
     blocked_by: list[str | int] = Field(default_factory=list)
+    #: shared helpers the lane must use (#1585): free text, written into the lane ticket
+    helpers: list[str] = Field(default_factory=list)
     line: int = 0
 
 

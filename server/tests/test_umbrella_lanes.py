@@ -139,3 +139,27 @@ def test_check_rules_names_a_number_outside_the_umbrella() -> None:
     lane_errors = lambda nums: [e for e in uc.check_rules(c, nums) if "lane L1" in e]  # noqa: E731
     assert lane_errors([90]) == [f"contract.yaml line {n}: lane L1 has the step #72, which is not a ticket of this umbrella"]
     assert lane_errors([72]) == [f"contract.yaml line {n}: lane L1 is blocked by #90, which is not a ticket of this umbrella"]
+
+
+def test_helpers_of_a_lane_are_read_and_a_bad_list_is_an_error_with_its_line() -> None:
+    good = text('  - {key: L1, title: Lane, owns: ["web/a/**"], steps: [T1], helpers: ["web/lib/date.ts (ticket T2)"]}\n')
+    assert uc.parse(good).lanes[0].helpers == ["web/lib/date.ts (ticket T2)"]
+    assert uc.parse(text(lane("L1"))).lanes[0].helpers == []
+    bad = text('  - {key: L1, title: Lane, owns: ["web/a/**"], steps: [T1], helpers: [""]}\n')
+    assert errors(bad)[0].startswith(f"contract.yaml line {line_of(bad, 'key: L1')}: lane L1 helpers must be a list of texts")
+    worse = text('  - {key: L1, title: Lane, owns: ["web/a/**"], steps: [T1], helpers: nope}\n')
+    assert "helpers must be a list" in errors(worse)[0]
+
+
+def test_the_example_in_the_contract_ticket_text_parses_and_names_lanes_owns_helpers_and_built() -> None:
+    import re
+
+    from mifal import autonomous
+
+    body = autonomous._contract_body("a goal", [5], 9)  # noqa: SLF001
+    for word in ("Lanes", "`owns`", "1,000 changed lines", "Shared helpers come first", "`helpers:`", "`built:`", "no lane"):
+        assert word in body
+    example = re.search(r"```yaml\n(.*?)```", body, re.S)
+    assert example is not None
+    parsed = uc.parse("promises:\n" + PROMISE + example.group(1))
+    assert [ln.key for ln in parsed.lanes] == ["posts"] and parsed.lanes[0].helpers and parsed.built == ["web/dist/**"]

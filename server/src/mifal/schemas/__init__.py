@@ -26,6 +26,8 @@ from .umbrella_result import ResultChange as ResultChange
 from .umbrella_result import ResultDecision as ResultDecision
 from .umbrella_result import ResultAside as ResultAside
 from .umbrella_result import ResultNotBuilt as ResultNotBuilt
+from .umbrella_result import ResultFindings as ResultFindings
+from .umbrella_result import ResultLane as ResultLane
 from .umbrella_result import ResultLastCheck as ResultLastCheck
 from .umbrella_result import ResultRemark as ResultRemark
 from .umbrella_result import ResultTicket as ResultTicket

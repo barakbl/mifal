@@ -326,6 +326,9 @@ async def _lane_text(rt: Any, gh: Any, umbrella: int, contract: Any, key: str, t
         "that change the same files, built one after the other in this one ticket, in the order below.\n\n"
     )
     tail = f"\n\n## Files this lane owns\n\n{owns}"
+    if lane.helpers:  # #1585: inside the same section, so every Coder session of the lane gets it
+        tail += "\n\n### Shared helpers to use\n\nUse these. Do not write your own copy:\n\n" + "\n".join(
+            f"- {_clean_text(h)}" for h in lane.helpers)
     fixed = len(head) + len(tail) + sum(len(f"## Step {i} of {len(steps)}: {t}\n\n\n\n") + 120 + len(lane_units.part_mark(i)) + 1 for i, t in enumerate(titles, 1)) + 2000
     cut = _fit(texts, max(MAX_LANE_BODY - fixed, 1000))
     parts = []
