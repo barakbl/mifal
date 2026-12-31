@@ -5067,6 +5067,7 @@ class RunExecutor(StepTimeMixin):
         issue = self.record.issue
         if issue is None or self.env.ports.git is None:
             return
+        await self._put_built_back()
         try:
             back = await asyncio.to_thread(
                 umbrella_contract.put_back, self.env.engine, self.env.index, self.env.ports.git, issue.number, self.worktree,
@@ -5077,6 +5078,21 @@ class RunExecutor(StepTimeMixin):
         if back:
             self._event("info", "Contract files put back: " + ", ".join(back), files=back)
 
+    async def _put_built_back(self) -> None:
+        """#1585: files the contract lists in `built` go back to the shared branch's before a commit (the gate builds once).
+        Never raises."""
+        issue = self.record.issue
+        if issue is None or self.env.ports.git is None:
+            return
+        try:
+            back = await asyncio.to_thread(
+                umbrella_contract.put_built_back, self.env.engine, self.env.index, self.env.ports.git, issue.number, self.worktree)
+        except Exception as exc:  # noqa: BLE001 - a broken build list must not fail the commit
+            log.warning("built files put-back failed for %s: %s", issue.number, exc, exc_info=True)
+            return
+        if back:
+            self._event("info", "Built files put back: " + ", ".join(back), files=back)
+
     async def _put_contract_back(self, step: StepRecord, step_dir: Path) -> None:
         """#1527: in a ticket of an autonomous umbrella, the contract file and the tests it names go back to what the lock
         holds before every commit. The Coder's asks for a change are stored with its version of the test."""
@@ -5085,6 +5101,7 @@ class RunExecutor(StepTimeMixin):
         engine = self.env.engine
         if await asyncio.to_thread(umbrella_contract.umbrella_for, engine, issue.number) is None:
             return
+        await self._put_built_back()
         try:
             asks = step.handoff.contract_changes if step.handoff is not None else []
             kept = await asyncio.to_thread(

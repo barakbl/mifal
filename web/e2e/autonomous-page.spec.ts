@@ -4,7 +4,7 @@
 // server/tests/test_autonomous_umbrella.py and test_umbrella_gate.py.
 import { expect, test, type Page, type Route } from '@playwright/test'
 import { buildRun } from '../src/features/runs/fixtures'
-import { checksOf, logOf, resultOf, UMBRELLA, type Scenario } from '../src/features/umbrella/fixtures'
+import { checksOf, lanesOf, logOf, resultOf, UMBRELLA, type Scenario } from '../src/features/umbrella/fixtures'
 import { noHorizontalScroll, rp } from './helpers'
 import { shoot } from './spec-shots'
 
@@ -17,7 +17,7 @@ const SIZES = [
   { name: 'desktop', width: 1440, height: 900 },
 ]
 
-const fixture = (page: Page, scenario: Scenario, seen: { body: unknown }[] = []) => {
+const fixture = (page: Page, scenario: Scenario, seen: { body: unknown }[] = [], lanes = false) => {
   const run = buildRun({ ticket: String(UMBRELLA), seq: 1, kind: 'umbrella', status: 'running', workflow_id: 'default' }, [])
   const json = (route: Route, body: unknown) => route.fulfill({ json: body })
   return Promise.all([
@@ -25,7 +25,7 @@ const fixture = (page: Page, scenario: Scenario, seen: { body: unknown }[] = [])
     page.route(`**/api/repos/alpha/runs/${UMBRELLA}/1`, (r) => json(r, { ...run, autonomous_seq: 1 })),
     page.route(`**/api/repos/alpha/runs?ticket=${UMBRELLA}**`, (r) => json(r, [])),
     page.route(`**/api/repos/alpha/runs/${UMBRELLA}/1/events`, (r) => json(r, [])),
-    page.route(`**/api/repos/alpha/umbrella/${UMBRELLA}/result`, (r) => json(r, resultOf(scenario))),
+    page.route(`**/api/repos/alpha/umbrella/${UMBRELLA}/result`, (r) => json(r, lanes ? { ...resultOf(scenario), lanes: lanesOf() } : resultOf(scenario))),
     page.route(`**/api/repos/alpha/umbrella/${UMBRELLA}/log`, (r) => json(r, logOf())),
     page.route(`**/api/repos/alpha/umbrella/${UMBRELLA}/fix`, async (r) => { seen.push({ body: r.request().postDataJSON() }); await json(r, resultOf(scenario)) }),
     page.route('**/api/repos/alpha/umbrella/autonomous/checks', (r) => json(r, checksOf())),
@@ -120,6 +120,27 @@ test('ready with remarks at 360: no sideways scroll, tick two remarks, open Deta
   await expect.poll(() => seen.length).toBe(1)
   expect(seen[0].body).toEqual({ rows: ['remark:00000001', 'remark:00000002'], words: '' })
 })
+
+for (const size of [{ name: '360', width: 360, height: 780 }, { name: 'desktop', width: 1440, height: 900 }]) {
+  for (const theme of ['dark', 'light'] as const) {
+    test(`the numbers for each lane at ${size.name} (${theme}): both lanes show and nothing scrolls sideways`, async ({ page }) => {
+      await page.setViewportSize({ width: size.width, height: size.height })
+      await page.emulateMedia({ colorScheme: theme })
+      await fixture(page, 'everything_met', [], true)
+      await page.goto(rp(`/runs/${UMBRELLA}/1`))
+      const cards = page.getByTestId('umbrella-lane')
+      await expect(cards).toHaveCount(2)
+      await expect(cards.first().getByTestId('lane-review')).toHaveText('2 blocking, 3 smaller')
+      await expect(cards.nth(1).getByTestId('lane-final')).toHaveText('not reviewed')
+      expect(await noHorizontalScroll(page)).toBe(true)
+      for (let i = 0; i < 2; i++) {
+        const box = (await cards.nth(i).boundingBox())!
+        expect(box.x).toBeGreaterThanOrEqual(-1)
+        expect(box.x + box.width).toBeLessThanOrEqual(size.width + 1)
+      }
+    })
+  }
+}
 
 test('the start window: the choice, the checks and Start, in dark and light', async ({ page }) => {
   await page.route('**/api/features', (r) => r.fulfill({ json: features }))

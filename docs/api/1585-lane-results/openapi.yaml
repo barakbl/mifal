@@ -1,0 +1,129 @@
+openapi: 3.1.0
+info:
+  title: Numbers for each lane in the result of an autonomous umbrella
+  version: '1'
+  description: Only one addition, the field lanes. No field and no route is removed.
+paths:
+  /api/repos/{repo}/umbrella/{number}/result:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: app}
+      - {name: number, in: path, required: true, schema: {type: integer, minimum: 1}, example: 80}
+    get:
+      summary: As before, plus the numbers for each lane (empty without lanes).
+      responses:
+        '200':
+          description: The result
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Result'}
+              example:
+                phase: your_turn
+                now: 'Your turn: the result is below'
+                on_hold: false
+                promises: {total: 9, met: 9, built: 0, person: 0, unchecked: 0, checked_at: round 1}
+                expected_usd: 20
+                started_at: '2026-12-30T08:00:00+00:00'
+                ended_at: '2026-12-30T12:00:00+00:00'
+                failure: ''
+                pr: 99
+                pr_url: 'https://github.com/acme/app/pull/99'
+                reason: green
+                summary: 9 of 9 promises met, 0 open, 0 for you
+                round: 1
+                commit: a1b2c3d
+                can_approve: true
+                approve_blocked: ''
+                spent_usd: 18.4
+                limit_usd: 60
+                not_met: []
+                person: []
+                problems: []
+                contract_changes: []
+                decided: []
+                set_aside: []
+                not_built: []
+                base_red: []
+                tickets: []
+                remarks: []
+                remarks_nice: 0
+                review_seq: 7
+                last_check: {usd: 3.02, minutes: 6}
+                lanes:
+                  - {key: posts, number: 82, title: Posts lane, run_seq: 1, steps: 3, duration_ms: 3600000, cost_usd: 6.1, coder_rounds: 4, review: {blocking: 2, smaller: 3}, final: {blocking: 0, smaller: 1}}
+                  - {key: media, number: 83, title: Media lane, run_seq: null, steps: 2, duration_ms: 0, cost_usd: 0, coder_rounds: 0, review: null, final: null}
+        '404':
+          description: not_autonomous
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: #5 is not an autonomous umbrella. next: give the number of one', reason: not_autonomous}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}
+    Findings:
+      type: object
+      required: [blocking, smaller]
+      properties:
+        blocking: {type: integer, minimum: 0}
+        smaller: {type: integer, minimum: 0}
+    Lane:
+      type: object
+      required: [key, number, title, run_seq, steps, duration_ms, cost_usd, coder_rounds, review, final]
+      properties:
+        key: {type: string}
+        number: {type: integer}
+        title: {type: string}
+        run_seq: {type: [integer, 'null']}
+        steps: {type: integer}
+        duration_ms: {type: integer}
+        cost_usd: {type: number}
+        coder_rounds: {type: integer}
+        review:
+          oneOf:
+            - {$ref: '#/components/schemas/Findings'}
+            - {type: 'null'}
+        final:
+          oneOf:
+            - {$ref: '#/components/schemas/Findings'}
+            - {type: 'null'}
+    Result:
+      type: object
+      required: [phase, summary, round, can_approve, lanes]
+      properties:
+        phase: {type: string}
+        now: {type: string}
+        on_hold: {type: boolean}
+        promises: {type: [object, 'null']}
+        expected_usd: {type: [number, 'null']}
+        started_at: {type: [string, 'null']}
+        ended_at: {type: [string, 'null']}
+        failure: {type: string}
+        pr: {type: [integer, 'null']}
+        pr_url: {type: [string, 'null']}
+        reason: {type: [string, 'null'], enum: [green, no_progress, rounds, limit, null]}
+        summary: {type: string}
+        round: {type: integer}
+        commit: {type: [string, 'null']}
+        can_approve: {type: boolean}
+        approve_blocked: {type: string}
+        spent_usd: {type: number}
+        limit_usd: {type: [number, 'null']}
+        not_met: {type: array, items: {type: object}}
+        person: {type: array, items: {type: object}}
+        problems: {type: array, items: {type: object}}
+        contract_changes: {type: array, items: {type: object}}
+        decided: {type: array, items: {type: object}}
+        set_aside: {type: array, items: {type: object}}
+        not_built: {type: array, items: {type: object}}
+        base_red: {type: array, items: {type: string}}
+        tickets: {type: array, items: {type: object}}
+        remarks: {type: array, items: {type: object}}
+        remarks_nice: {type: integer}
+        review_seq: {type: [integer, 'null']}
+        last_check: {type: [object, 'null']}
+        lanes: {type: array, items: {$ref: '#/components/schemas/Lane'}}

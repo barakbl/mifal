@@ -640,6 +640,18 @@ class Git(Protocol):
         GitError when it does not revert cleanly."""
         ...
 
+    def restore_paths(self, worktree: Path, ref: str, patterns: list[str]) -> list[str]:
+        """#1585: files that match `patterns` and differ from `ref` go back to it (a file `ref` lacks is removed); the paths touched."""
+        ...
+
+    def commit_paths(self, worktree: Path, patterns: list[str], message: str) -> str | None:
+        """#1585: commit only the changed, not ignored files that match `patterns`; the new sha, or None when none changed."""
+        ...
+
+    def push_head(self, worktree: Path, branch: str) -> None:
+        """#1585: `git push origin HEAD:<branch>` (no force), also from a detached worktree."""
+        ...
+
     def commit_all(self, worktree: Path, message: str) -> str | None:
         """`git add -A` + commit; returns the new sha or None when there was nothing to commit."""
         ...

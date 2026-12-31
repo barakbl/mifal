@@ -345,8 +345,14 @@ def _parse_lanes(raw: Any, ticket_keys: list[Any], errors: list[str], at: Callab
         if not isinstance(blocked, list) or any(not _is_id(b) for b in blocked):
             errors.append(f"{where}: lane {key} blocked_by must be a list of lane keys, keys of new_tickets or issue numbers")
             continue
+        helpers = item.get("helpers", [])
+        if helpers is None:
+            helpers = []
+        if not isinstance(helpers, list) or any(not isinstance(h, str) or not h.strip() for h in helpers):
+            errors.append(f'{where}: lane {key} helpers must be a list of texts like ["web/src/lib/date.ts (ticket H1)"]')
+            continue
         out.append(Lane(key=key, title=" ".join(title.split()), owns=[p.strip() for p in owns], steps=list(steps),
-                        blocked_by=list(blocked), line=lines.get(id(item), 0)))
+                        blocked_by=list(blocked), helpers=[" ".join(h.split()) for h in helpers], line=lines.get(id(item), 0)))
     _lane_links(out, new_keys, errors)
     return out
 
@@ -889,6 +895,22 @@ def put_back(engine: Any, index: Any, git: Any, ticket: int, worktree: Path, bas
     return back
 
 
+def put_built_back(engine: Any, index: Any, git: Any, ticket: int, worktree: Path) -> list[str]:
+    """#1585: before a commit of a lane or a work ticket, the files that match the contract's `built:` go back to what the
+    shared branch has (`MERGE_HEAD` while a merge is open, else the merge base with the shared branch), so a build is never
+    committed twice: the gate builds once. A no-op without an umbrella, a lock or `built`. Returns the paths put back."""
+    umbrella = umbrella_for(engine, ticket)
+    if umbrella is None or git is None or not ensure_lock(engine, index, git, umbrella, worktree):
+        return []
+    row = read(engine, umbrella)
+    built = [str(p) for p in (row.get("lock", {}).get("contract", {}) or {}).get("built", []) if isinstance(p, str)]
+    if not built:
+        return []
+    branch = str(integration.state(engine, umbrella).get("branch") or integration.branch_name(umbrella))
+    ref = git.rev_parse("MERGE_HEAD", worktree) if git.merging(worktree) else git.merge_base("HEAD", f"origin/{branch}", worktree)
+    return git.restore_paths(worktree, ref, built)
+
+
 def _base_text(git: Any, base_ref: str | None, rel: str, worktree: Path) -> str | None:
     if git is None or not base_ref:
         return None
@@ -1006,11 +1028,42 @@ def reviewer_section(engine: Any, ticket: int) -> str:
     """The reviewers' brief in the contract ticket of an autonomous umbrella: the three questions ("" in any other ticket)."""
     parent = integration.parent_of(engine, ticket)
     if parent is None:
-        return ""
+        return final_review_section(engine, ticket)  # #1585: the umbrella's own final review
     st = integration.state(engine, parent)
     if st.get("mode") != integration.INTEGRATED or st.get("autonomous") is not True or st.get("contract_ticket") != ticket:
         return ""
-    return "\n".join(REVIEW_QUESTIONS)
+    return "\n".join(REVIEW_QUESTIONS + LANE_QUESTIONS)
+
+
+LANE_QUESTIONS = (
+    "",
+    "### Lanes (#1585)",
+    "",
+    "Also check how the contract groups the work, each as a finding when the answer is yes:",
+    "",
+    "- Two tickets change the same files but are not in one lane (a lane's `owns` lists its files).",
+    "- Two or more lanes need the same helper (dates, pictures, an API client) and it is not a small ticket of its own that "
+    "those lanes are `blocked_by` and name in `helpers`.",
+    "- A lane is clearly over 1,000 changed lines.",
+    "- A source file is listed in `built` (only files a build makes belong there).",
+)
+
+
+def final_review_section(engine: Any, umbrella: int) -> str:
+    """#1585: for the final review of an autonomous umbrella with lanes: each lane with its files, and the question about copies."""
+    st = integration.state(engine, umbrella)
+    if st.get("mode") != integration.INTEGRATED or st.get("autonomous") is not True:
+        return ""
+    lanes = (read(engine, umbrella).get("lock", {}).get("contract", {}) or {}).get("lanes", [])
+    if not lanes:
+        return ""
+    lines = ["## Lanes: did two lanes build the same thing twice?", "",
+             "The work was built in lanes, each in its own ticket. Look for a function, component, query or helper that two lanes "
+             "wrote twice. A copy is a finding with `file` set and severity `blocking`: it becomes a fix ticket that joins them.", ""]
+    for ln in lanes:
+        owns = ", ".join(f"`{p}`" for p in ln.get("owns", []))
+        lines.append(f"- {ln.get('key')}: {ln.get('title')} (owns {owns})")
+    return "\n".join(lines)
 
 
 def requests_of(engine: Any, umbrella: int, state: str | None = None) -> list[ContractRequest]:

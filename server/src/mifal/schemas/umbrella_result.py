@@ -109,6 +109,29 @@ class ResultLastCheck(BaseModel):
     minutes: int | None = None
 
 
+class ResultFindings(BaseModel):
+    """#1585: findings counted once each (by summary and file) over all rounds."""
+
+    blocking: int = 0
+    smaller: int = 0
+
+
+class ResultLane(BaseModel):
+    """#1585: the numbers for one lane. `review` is the lane's own review, `final` the final review in files of the lane (what the
+    lane's review missed); None = no review finished."""
+
+    key: str
+    number: int
+    title: str = ""
+    run_seq: int | None = None
+    steps: int = 0
+    duration_ms: int = 0
+    cost_usd: float = 0.0
+    coder_rounds: int = 0
+    review: ResultFindings | None = None
+    final: ResultFindings | None = None
+
+
 class UmbrellaResult(BaseModel):
     phase: str
     #: the one line: the phase and what is happening
@@ -143,3 +166,4 @@ class UmbrellaResult(BaseModel):
     remarks_nice: int = 0
     review_seq: int | None = None
     last_check: ResultLastCheck | None = None
+    lanes: list[ResultLane] = Field(default_factory=list)

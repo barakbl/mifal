@@ -670,6 +670,48 @@ class GitCli:
         if delete_branch and self._local_branch_exists(delete_branch):
             self._run(["branch", "-D", delete_branch])
 
+    def _changed_now(self, worktree: Path, ref: str) -> list[str]:
+        """Tracked files that differ from `ref` (also deleted ones), and untracked files that are not ignored."""
+        tracked = self._run(["diff", "--name-only", "-z", ref], cwd=worktree, check=False).stdout
+        new = self._run(["ls-files", "--others", "--exclude-standard", "-z"], cwd=worktree).stdout
+        return sorted({f for f in (tracked + "\0" + new).split("\0") if f})
+
+    def restore_paths(self, worktree: Path, ref: str, patterns: list[str]) -> list[str]:
+        """Files that match `patterns` and differ from `ref` go back to it: a file `ref` has is checked out from it, any
+        other is removed (from the disk and the index). Returns the paths touched (#1585)."""
+        from ..runtime.where_to_look import covers
+
+        back: list[str] = []
+        for rel in self._changed_now(worktree, ref):
+            if not covers(patterns, rel):
+                continue
+            if self._run(["--literal-pathspecs", "cat-file", "-e", f"{ref}:{rel}"], cwd=worktree, check=False).returncode == 0:
+                self._run(["--literal-pathspecs", "checkout", ref, "--", rel], cwd=worktree)
+            else:
+                self._run(["--literal-pathspecs", "rm", "-f", "-q", "--cached", "--ignore-unmatch", "--", rel], cwd=worktree)
+                target = worktree / rel
+                if target.is_symlink() or target.is_file():
+                    target.unlink()
+            back.append(rel)
+        return back
+
+    def commit_paths(self, worktree: Path, patterns: list[str], message: str) -> str | None:
+        """Commit only the files that match `patterns` (not ignored ones); the new sha, or None when nothing changed."""
+        from ..runtime.where_to_look import covers
+
+        mine = [f for f in self._changed_now(worktree, "HEAD") if covers(patterns, f)]
+        if not mine:
+            return None
+        self._run(["--literal-pathspecs", "add", "-A", "--", *mine], cwd=worktree)
+        if self._run(["diff", "--cached", "--quiet"], cwd=worktree, check=False).returncode == 0:
+            return None
+        self._run(["commit", "-m", message], cwd=worktree, identity=True)
+        return self.rev_parse("HEAD", cwd=worktree)
+
+    def push_head(self, worktree: Path, branch: str) -> None:
+        """Push the (maybe detached) HEAD to the branch on origin, without force."""
+        self._run(["push", "origin", f"HEAD:refs/heads/{branch}"], cwd=worktree)
+
     def commit_all(self, worktree: Path, message: str) -> str | None:
         self._run(["add", "-A"], cwd=worktree)
         # a merge the Coder resolved in favour of its own side stages nothing, but it must still be concluded: the

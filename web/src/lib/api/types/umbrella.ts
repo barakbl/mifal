@@ -45,6 +45,21 @@ export interface ResultTicket {
   estimate_usd: number
   spent_usd: number
 }
+/** #1585: findings counted once each over all rounds */
+export interface ResultFindings { blocking: number; smaller: number }
+/** #1585: the numbers of one lane. `review` = its own review, `final` = the final review in files of the lane; null = not reviewed */
+export interface ResultLane {
+  key: string
+  number: number
+  title: string
+  run_seq: number | null
+  steps: number
+  duration_ms: number
+  cost_usd: number
+  coder_rounds: number
+  review: ResultFindings | null
+  final: ResultFindings | null
+}
 export interface UmbrellaResult {
   phase: UmbrellaPhaseName
   now: string
@@ -78,6 +93,7 @@ export interface UmbrellaResult {
   remarks_nice: number
   review_seq: number | null
   last_check: ResultLastCheck | null
+  lanes: ResultLane[]
 }
 export type UmbrellaLogKind = 'start' | 'decided' | 'set_aside' | 'contract' | 'estimate' | 'gate' | 'limit' | 'lane'
 export interface UmbrellaLogEntry { id: string | null; at: string; kind: UmbrellaLogKind; text: string; ticket: number | null; usd: number | null }

@@ -1,5 +1,5 @@
 // Pure helpers of the page of an autonomous umbrella (#1535): no React, so they are easy to test.
-import type { ResultLastCheck, ResultTicket, UmbrellaLogEntry, UmbrellaResult } from '@/lib/api/types'
+import type { ResultFindings, ResultLastCheck, ResultTicket, UmbrellaLogEntry, UmbrellaResult } from '@/lib/api/types'
 
 /** "$58", "$0.4": whole dollars from ten up, else cents without trailing zeros. */
 export function usd(v: number | null | undefined): string {
@@ -150,3 +150,22 @@ export function barMode(chosen: number, words: string): 'approve' | 'fix' {
 export function fixLabel(chosen: number): string {
   return chosen > 0 ? `Fix ${chosen} chosen` : 'Fix'
 }
+
+/** #1585: "1 h 30 min", "12 min", "—" for a lane that never ran. */
+export function laneTime(ms: number): string {
+  const min = Math.round(ms / 60_000)
+  if (min <= 0) return ms > 0 ? '1 min' : '—'
+  if (min < 60) return `${min} min`
+  const h = Math.floor(min / 60)
+  return min % 60 === 0 ? `${h} h` : `${h} h ${min % 60} min`
+}
+
+/** #1585: "2 blocking, 3 smaller", "none", or "not reviewed" when no review finished. */
+export function findingsText(f: ResultFindings | null): string {
+  if (f == null) return 'not reviewed'
+  if (f.blocking === 0 && f.smaller === 0) return 'none'
+  return `${f.blocking} blocking, ${f.smaller} smaller`
+}
+
+/** #1585: the lanes show once the result is there to read: your turn, merging and done. */
+export const LANE_PHASES = ['your_turn', 'merging', 'done']

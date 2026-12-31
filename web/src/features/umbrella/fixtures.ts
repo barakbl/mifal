@@ -17,8 +17,14 @@ const base: UmbrellaResult = {
   promises: { total: 43, met: 12, built: 19, person: 2, unchecked: 0, checked_at: 'the start' },
   started_at: '2026-12-27T08:00:00+00:00', ended_at: null, pr: null, pr_url: null,
   not_met: [], person: [], problems: [], contract_changes: [], decided: [], set_aside: [], not_built: [], base_red: [], tickets,
-  remarks: [], remarks_nice: 0, review_seq: null, last_check: null,
+  remarks: [], remarks_nice: 0, review_seq: null, last_check: null, lanes: [],
 }
+
+/** #1585: two lanes, one with its own review and a final review, one that was not reviewed */
+export const lanesOf = (): UmbrellaResult['lanes'] => [
+  { key: 'posts', number: 1530, title: 'Posts and comments lane', run_seq: 1, steps: 3, duration_ms: 5_400_000, cost_usd: 12.4, coder_rounds: 4, review: { blocking: 2, smaller: 3 }, final: { blocking: 1, smaller: 0 } },
+  { key: 'media', number: 1531, title: 'Pictures lane', run_seq: null, steps: 2, duration_ms: 0, cost_usd: 0, coder_rounds: 0, review: null, final: null },
+]
 
 export type Scenario = 'running' | 'everything_met' | 'some_not_met' | 'limit' | 'ready_with_remarks'
 

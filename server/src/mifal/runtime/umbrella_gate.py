@@ -248,6 +248,74 @@ async def _measure(rt: Any, number: int, branch: str, head: str, row: dict[str, 
     return problems, base_red
 
 
+async def _build(rt: Any, number: int, branch: str) -> list[dict[str, Any]]:
+    """#1585: built files are made once. When the contract lists `built`, the repo's build runs on the shared branch (in its
+    own detached worktree) and the files that match are committed and pushed to it, before the checks. No `built`: nothing.
+    No build command: a log row, and the round goes on. A failed build is a problem with a fix ticket; an install that
+    failed, a timeout or a refused push is `not_checked`. Returns the problems."""
+    from .. import autonomous
+    from ..explorer import run_install
+    from .check_slots import check_env
+    from .executor import load_allowed_env
+
+    contract = umbrella_contract.read(rt.engine, number).get("lock", {}).get("contract") or {}
+    built = [str(p) for p in contract.get("built", []) if isinstance(p, str)]
+    if not built:
+        return []
+    prof = load_profile(rt.project)
+    cmd = prof.commands.get("build") if prof is not None else None
+    if cmd is None or not cmd.command.strip():
+        try:
+            autonomous.log_event(rt, number, "gate", "No build command is known, so the built files were not rebuilt in this round")
+        except LookupError:
+            pass
+        return []
+    git = rt.ports.git
+    root = rt.paths.root / "gate" / f"{number}-build"
+    problems: list[dict[str, Any]] = []
+    pushed = False
+    async with rt.git("preparing the build worktree"):
+        await asyncio.to_thread(git.ensure_detached_worktree, root, f"origin/{branch}")
+    try:
+        env = check_env(dict(load_allowed_env(rt.project)), check_slots=1)
+        ok = True
+        if prof is not None and prof.install is not None and prof.install.command.strip():
+            code, output, error = await run_install(prof.install.command.strip(), root, env, COMMAND_TIMEOUT_S)
+            if code != 0 or error:
+                problems.append(_problem("build:install", "not_checked", "The install command failed, so the built files were not rebuilt",
+                                         f"{error or output[-300:]}", state="not_checked"))
+                ok = False
+        if ok:
+            async with port_blocks.held(rt.project.home, f"gate #{number} build") as ports:
+                res = await run_shell(cmd.command.strip(), cwd=root, env={**env, **ports.env}, timeout_s=COMMAND_TIMEOUT_S)
+            if res.exit_code is None or res.timed_out or res.exit_code in (126, 127):
+                problems.append(_problem("build:run", "not_checked", f"`{cmd.command.strip()[:80]}` could not run", _could_not_run(res), state="not_checked"))
+            elif res.exit_code != 0:
+                problems.append(_problem("build:failed", "command", f"The build `{cmd.command.strip()[:80]}` failed on the shared branch", res.output[-_TAIL:]))
+            else:
+                try:
+                    async with rt.git("committing the built files"):
+                        sha = await asyncio.to_thread(git.commit_paths, root, built, "Built files (final check of the autonomous umbrella)")
+                        if sha:
+                            await asyncio.to_thread(git.push_head, root, branch)
+                            pushed = True
+                except GitError as exc:
+                    problems.append(_problem("build:push", "not_checked", "The built files could not be committed to the shared branch", str(exc), state="not_checked"))
+    finally:
+        try:
+            async with rt.git("removing the build worktree"):
+                await asyncio.to_thread(git.remove_worktree, root)
+        except Exception:  # noqa: BLE001
+            log.warning("could not remove %s", root, exc_info=True)
+    if pushed:
+        await integration.refresh_worktree(rt, number, branch)
+        try:
+            autonomous.log_event(rt, number, "gate", "The built files were committed once on the shared branch")
+        except LookupError:
+            pass
+    return problems
+
+
 _SETUP_WORDS = frozenset({"cd", "export", "source", "."})
 
 
@@ -506,12 +574,14 @@ async def check(rt: Any, number: int, st: dict[str, Any], branch: str) -> str:
         began = now_iso()
         seqs = rt.paths.list_seqs(str(number))
         conflict = await integration.sync_with_main(rt, number)
+        built_problems = [] if conflict and conflict != "merged" else await _build(rt, number, branch)
         head = await asyncio.to_thread(rt.ports.git.rev_parse, f"origin/{branch}")
         if conflict and conflict != "merged":
             problems = [_problem("conflict", "conflict", f"The base branch conflicts with the shared branch in {conflict}", conflict)]
             base_red: list[str] = []
         else:
             problems, base_red = await _measure(rt, number, branch, head, row)
+            problems = built_problems + problems
         cur = {"round": int(row.get("round") or 0) + 1, "commit": head, "problems": problems, "base_red": base_red,
                "after_seq": seqs[-1] if seqs else 0, "at": now_iso(), "began": began}
         update(rt.engine, number, lambda d: d.__setitem__("current", cur))

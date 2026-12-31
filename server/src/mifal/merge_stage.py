@@ -221,6 +221,13 @@ class MergeStage:
         from .runtime import umbrella_contract  # late: it imports the integration module
 
         try:
+            built = await asyncio.to_thread(
+                umbrella_contract.put_built_back, self.engine, self.rt.index, self.rt.ports.git, self.req.number, wt)
+            if built:
+                log.info("built files put back for #%s: %s", self.req.number, ", ".join(built))
+        except Exception as exc:  # noqa: BLE001 - never stops the merge line
+            log.warning("built files put-back failed for #%s: %s", self.req.number, exc)
+        try:
             back = await asyncio.to_thread(
                 umbrella_contract.put_back, self.engine, self.rt.index, self.rt.ports.git, self.req.number, wt)
         except Exception as exc:  # noqa: BLE001 - a broken contract must not stop the merge line

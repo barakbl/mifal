@@ -10,6 +10,7 @@ import { api } from '@/lib/api/client'
 import { useRepoId } from '@/lib/repo'
 import { DecisionBar } from './DecisionBar'
 import { useUmbrellaResult } from './hooks'
+import { Lanes } from './Lanes'
 import { chooseableIds, clock } from './lib'
 import { Overview } from './Overview'
 import { Result } from './Result'
@@ -60,6 +61,7 @@ export function AutonomousPage({ n }: { n: number }) {
       {turn && <Result n={n} result={result} chosen={picked} onToggle={toggle} />}
       <Overview n={n} result={result} />
       {result.phase === 'stuck' && <Stuck n={n} failure={result.failure} />}
+      <Lanes lanes={result.lanes ?? []} phase={result.phase} />
       <Tickets tickets={result.tickets} />
       <UmbrellaLog n={n} />
       {turn && <DecisionBar n={n} result={result} rows={[...picked]} words={words} onWords={setWords} onSent={() => { setChosen(new Set()); setWords('') }} />}

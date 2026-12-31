@@ -27,6 +27,7 @@ from ..db import IssueRow
 from ..schemas.umbrella_contract import ContractRequest
 from . import (
     integration,
+    lane_stats,
     lane_units,
     lane_waits,
     never_ask,
@@ -225,6 +226,7 @@ def result(rt: Any, number: int) -> dict[str, Any]:
         "base_red": list(end.get("base_red") or []), "tickets": tickets,
         "remarks": remarks, "remarks_nice": nice, "review_seq": review_seq,
         "last_check": umbrella_remarks.last_check(rt, number, gate, st.get("pr")) if remarks else None,
+        "lanes": lane_stats.of(rt, number),
     }
 
 
